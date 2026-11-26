@@ -1,3 +1,4 @@
+import {runHoboNotifications} from '../lib/hobo-notifications.mjs';
 import {getConnection} from '../lib/store.mjs';
 import {claimProcessing,runProcessing,scheduleProcessing} from '../lib/processing-jobs.mjs';
 import {processingPool,rawProcessingRows,discoverProcessingData,observeProcessingDay,discoverNewProcessingRows} from '../lib/processing-raw.mjs';
@@ -26,6 +27,8 @@ try{
     cleanupHobo:()=>runHoboCleanup(d),
     archiveHobo:()=>archiveNextHoboDay(d),
     syncHobo:()=>runHoboSync(d),
+    notifyHobo:()=>runHoboNotifications(d),
+    notificationError:()=>console.error('[HOBO] notification check failed; see notification status and retry.'),
     hoboError:()=>console.error('[HOBO] storage/sync check failed; retaining staged data for retry.'),
     cleanupProcessing:async()=>{
       const cleaned=await runNextCleanup(d);

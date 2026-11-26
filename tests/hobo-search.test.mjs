@@ -17,7 +17,7 @@ function component(file,states,extra={}){
     '@/components/HoboDataSearch':{default:()=>React.createElement('section',null,'HOBO 資料搜尋')},
     '@/components/HoboSyncJobs':{default:()=>null},
     '@/components/HoboSyncJobSearch':{default:()=>null},
-    '@/components/HoboDeviceOverview':{default:()=>null},
+    '@/components/HoboNotificationSettings':{default:()=>null},'@/components/HoboDeviceOverview':{default:()=>null},
     '@/components/HoboBatchCancel':{default:()=>null},
     '@/components/ui/dialog':Object.fromEntries(['Dialog','DialogContent','DialogHeader','DialogTitle','DialogDescription'].map(name=>[name,tag('div')])),
     '@/components/HoboCleanup':{default:()=>null},'@/components/HoboCancelSync':{default:()=>null},

@@ -179,3 +179,10 @@ Search all synchronization job history by partial device serial, device name, or
 最後成功同步時間以成功抓取並寫入一段資料的實際時間記錄，沒有量測資料的成功回應亦算一次成功同步；排隊、失敗與取消不會更新。紀錄獨立於工作歷史，刪除工作不會清除這個時間。超過 6 小時的設備列顯示紅色並附文字警示；尚無成功時間顯示黃色。畫面每分鐘重新判斷時效。較早版本沒有記錄真正完成時間，暫以已完成工作的建立時間估計並標示「歷史紀錄：以成功工作建立時間估計」，不是拿資料期間結束時間當作成功時間。新同步成功後改用精確記錄。即使排程停用或間隔大於 6 小時，仍依使用者要求顯示 6 小時警示。
 
 The default view lists the newest job for each registered device, sorted by serial, with no 30-device cap. Devices without jobs remain visible and cannot be selected for job actions. Historical search and pagination remain available in a separate view. Freshness uses the actual time of a successful committed fetch, retained independently of job history; failed, queued and cancelled work cannot make it look fresh. Rows older than six hours are red with a text warning; unknown times are yellow. Legacy estimates use completed-job creation times and are explicitly labelled until a new successful fetch records an exact time. The threshold is checked every minute and also applies to disabled schedules or intervals longer than six hours.
+
+
+## 同步通知
+
+2026-11-27 更新：管理員可至「LI-COR / HOBO → LI-COR／HOBO 同步通知」設定最多 20 位收件人、持續失敗／未成功同步門檻、提醒間隔及恢復通知。沿用設備斷線通知的 SMTP，通知初始停用。最終失敗或不可重試錯誤會優先通知；暫時失敗達門檻才通知。成功但無新量測仍算成功同步，恢復信只寄給曾收到該故障通知的人，且不會重新啟用已停用排程。寄送紀錄會區分未設定 SMTP、失敗、已寄出與結果不明；結果不明不自動重寄，確認後需輸入 RESEND 才能排入重寄。手動取消、停用及清除不視為恢復。通知由 worker 檢查，另提供 scripts/check-hobo-notifications.mjs 供獨立排程；worker 停止時若未設定獨立檢查，就無法由該 worker 寄出警示。
+
+預設持續失敗 15 分鐘、未成功同步 180 分鐘、提醒間隔 1440 分鐘（0 表示只通知一次）。完整設定、去重及獨立檢查排程見 README 的「LI-COR／HOBO 同步通知」。

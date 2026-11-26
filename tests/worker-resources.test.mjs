@@ -69,3 +69,7 @@ test('discovery yields between device batches without changing returned summarie
   const rows=await discoverProcessingData({query:async({values})=>{calls++;return [values.slice(0,-2).map(device=>({device,last_id:'1'}))];}},devices,'2026-10-01','2026-10-02',()=>{},{batchPauseMs:1});
   assert.equal(calls,3);assert.deepEqual(rows.map(row=>row.device),devices);
 });
+test('HOBO notices are checked after sync/storage failures and notification failures do not stop other processing',async()=>{
+ const f=fixture();f.tasks.archiveHobo=async()=>{throw new Error('storage unavailable');};let checked=0;f.tasks.notifyHobo=async()=>{checked++;throw new Error('SMTP/check unavailable');};f.tasks.notificationError=()=>f.calls.push('notificationError');
+ await workerCycle(f.tasks,workerResourceOptions({}));assert.equal(checked,1);assert.ok(f.calls.includes('notificationError'));assert.ok(f.calls.includes('processNext'));
+});

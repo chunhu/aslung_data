@@ -727,3 +727,41 @@ S3 模式的 calibration-worker 改用統一排程協調器：
 新增 SQLite 資料表 `processing_cleanup_batches`、`processing_cleanup_batch_items`、`processing_cleanup_batch_events`，保存固定清單、保留、批次進度與控制稽核。API `/api/processing/cleanup` 的預覽以 `batchMode:true` 使用此流程；`action:control` 配合 `operation:pause|resume|cancel|retry` 控制批次。僅啟用中的系統管理員且同源請求可操作。舊 API 未指定 batchMode 時仍保留最多 500 個工作的相容流程。部署需同時更新網站與 calibration-worker，避免舊 worker 不認識新保留機制。
 
 驗證：`node --test tests/processing-cleanup-batches.test.mjs tests/cleanup-batch-view.test.mjs tests/processing-cleanup.test.mjs tests/processing-cleanup-api.test.mjs`；建置後 `node tests/processing-cleanup-batches-http.mjs` 驗證實際 API。全部使用獨立測試資料，不對正式 MySQL／S3 執行刪除。
+
+### LI-COR／HOBO 同步通知
+
+管理員進入「LI-COR / HOBO → LI-COR／HOBO 同步通知」，展開「同步通知設定與寄送規則」。沿用設備斷線通知的 `alert_settings` SMTP 主機、帳號、密碼及寄件人，這裡不另存 SMTP 密碼，也不回傳密碼給瀏覽器。通知預設停用；啟用前填寫收件人，最多 20 個 Email，每行一個。收件人是此功能明確指定的操作通知名單，不套用個別會員的設備斷線收信偏好。
+
+預設門檻：暫時失敗持續 15 分鐘、未成功同步 180 分鐘、持續異常每 1440 分鐘提醒，恢復通知開啟。失敗門檻可選 0–1440 分鐘；未成功同步門檻可選 5–43200 分鐘，請大於實際設備同步間隔及預期佇列等待時間；重複提醒為 0（只通知一次）或 60–43200 分鐘。設定具版本檢查，多位管理員互相覆寫時回覆 409，需重新載入。
+
+- 最終失敗／不可重試錯誤：下一輪通知檢查優先通知，即使失敗已自動停用該設備排程仍會通知。既有的失敗三次、永久錯誤停用及 429 限流退避規則維持。
+- 暫時性錯誤／持續限流：從首次連續失敗起算，達持續失敗門檻後通知；後續依提醒間隔去重。
+- 長時間未成功同步：監看已啟用排程或仍有執行中／排隊中的匯入工作；首次啟用通知有觀察期，從啟用、監看開始或最近成功同步的較晚時間起算。伺服器缺少 LI-COR Token 會提供設定異常通知。
+- 恢復：必須有後續實際成功的同步請求，才寄給曾成功收到該故障通知、目前仍在收件名單的人；不補寄從未成功寄出的故障之恢復信。關閉恢復通知期間結束的故障，日後重新開啟不追寄舊恢復通知。
+- 手動取消、停用排程、重設匯入範圍及確認清除資料，會結束不再適用的告警，不當成故障恢復。手動重試成功不會自動重新啟用原本已停用的定期排程。
+
+「成功同步」指 LI-COR 請求與本機寫入成功，即使 HTTP 成功但沒有任何新量測也算成功；它不是最新量測時間或設備上傳新鮮度警報。後台可看到設備異常／恢復與最近 50 筆寄送紀錄。
+
+通知使用 SQLite 持久化故障狀態與寄送佇列，同一故障的首次通知、提醒輪次、恢復與收件人具有唯一鍵；重啟不重複建立。每輪最多寄給兩個收件人，每個收件人可合併最多 50 筆事件為一封摘要，避免多台設備同時失敗產生大量單封郵件。SMTP 未設定顯示 BLOCKED「未寄出」，明確連線／認證／SMTP 拒絕會延後重試；失敗不會誤記為已寄送。
+
+SMTP 無法在「對方已接受、程序尚未保存結果就中斷」時保證恰好寄送一次。因此寄送中的租約過期、或無法確認接受結果的錯誤，會標記 UNKNOWN，停止自動重寄及該故障的重複提醒。管理員先確認收件情況，需要時按「確認後重寄」並輸入 RESEND；這個明確操作可能產生重複郵件。關閉通知、移除收件人或故障已恢復後，取消尚未寄出的舊通知；已開始寄送的郵件無法撤回。
+
+通知檢查接在 calibration-worker 每輪 HOBO 工作後，每分鐘最多檢查一次；HOBO 同步／歸檔失敗後仍會檢查，通知錯誤不阻止其他資料工作。後台「立即檢查並寄送通知」可由管理員觸發，沿用同樣去重與重試間隔。若最近檢查超過五分鐘，畫面提示檢查 worker 或獨立排程。
+
+若希望 calibration-worker 停止或長時間忙碌時仍檢查，可在既有 app 容器獨立執行：
+
+```bash
+docker compose exec -T app node scripts/check-hobo-notifications.mjs
+```
+
+此指令不建立來源 MySQL 連線。可由具 Docker 權限的主機排程每分鐘執行一次，例如以下 crontab 範例（替換為實際專案絕對路徑）：
+
+```cron
+* * * * * cd /home/ubuntu/aslung-deployment/aslung_data && /usr/bin/docker compose exec -T app node scripts/check-hobo-notifications.mjs
+```
+
+本次僅提供獨立檢查指令，不會自行安裝主機 cron。若 app 容器／主機及檢查程序都停止，仍需外部存活監控。網站與 worker 都需更新映像；standalone 封裝加入 nodemailer，供原生 Node.js worker 使用。
+
+新增 `hobo_notification_settings`、`hobo_notification_health`、`hobo_notification_incidents`、`hobo_notification_outbox`、`hobo_notification_control` SQLite 資料表，會隨既有資料庫備份。管理設定與通知紀錄 API `/api/hobo-notifications` 僅系統管理員可用，同源寫入並記錄操作稽核。
+
+驗證：`node --test tests/hobo-notifications.test.mjs tests/hobo-notification-view.test.mjs tests/hobo.test.mjs tests/hobo-search.test.mjs tests/hobo-storage.test.mjs tests/worker-resources.test.mjs`；建置後 `node tests/hobo-notifications-http.mjs` 使用獨立暫存資料庫、假收件人及空 SMTP 主機驗證實際 API，不寄出實際郵件、不讀取真實 LI-COR／MySQL／S3。SMTP 成功／失敗、結果不明及去重以寄送替身測試。

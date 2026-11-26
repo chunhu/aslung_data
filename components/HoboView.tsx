@@ -1,4 +1,5 @@
 "use client";
+import HoboNotificationSettings from '@/components/HoboNotificationSettings';
 import {useEffect,useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -63,6 +64,7 @@ export default function HoboView({api,timezone}:Props){
     </div></details>
     {error&&<p role="alert" className="text-rose-700">{error}</p>}{notice&&<p role="status" className="text-teal-800">{notice}</p>}{busy&&<p role="status">處理中…</p>}
   </section>
+  <HoboNotificationSettings api={api} formatTime={value=>formatInTimeZone(new Date(value),timezone,'yyyy/MM/dd HH:mm:ss')}/>
   <HoboDataSearch api={api} loggers={status?.loggers||[]} selectedSerial={selectedLogger?.serial||''} timezone={timezone} refreshKey={searchRefresh}/>
   <HoboSyncJobSearch api={api} jobs={status?.jobs||[]} totalJobs={status?.jobs_total} loggers={status?.loggers||[]} timezone={timezone} onChange={()=>void refresh()}/>
   <details className="rounded-lg border border-rose-200 bg-white p-4"><summary className="cursor-pointer font-semibold text-rose-800">清除 HOBO 資料與清除記錄</summary><div className="mt-4"><HoboCleanup api={api} loggers={status?.loggers||[]} onChange={()=>{setSearchRefresh(value=>value+1);void refresh();}}/></div></details>
