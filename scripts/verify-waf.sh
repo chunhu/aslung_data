@@ -14,7 +14,10 @@ headers=$(curl --fail --silent --show-error --max-time 10 -I http://127.0.0.1:30
 printf '%s\n' "$headers" | tr -d '\r' | awk 'tolower($1)=="x-aslung-waf-request-id:"{found=1}END{exit !found}'
 probe=$("${COMPOSE[@]}" exec -T app node scripts/check-waf-probe.mjs http://waf:8080 --live)
 for attempt in 1 2 3 4 5; do
-    if "${COMPOSE[@]}" logs --no-color --no-log-prefix --since 2m waf | "${COMPOSE[@]}" exec -T app node scripts/check-waf-audit.mjs "$probe"; then exit 0; fi
+    if "${COMPOSE[@]}" logs --no-color --no-log-prefix --since 2m waf | "${COMPOSE[@]}" exec -T app node scripts/check-waf-audit.mjs "$probe"; then
+        "${COMPOSE[@]}" exec -T app node scripts/check-waf-journal.mjs "$probe"
+        exit 0
+    fi
     sleep 1
 done
 echo 'WAF 驗證失敗；請檢查 waf 健康、模式與觀察日誌。' >&2

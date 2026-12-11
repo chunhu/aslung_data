@@ -545,6 +545,7 @@ HOBO 搜尋每頁 200 筆，透過 `next_cursor` / `cursor` 接續下一筆符�
 - 檔案串流回應限制可內嵌 MIME；HTML／SVG 等主動內容強制 attachment + octet-stream，套用 sandbox CSP、nosniff。檔案上傳上限 10 MiB，實際 request stream 亦設上限，不僅信任 Content-Length。
 - 頁面採每次請求的 CSP nonce，正式環境禁止任意 inline JavaScript／eval；富文字仍允許 inline style。HTML／RSC 不可共享快取。部署、驗收與 AWS WAF + ALB 設定步驟見 [CSP 與 WAF 部署說明](docs/CSP-WAF-Deployment.md)。
 - 自架 WAF 已整合 ModSecurity＋OWASP CRS，固定 DetectionOnly 觀察模式，沿用 Nginx 的 localhost:3000，app 不直接對主機發佈連接埠。首次先拉取 `codex/modsecurity-waf` 分支，再執行 `DEPLOY_BRANCH=codex/modsecurity-waf bash scripts/deploy_cal.sh`，不要只跑舊部署腳本或 restart。包含隔離引擎測試、正式路徑驗證、資源限制與日誌白名單過濾，詳見 [自架 WAF 部署與驗證](docs/ModSecurity-WAF-Deployment.md)。
+- 管理員可在「網站管理 → WAF 偵測紀錄」查看心跳、代理健康、設定與實際稽核模式，依臺灣日期、規則編號及 request ID 查詢。專用摘要磁碟區由 WAF 寫入、app 唯讀，不使用 Docker socket，最多約 10 MiB 容量輪替；需更新 app／WAF 後才開始累積，無資料庫結構變更。
 - 三項管理端 Google 同步只接受有效的 `https://docs.google.com/spreadsheets/d/...`，下載重新導向只允許指定 Google 來源，並限制 30 秒與 12 MiB，拒絕內網／metadata URL。
 - `cronCheck` 改為管理員專用；一般錯誤不再回傳內部例外訊息，SMTP 密碼不再送回瀏覽器。移除程式內的預設 MySQL 主機／密碼。若正式資料庫曾沿用舊預設密碼，須由管理員另外輪替；刪除目前原始碼不會抹除 Git 歷史。
 - 管理員變更會員密碼或 Email 時撤銷 sessions；登入及改密碼流程重新確認憑證，降低重設／停用與舊請求並行的競爭問題。API 權杖仍按既有機制管理，重設登入密碼不會自動輪替 API 權杖；懷疑帳號外洩時須一併撤銷。

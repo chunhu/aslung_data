@@ -8,7 +8,11 @@ RUN go test ./... && go build -trimpath -ldflags="-s -w" -o /waf-observer .
 FROM owasp/modsecurity-crs:4.31.0-nginx-202612100312@sha256:74164b165d1e9002dfd6e9aa690906757519f345410850b0cdc6b2294a49b904
 COPY --from=observer /waf-observer /usr/local/bin/waf-observer
 COPY default.conf.template /etc/nginx/templates/conf.d/default.conf.template
+USER root
+RUN mkdir -p /var/lib/aslung-waf && chown nginx:nginx /var/lib/aslung-waf && chmod 755 /var/lib/aslung-waf
+USER nginx
 ENV MODSEC_RULE_ENGINE=DetectionOnly \
+    WAF_EVENTS_DIR=/var/lib/aslung-waf \
     BLOCKING_PARANOIA=1 DETECTION_PARANOIA=1 \
     MODSEC_REQ_BODY_ACCESS=On MODSEC_REQ_BODY_LIMIT=13107200 \
     MODSEC_REQ_BODY_NOFILES_LIMIT=13107200 MODSEC_REQ_BODY_LIMIT_ACTION=ProcessPartial \

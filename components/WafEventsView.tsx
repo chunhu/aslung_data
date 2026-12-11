@@ -1,0 +1,72 @@
+"use client";
+import {useEffect,useRef,useState} from 'react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+type Props={api:(url:string,options?:RequestInit)=>Promise<any>;isEnglish:boolean;formatTime:(time:string)=>string};
+type Filters={from:string;to:string;kind:string;engine:string;rule:string;q:string};
+const defaults:Filters={from:'',to:'',kind:'waf.audit',engine:'',rule:'',q:''};
+export default function WafEventsView({api,isEnglish:en,formatTime}:Props){
+ const [filters,setFilters]=useState(defaults),[applied,setApplied]=useState(defaults),[data,setData]=useState<any>(null),[status,setStatus]=useState<any>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const sequence=useRef(0),controller=useRef<AbortController|null>(null),statusSequence=useRef(0);
+ async function load(value:Filters,before?:string){
+  controller.current?.abort();const requestController=new AbortController();controller.current=requestController;
+  const id=++sequence.current;setBusy(true);setError('');
+  try{
+   const params=new URLSearchParams(value);if(before)params.set('before',before);
+   const result=await api('/api/waf?'+params,{signal:requestController.signal});if(id!==sequence.current)return;
+   setData((old:any)=>before?{...result,rows:[...(old?.rows||[]),...result.rows]}:result);setStatus(result.status);
+   setApplied(result.filters);if(!before)setFilters(result.filters);
+  }catch(e){if(id===sequence.current&&(e as Error).name!=='AbortError'){setData(null);setStatus(null);setError((e as Error).message)}}
+  finally{if(id===sequence.current)setBusy(false)}
+ }
+ useEffect(()=>{
+  void load(defaults);let alive=true;const abort=new AbortController();
+  const timer=setInterval(async()=>{
+   if(document.visibilityState==='hidden')return;const id=++statusSequence.current;
+   try{const result=await api('/api/waf?status=1',{signal:abort.signal});if(alive&&id===statusSequence.current)setStatus(result.status)}
+   catch(e){if(alive&&id===statusSequence.current&&(e as Error).name!=='AbortError'){setStatus(null);setError((e as Error).message);if([401,403].includes((e as any).status))setData(null)}}
+  },15000);
+  return()=>{alive=false;clearInterval(timer);abort.abort();sequence.current++;controller.current?.abort()};
+ },[]);
+ const wording:Record<string,[string,string]>={healthy:['最近檢查正常','Recent checks healthy'],unavailable:['尚無狀態資料','Status unavailable'],stale:['心跳過期／時間異常','Stale heartbeat or clock issue'],stopped:['收集程序已停止','Collector stopped'],storage_error:['紀錄儲存異常','Event storage error'],proxy_unhealthy:['WAF／網站連線異常','WAF/backend check failed']};
+ const mode=(value:string)=>value==='DetectionOnly'?(en?'Observation (DetectionOnly)':'觀察模式（DetectionOnly）'):value==='On'||value==='Enabled'?(en?'Blocking mode':'阻擋模式'):value==='Off'||value==='Disabled'?(en?'Disabled':'未啟用'):(en?'Not yet confirmed':'尚待紀錄確認');
+ const time=(value:string|null)=>value?formatTime(value):'—';
+ const update=(key:keyof Filters,value:string)=>setFilters(old=>({...old,[key]:value}));
+ return <section className="space-y-5" aria-label={en?'WAF detection records':'WAF 偵測紀錄'}>
+  <div className="panel p-6 space-y-4">
+   <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">{en?'WAF observation status':'WAF 觀察模式狀態'}</h2><p className="mt-1 text-sm text-slate-500">{en?'Administrators only. Status refreshes every 15 seconds; event results refresh on request.':'僅系統管理員可查看。狀態每 15 秒更新，偵測清單依查詢／重新整理更新。'}</p></div><Button variant="outline" disabled={busy} onClick={()=>void load(applied)}>{en?'Refresh records':'重新整理紀錄'}</Button></div>
+   <div className="grid gap-3 md:grid-cols-3">{[
+    [en?'Collector and proxy':'收集程序與代理',status?wording[status.state]?.[en?1:0]||'—':en?'Unknown':'未知'],
+    [en?'Configured mode':'設定模式',mode(status?.configured_engine)],
+    [en?'Mode in latest audit':'最近稽核確認模式',mode(status?.observed_engine)]
+   ].map(([label,value])=><div key={label} className="rounded-lg border border-slate-200 bg-slate-50 p-4"><p className="text-xs text-slate-500">{label}</p><p className="mt-2 font-semibold">{value}</p></div>)}</div>
+   <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs text-slate-500"><span>{en?'Last heartbeat':'最近心跳'}：{time(status?.heartbeat_at)}</span><span>{en?'Collector started':'收集開始'}：{time(status?.started_at)}</span><span>{en?'Latest audit':'最近稽核'}：{time(status?.last_audit_at)}</span></div>
+   <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{en?'DetectionOnly records suspected activity and does not block it. A healthy heartbeat does not by itself prove the effective rule mode; compare the latest audit mode and verification results.':'DetectionOnly 會記錄可疑請求，尚不依 WAF 規則阻擋。心跳正常不等於規則模式已驗證，請一併確認最近稽核模式及部署驗證結果。'}</p>
+   {status&&status.state!=='healthy'&&<p role="status" className="text-sm text-amber-800">{en?'Check the WAF deployment, shared event volume and service health. Missing status is not evidence that no attacks occurred.':'請確認 WAF 已更新、摘要磁碟區掛載及服務健康狀態；缺少狀態資料不代表沒有攻擊。'}</p>}
+   {status?.configured_engine&&status?.observed_engine&&status.configured_engine!==status.observed_engine&&<p role="alert" className="text-red-700">{en?'Configured mode differs from the latest audit. Investigate before relying on protection.':'設定模式與最近稽核模式不一致，請先檢查設定與驗證結果。'}</p>}
+  </div>
+  <div className="panel p-6 space-y-4">
+   <h2 className="text-lg font-semibold">{en?'Detection events':'偵測事件查詢'}</h2>
+   <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" onSubmit={event=>{event.preventDefault();void load(filters)}}>
+    <label className="text-sm">{en?'From (Taiwan)':'開始日期（臺灣）'}<Input type="date" value={filters.from} onChange={e=>update('from',e.target.value)}/></label>
+    <label className="text-sm">{en?'Through (Taiwan, inclusive)':'結束日期（臺灣，含當日）'}<Input type="date" value={filters.to} onChange={e=>update('to',e.target.value)}/></label>
+    <label className="text-sm">{en?'Event type':'事件類型'}<select className="block h-10 w-full rounded border px-2" value={filters.kind} onChange={e=>update('kind',e.target.value)}>{[['waf.audit','稽核事件（請求）','Audit requests'],['waf.rule','規則診斷（可能重複）','Rule diagnostics (may overlap)'],['waf.runtime','執行診斷','Runtime diagnostics'],['all','全部摘要','All summaries']].map(([v,z,h])=><option key={v} value={v}>{en?h:z}</option>)}</select></label>
+    <label className="text-sm">{en?'Exact rule ID':'規則編號（完全比對）'}<Input value={filters.rule} maxLength={10} inputMode="numeric" placeholder="941100" onChange={e=>update('rule',e.target.value)}/></label>
+    <label className="text-sm">{en?'Request ID / route / rule keyword':'請求識別碼／路由／規則關鍵字'}<Input value={filters.q} maxLength={160} onChange={e=>update('q',e.target.value)}/></label>
+    <label className="text-sm">{en?'Audited mode':'事件模式'}<select className="block h-10 w-full rounded border px-2" value={filters.engine} onChange={e=>update('engine',e.target.value)}>{[['','全部模式','All'],['DetectionOnly','觀察模式','Observation'],['On','On','On'],['Off','Off','Off']].map(([v,z,h])=><option key={v} value={v}>{en?h:z}</option>)}</select></label>
+    <div className="flex gap-2"><Button disabled={busy}>{en?'Search':'查詢'}</Button><Button type="button" variant="outline" disabled={busy} onClick={()=>void load(defaults)}>{en?'Reset':'重設'}</Button></div>
+   </form>
+   {error&&<p role="alert" className="text-red-700">{error}</p>}
+   {busy&&<p role="status" className="text-sm text-slate-500">{en?'Loading records…':'查詢紀錄中…'}</p>}
+   {data&&<>
+    <p className="text-sm text-slate-600">{en?'Matching summaries':'符合摘要'} {data.matched} · {en?'Loaded':'已載入'} {data.rows.length} · {en?'All retained summaries':'目前保留摘要'} {data.retained}</p>
+    <p className="text-xs text-slate-500">{en?'Retained range':'保留範圍'}：{time(data.oldest)} – {time(data.newest)} · {en?'Queried':'查詢時間'}：{time(data.queried_at)}</p>
+    {!!data.skipped&&<p role="alert" className="text-sm text-amber-800">{en?'Some files or records could not be read; results may be incomplete.':'部分檔案或摘要無法讀取，查詢結果可能不完整。'}</p>}
+    <div className="max-h-[34rem] overflow-auto"><table className="w-full whitespace-nowrap text-left text-xs"><thead className="sticky top-0 bg-slate-50"><tr>{(en?['Time','Type','Route','Method','HTTP','Mode','Rule IDs','Request ID']:['時間','類型','路由分類','方法','HTTP','模式','規則編號','請求識別碼']).map(v=><th key={v} className="p-3">{v}</th>)}</tr></thead><tbody>{data.rows.map((r:any)=><tr key={r.id} className="border-t"><td className="p-3">{time(r.at)}</td><td className="p-3">{r.type}</td><td className="p-3">{r.route}</td><td className="p-3">{r.method||'—'}</td><td className="p-3">{r.status??'—'}</td><td className="p-3">{r.engine||'—'}</td><td className="p-3">{r.rule_ids.join(', ')||'—'}</td><td className="p-3 font-mono select-all">{r.request_id||'—'}</td></tr>)}</tbody></table></div>
+    {!data.rows.length&&<p className="py-4 text-sm">{en?'No matching retained events. Normal traffic need not produce an audit event.':'目前保留範圍內查無符合事件；正常流量不一定產生稽核紀錄。'}</p>}
+    {data.next&&<Button variant="outline" disabled={busy} onClick={()=>void load(applied,data.next)}>{en?'Load older events':'載入較早事件'}</Button>}
+   </>}
+   <p className="border-t pt-3 text-xs leading-6 text-slate-500">{en?'Only sanitized summaries are stored, up to five 2 MiB files (about 10 MiB), rotated by size rather than a fixed number of days. Old Docker logs are not imported. No passwords, cookies, tokens, bodies or query strings are displayed. A rule match can be a false positive; diagnostics may overlap with audit requests.':'僅保留過濾後摘要，最多 5 份、每份約 2 MiB（合計約 10 MiB），依容量輪替，非固定保留天數；不會匯入舊 Docker 日誌。不顯示密碼、Cookie、Token、內文或查詢參數。規則命中可能為誤判，規則診斷與稽核事件可能重複。'}</p>
+  </div>
+ </section>;
+}

@@ -1,0 +1,172 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const journalLimit = 2 * 1024 * 1024
+const journalFiles = 5
+
+var journalName = regexp.MustCompile(`^events-[0-9]{8}T[0-9]{6}\.[0-9]{9}-[a-f0-9]{16}-[0-9]{6}\.ndjson$`)
+
+type journal struct {
+	mu                                                        sync.Mutex
+	dir, instance, started, configured, lastEngine, lastAudit string
+	seq                                                       uint64
+	segment                                                   int
+	size                                                      int64
+	file                                                      *os.File
+	failed                                                    bool
+}
+type journalStatus struct {
+	Version      int    `json:"version"`
+	Instance     string `json:"instance"`
+	Started      string `json:"started_at"`
+	Heartbeat    string `json:"heartbeat_at"`
+	Running      bool   `json:"collector_running"`
+	Healthy      bool   `json:"proxy_healthy"`
+	Storage      bool   `json:"storage_ok"`
+	Configured   string `json:"configured_engine"`
+	Observed     string `json:"observed_engine"`
+	LastAudit    string `json:"last_audit_at"`
+	MaxFiles     int    `json:"max_files"`
+	SegmentBytes int    `json:"segment_bytes"`
+}
+
+func newJournal(dir, configured string) (*journal, error) {
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("invalid journal directory")
+	}
+	random := make([]byte, 8)
+	if _, err = rand.Read(random); err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	j := &journal{dir: dir, instance: now.Format("20060102T150405.000000000") + "-" + hex.EncodeToString(random), started: now.Format(time.RFC3339), configured: configured}
+	if entries, readErr := os.ReadDir(dir); readErr == nil {
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasPrefix(e.Name(), ".status-") && strings.HasSuffix(e.Name(), ".tmp") {
+				_ = os.Remove(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	return j, j.rotate()
+}
+func (j *journal) rotate() error {
+	if j.file != nil {
+		j.file.Close()
+	}
+	j.segment++
+	j.size = 0
+	name := fmt.Sprintf("events-%s-%06d.ndjson", j.instance, j.segment)
+	f, err := os.OpenFile(filepath.Join(j.dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		return err
+	}
+	j.file = f
+	entries, err := os.ReadDir(j.dir)
+	if err != nil {
+		return err
+	}
+	names := []string{}
+	for _, e := range entries {
+		if !e.IsDir() && journalName.MatchString(e.Name()) && e.Name() != name {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	for len(names) >= journalFiles {
+		if err = os.Remove(filepath.Join(j.dir, names[0])); err != nil {
+			return err
+		}
+		names = names[1:]
+	}
+	return nil
+}
+func (j *journal) append(e event) event {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if e.At == "" {
+		e.At = time.Now().UTC().Format(time.RFC3339)
+	}
+	j.seq++
+	e.EntryID = fmt.Sprintf("%s:%020d", j.instance, j.seq)
+	data, err := json.Marshal(e)
+	if err != nil {
+		j.failed = true
+		return e
+	}
+	data = append(data, '\n')
+	if j.failed || j.size+int64(len(data)) > journalLimit {
+		if err = j.rotate(); err != nil {
+			j.failed = true
+			return e
+		}
+	}
+	if j.file == nil {
+		j.failed = true
+		return e
+	}
+	n, err := j.file.Write(data)
+	j.size += int64(n)
+	j.failed = err != nil || n != len(data)
+	if e.Type == "waf.audit" {
+		j.lastEngine = e.Engine
+		j.lastAudit = e.At
+	}
+	return e
+}
+func (j *journal) heartbeat(running, healthy bool) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	status := journalStatus{Version: 1, Instance: j.instance, Started: j.started, Heartbeat: time.Now().UTC().Format(time.RFC3339), Running: running, Healthy: healthy, Storage: !j.failed, Configured: j.configured, Observed: j.lastEngine, LastAudit: j.lastAudit, MaxFiles: journalFiles, SegmentBytes: journalLimit}
+	data, err := json.Marshal(status)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(j.dir, ".status-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	if err = f.Chmod(0644); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err = f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, filepath.Join(j.dir, "status.json"))
+}
+func proxyHealthy() bool {
+	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, _ := http.NewRequest("GET", "http://127.0.0.1:8080/api/health", nil)
+	req.Host = "api.lunglab.rcec.sinica.edu.tw"
+	req.Header.Set("User-Agent", "ASLUNG-WAF-Health/1.0")
+	r, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer r.Body.Close()
+	return r.StatusCode == 200 && regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(r.Header.Get("X-ASLUNG-WAF-Request-ID"))
+}

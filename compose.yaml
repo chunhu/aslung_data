@@ -16,6 +16,9 @@ services:
     volumes:
       - aslung-data:/app/data
       - aslung-backups:/app/backups
+      - waf-events:/app/waf-events:ro
+    environment:
+      WAF_EVENTS_DIR: /app/waf-events
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
@@ -28,6 +31,7 @@ services:
         max-size: "10m"
         max-file: "3"
   waf:
+    image: ${COMPOSE_PROJECT_NAME:-aslung_data}-waf
     build:
       context: ./deploy/waf
     restart: unless-stopped
@@ -35,9 +39,13 @@ services:
     depends_on:
       app:
         condition: service_healthy
+      waf-journal-init:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:3000:8080"
-    # Deliberately no .env, database, S3 credentials or data volumes.
+    # Only sanitized event summaries; no .env, database or application data.
+    volumes:
+      - waf-events:/var/lib/aslung-waf
     cpu_shares: 512
     cpus: ${WAF_CPUS:-0.5}
     mem_limit: ${WAF_MEMORY_LIMIT:-384m}
@@ -57,6 +65,18 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+  waf-journal-init:
+    image: ${COMPOSE_PROJECT_NAME:-aslung_data}-waf
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["chown nginx:nginx /var/lib/aslung-waf && chmod 755 /var/lib/aslung-waf"]
+    network_mode: none
+    restart: "no"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    cap_add: ["CHOWN", "FOWNER"]
+    volumes:
+      - waf-events:/var/lib/aslung-waf
   calibration-worker:
     build:
       context: .
@@ -83,3 +103,4 @@ services:
 volumes:
   aslung-data:
   aslung-backups:
+  waf-events:

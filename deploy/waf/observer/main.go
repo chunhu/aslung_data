@@ -25,16 +25,17 @@ var safeID = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,80}$`)
 var digits = regexp.MustCompile(`^[0-9]{1,10}$`)
 
 type event struct {
-	Type   string   `json:"type"`
-	At     string   `json:"at"`
-	ID     string   `json:"request_id,omitempty"`
-	IP     string   `json:"client_ip,omitempty"`
-	Route  string   `json:"route,omitempty"`
-	Method string   `json:"method,omitempty"`
-	Status int      `json:"status,omitempty"`
-	Engine string   `json:"engine,omitempty"`
-	Rules  []string `json:"rule_ids,omitempty"`
-	Kind   string   `json:"kind,omitempty"`
+	EntryID string   `json:"record_id,omitempty"`
+	Type    string   `json:"type"`
+	At      string   `json:"at"`
+	ID      string   `json:"request_id,omitempty"`
+	IP      string   `json:"client_ip,omitempty"`
+	Route   string   `json:"route,omitempty"`
+	Method  string   `json:"method,omitempty"`
+	Status  int      `json:"status,omitempty"`
+	Engine  string   `json:"engine,omitempty"`
+	Rules   []string `json:"rule_ids,omitempty"`
+	Kind    string   `json:"kind,omitempty"`
 }
 type audit struct {
 	Transaction struct {
@@ -121,7 +122,7 @@ func sanitize(line []byte) event {
 	}
 	return e
 }
-func consume(r io.Reader, out io.Writer, mu *sync.Mutex) {
+func consume(r io.Reader, out io.Writer, mu *sync.Mutex, journals ...*journal) {
 	b := bufio.NewReaderSize(r, 64*1024)
 	for {
 		var line []byte
@@ -152,6 +153,9 @@ func consume(r io.Reader, out io.Writer, mu *sync.Mutex) {
 			e = sanitize(line)
 		}
 		mu.Lock()
+		for _, j := range journals {
+			e = j.append(e)
+		}
 		json.NewEncoder(out).Encode(e)
 		mu.Unlock()
 	}
@@ -159,6 +163,15 @@ func consume(r io.Reader, out io.Writer, mu *sync.Mutex) {
 func main() {
 	if len(os.Args) < 2 {
 		os.Exit(2)
+	}
+	var journals []*journal
+	if directory := os.Getenv("WAF_EVENTS_DIR"); directory != "" {
+		j, err := newJournal(directory, os.Getenv("MODSEC_RULE_ENGINE"))
+		if err != nil {
+			json.NewEncoder(os.Stdout).Encode(event{Type: "waf.runtime", Kind: "journal-open-failed"})
+			os.Exit(2)
+		}
+		journals = append(journals, j)
 	}
 	child := exec.Command(os.Args[1], os.Args[2:]...)
 	stdout, err := child.StdoutPipe()
@@ -173,6 +186,21 @@ func main() {
 		json.NewEncoder(os.Stdout).Encode(event{Type: "waf.runtime", Kind: "start-failed"})
 		os.Exit(2)
 	}
+	stopHeartbeat := make(chan struct{})
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		for {
+			for _, j := range journals {
+				_ = j.heartbeat(true, proxyHealthy())
+			}
+			select {
+			case <-stopHeartbeat:
+				return
+			case <-time.After(5 * time.Second):
+			}
+		}
+	}()
 	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	go func() {
@@ -183,10 +211,15 @@ func main() {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); consume(stdout, os.Stdout, &mu) }()
-	go func() { defer wg.Done(); consume(stderr, os.Stdout, &mu) }()
+	go func() { defer wg.Done(); consume(stdout, os.Stdout, &mu, journals...) }()
+	go func() { defer wg.Done(); consume(stderr, os.Stdout, &mu, journals...) }()
 	wg.Wait()
 	err = child.Wait()
+	close(stopHeartbeat)
+	<-heartbeatDone
+	for _, j := range journals {
+		_ = j.heartbeat(false, false)
+	}
 	signal.Stop(signals)
 	if err != nil {
 		var exit *exec.ExitError
