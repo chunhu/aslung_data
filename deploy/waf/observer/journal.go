@@ -31,18 +31,20 @@ type journal struct {
 	probes                                                    map[string]event
 }
 type journalStatus struct {
-	Version      int    `json:"version"`
-	Instance     string `json:"instance"`
-	Started      string `json:"started_at"`
-	Heartbeat    string `json:"heartbeat_at"`
-	Running      bool   `json:"collector_running"`
-	Healthy      bool   `json:"proxy_healthy"`
-	Storage      bool   `json:"storage_ok"`
-	Configured   string `json:"configured_engine"`
-	Observed     string `json:"observed_engine"`
-	LastAudit    string `json:"last_audit_at"`
-	MaxFiles     int    `json:"max_files"`
-	SegmentBytes int    `json:"segment_bytes"`
+	Version        int      `json:"version"`
+	Instance       string   `json:"instance"`
+	Started        string   `json:"started_at"`
+	Heartbeat      string   `json:"heartbeat_at"`
+	Running        bool     `json:"collector_running"`
+	Healthy        bool     `json:"proxy_healthy"`
+	Storage        bool     `json:"storage_ok"`
+	Configured     string   `json:"configured_engine"`
+	Observed       string   `json:"observed_engine"`
+	LastAudit      string   `json:"last_audit_at"`
+	MaxFiles       int      `json:"max_files"`
+	SegmentBytes   int      `json:"segment_bytes"`
+	TrustedProxies []string `json:"trusted_proxy_cidrs"`
+	IPSchema       int      `json:"ip_schema"`
 }
 
 func newJournal(dir, configured string) (*journal, error) {
@@ -141,7 +143,7 @@ func (j *journal) append(e event) event {
 func (j *journal) heartbeat(running, healthy bool) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	status := journalStatus{Version: 1, Instance: j.instance, Started: j.started, Heartbeat: time.Now().UTC().Format(time.RFC3339), Running: running, Healthy: healthy, Storage: !j.failed, Configured: j.configured, Observed: j.lastEngine, LastAudit: j.lastAudit, MaxFiles: journalFiles, SegmentBytes: journalLimit}
+	status := journalStatus{Version: 1, Instance: j.instance, Started: j.started, Heartbeat: time.Now().UTC().Format(time.RFC3339), Running: running, Healthy: healthy, Storage: !j.failed, Configured: j.configured, Observed: j.lastEngine, LastAudit: j.lastAudit, MaxFiles: journalFiles, SegmentBytes: journalLimit, TrustedProxies: trustedProxyNames(), IPSchema: 1}
 	data, err := json.Marshal(status)
 	if err != nil {
 		return err

@@ -25,25 +25,29 @@ var safeID = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,80}$`)
 var digits = regexp.MustCompile(`^[0-9]{1,10}$`)
 
 type event struct {
-	EntryID string   `json:"record_id,omitempty"`
-	Type    string   `json:"type"`
-	At      string   `json:"at"`
-	ID      string   `json:"request_id,omitempty"`
-	IP      string   `json:"client_ip,omitempty"`
-	Route   string   `json:"route,omitempty"`
-	Method  string   `json:"method,omitempty"`
-	Status  int      `json:"status,omitempty"`
-	Engine  string   `json:"engine,omitempty"`
-	Rules   []string `json:"rule_ids,omitempty"`
-	Kind    string   `json:"kind,omitempty"`
+	EntryID  string   `json:"record_id,omitempty"`
+	Type     string   `json:"type"`
+	At       string   `json:"at"`
+	ID       string   `json:"request_id,omitempty"`
+	IP       string   `json:"client_ip,omitempty"`
+	SourceIP string   `json:"source_ip,omitempty"`
+	ProxyIP  string   `json:"proxy_ip,omitempty"`
+	IPStatus string   `json:"ip_status,omitempty"`
+	Route    string   `json:"route,omitempty"`
+	Method   string   `json:"method,omitempty"`
+	Status   int      `json:"status,omitempty"`
+	Engine   string   `json:"engine,omitempty"`
+	Rules    []string `json:"rule_ids,omitempty"`
+	Kind     string   `json:"kind,omitempty"`
 }
 type audit struct {
 	Transaction struct {
 		ID      string `json:"unique_id"`
 		IP      string `json:"client_ip"`
 		Request struct {
-			URI    string `json:"uri"`
-			Method string `json:"method"`
+			URI     string          `json:"uri"`
+			Method  string          `json:"method"`
+			Headers json.RawMessage `json:"headers"`
 		} `json:"request"`
 		Response struct {
 			Status int `json:"http_code"`
@@ -88,6 +92,7 @@ func sanitize(line []byte) event {
 		if net.ParseIP(t.IP) != nil {
 			e.IP = t.IP
 		}
+		e.SourceIP, e.ProxyIP, e.IPStatus = sourceAddress(t.IP, t.Request.Headers, trustedProxies)
 		e.Route = routeClass(t.Request.URI)
 		for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} {
 			if t.Request.Method == m {
@@ -161,6 +166,19 @@ func consume(r io.Reader, out io.Writer, mu *sync.Mutex, journals ...*journal) {
 	}
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--check-proxy-config" {
+		if checkProxyConfig(os.Stdin, os.Stdout) != nil {
+			os.Stderr.WriteString("Invalid WAF_TRUSTED_PROXY_CIDRS configuration.\n")
+			os.Exit(2)
+		}
+		return
+	}
+	var proxyErr error
+	trustedProxies, proxyErr = parseTrustedProxies(os.Getenv("WAF_TRUSTED_PROXY_CIDRS"))
+	if proxyErr != nil {
+		json.NewEncoder(os.Stdout).Encode(event{Type: "waf.runtime", Kind: "invalid-trusted-proxies"})
+		os.Exit(2)
+	}
 	if mode := os.Getenv("MODSEC_RULE_ENGINE"); mode != "DetectionOnly" && mode != "On" {
 		json.NewEncoder(os.Stdout).Encode(event{Type: "waf.runtime", Kind: "invalid-mode"})
 		os.Exit(2)

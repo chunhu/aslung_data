@@ -18,6 +18,8 @@ server {
     # Inspection stops at its own limit; observation must not add a new 413 cap.
     client_max_body_size 0;
     client_body_timeout 60s;
+    # Keep ModSecurity client_ip as the TCP peer; do not enable real_ip rewriting.
+    # Observer separately validates X-Forwarded-For against explicit trusted CIDRs.
     modsecurity on;
     modsecurity_transaction_id "$request_id";
     add_header X-ASLUNG-WAF-Request-ID $request_id always;

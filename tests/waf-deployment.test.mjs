@@ -28,7 +28,7 @@ test('shipping image defaults to observation, pinned, no response buffering insp
  const docker=readFileSync('deploy/waf/Dockerfile','utf8');
  assert.match(docker,/owasp\/modsecurity-crs:.*@sha256:[a-f0-9]{64}/);
  assert.match(docker,/MODSEC_RULE_ENGINE=DetectionOnly/);assert.match(docker,/MODSEC_RESP_BODY_ACCESS=Off/);
- assert.match(docker,/MODSEC_AUDIT_LOG_PARTS=AHZ/);assert.match(docker,/ENTRYPOINT \["\/usr\/local\/bin\/waf-observer"/);
+ assert.match(docker,/MODSEC_AUDIT_LOG_PARTS=ABHZ/);assert.match(docker,/ENTRYPOINT \["\/usr\/local\/bin\/waf-observer"/);
  const nginx=readFileSync('deploy/waf/default.conf.template','utf8');assert.match(nginx,/proxy_buffering off/);assert.match(nginx,/proxy_read_timeout 1100s/);
  assert.match(nginx,/proxy_set_header X-Forwarded-For \$http_x_forwarded_for/);assert.doesNotMatch(nginx,/proxy_add_x_forwarded_for/);
 });

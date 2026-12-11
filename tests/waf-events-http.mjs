@@ -19,9 +19,9 @@ for(const role of ['admin','basic','member','viewer','device_manager','calibrati
  d.prepare('INSERT INTO sessions VALUES(?,?,?)').run(tokenHash(token),role+'@test.invalid',Date.now()+3600000);cookies[role]='aslung_session='+token;
 }
 const instance='20261211T100000.000000000-0123456789abcdef',now=Date.now();
-const writeStatus=(extra={})=>writeFileSync(join(events,'status.json'),JSON.stringify({version:1,instance,heartbeat_at:new Date().toISOString(),started_at:new Date(now-3600000).toISOString(),collector_running:true,proxy_healthy:true,storage_ok:true,configured_engine:'DetectionOnly',observed_engine:'DetectionOnly',last_audit_at:new Date(now-60000).toISOString(),...extra}));
+const writeStatus=(extra={})=>writeFileSync(join(events,'status.json'),JSON.stringify({version:1,instance,heartbeat_at:new Date().toISOString(),started_at:new Date(now-3600000).toISOString(),collector_running:true,proxy_healthy:true,storage_ok:true,configured_engine:'DetectionOnly',observed_engine:'DetectionOnly',ip_schema:1,trusted_proxy_cidrs:['172.18.0.1/32'],last_audit_at:new Date(now-60000).toISOString(),...extra}));
 writeStatus();
-const rows=Array.from({length:125},(_,n)=>({record_id:instance+':'+String(n+1).padStart(20,'0'),type:'waf.audit',at:new Date(now-(125-n)*60000).toISOString(),request_id:(n+1).toString(16).padStart(32,'0'),route:n%2?'/api/auth/login':'/api/health',method:'GET',status:200,engine:'DetectionOnly',rule_ids:[n%2?'942100':'941100'],token:'NEVER_PRIVATE_WAF_TOKEN',message:'NEVER_PRIVATE_WAF_MESSAGE'}));
+const rows=Array.from({length:125},(_,n)=>({record_id:instance+':'+String(n+1).padStart(20,'0'),type:'waf.audit',at:new Date(now-(125-n)*60000).toISOString(),request_id:(n+1).toString(16).padStart(32,'0'),route:n%2?'/api/auth/login':'/api/health',method:'GET',status:200,engine:'DetectionOnly',rule_ids:[n%2?'942100':'941100'],source_ip:n%2?'2001:db8::abcd':'198.51.100.10',proxy_ip:'172.18.0.1',ip_status:'trusted_proxy',client_ip:'172.18.0.1',token:'NEVER_PRIVATE_WAF_TOKEN',message:'NEVER_PRIVATE_WAF_MESSAGE'}));
 writeFileSync(join(events,`events-${instance}-000001.ndjson`),rows.map(r=>JSON.stringify(r)).join('\n')+'\n');
 let modeState={available:true,mode:'DetectionOnly',revision:0,changed_at:'',switching:false,degraded:false},controlCalls=0,forceControlFailure=false;
 const controlPath=join(dir,'control.sock');
@@ -49,6 +49,10 @@ try{
  }
  let response=await get('/api/waf');assert.equal(response.status,200);assert.match(response.headers.get('cache-control'),/no-store/);
  let data=await response.json();assert.equal(data.status.state,'healthy');assert.equal(data.rows.length,100);assert.equal(data.matched,125);assert.ok(data.next);assert.ok(!JSON.stringify(data).includes('NEVER_PRIVATE'));
+ assert.equal(data.ip_count,2);assert.equal(data.ip_stats.find(v=>v.source_ip==='198.51.100.10').events,63);assert.equal(data.unresolved_audits,0);
+ const ipResult=await (await get('/api/waf?source_ip=2001:0DB8::abcd&proxy_ip=172.18.0.1')).json();assert.equal(ipResult.matched,62);assert.equal(ipResult.ip_stats.length,1);
+ assert.equal((await get('/api/waf?source_ip=198.51.100.999')).status,400);
+ for(const role of ['basic','member','viewer','device_manager','calibration_manager'])assert.equal((await get('/api/waf?source_ip=198.51.100.10',role)).status,403);
  let next=await (await get('/api/waf?before='+encodeURIComponent(data.next))).json();assert.equal(next.rows.length,25);assert.equal(next.next,null);assert.ok(!data.rows.some(a=>next.rows.some(b=>a.id===b.id)));
  const found=await (await get('/api/waf?rule=942100')).json();assert.equal(found.matched,62);
  assert.equal((await (await get('/api/waf?q='+rows[4].request_id)).json()).matched,1);
@@ -56,7 +60,7 @@ try{
  const blocked={...rows[0],record_id:instance+':'+String(126).padStart(20,'0'),engine:'Enabled',status:403,rule_ids:['941100','949110']};
  const appDenied={...blocked,record_id:instance+':'+String(127).padStart(20,'0'),rule_ids:['941100'],outcome:'blocked'};
  appendFileSync(join(events,`events-${instance}-000001.ndjson`),[blocked,appDenied].map(v=>JSON.stringify(v)).join('\n')+'\n');
- const denied=await (await get('/api/waf?outcome=blocked&engine=On')).json();assert.equal(denied.matched,1);assert.equal(denied.blocked,1);assert.equal(denied.rows[0].outcome,'blocked');
+ const denied=await (await get('/api/waf?outcome=blocked&engine=On')).json();assert.equal(denied.matched,1);assert.equal(denied.blocked,1);assert.equal(denied.rows[0].outcome,'blocked');assert.equal(denied.ip_stats[0].blocked,1);assert.equal(denied.ip_stats[0].source_ip,'198.51.100.10');
  const app403=await (await get('/api/waf?outcome=unconfirmed')).json();assert.equal(app403.matched,1);assert.equal(app403.blocked,0);
  assert.equal((await get('/api/waf?outcome=anything')).status,400);
  writeStatus({heartbeat_at:new Date(now-120000).toISOString()});assert.equal((await (await get('/api/waf?status=1')).json()).status.state,'stale');writeStatus();

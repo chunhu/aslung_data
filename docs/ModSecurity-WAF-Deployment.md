@@ -20,7 +20,7 @@
 
 狀態每 15 秒更新，顯示收集程序、代理／後端健康、設定模式、最近稽核確認模式、心跳與最近稽核時間。WAF 每 5 秒更新安全狀態檔；心跳超過 60 秒、停止、紀錄寫入失敗或代理檢查失敗，不會顯示正常。首次啟動模式取自伺服器 `.env` 的 `WAF_MODE`；管理員可從本頁切換，網站不取得 Docker 管理權限。設定模式不是實際執行證據，請比對稽核模式及最後確認時間；沒有命中事件時，不把空清單解讀成沒有攻擊或 WAF 已完整驗證。
 
-查詢支援臺灣日期（結束日包含當日）、事件類型、規則完整編號、模式、處理結果，以及 request ID／路由／規則關鍵字。預設最近七天、稽核事件，每次最多 100 筆，可載入更早紀錄。稽核事件代表請求；規則診斷可能與它重複，不能把兩者相加當成攻擊次數。規則命中亦可能為誤判。
+查詢支援臺灣日期（結束日包含當日）、事件類型、規則完整編號、模式、處理結果、來源／代理 IP 完全比對，以及 request ID／路由／規則／IP 關鍵字。預設最近七天、稽核事件，每次最多 100 筆，可載入更早紀錄。稽核事件代表請求；規則診斷可能與它重複，不能把兩者相加當成攻擊次數。規則命中亦可能為誤判。
 
 摘要寫入專用 `waf-events` volume，最多 5 份、每份約 2 MiB，合計約 10 MiB，依容量輪替而非保證固定天數；輪替後的事件無法在後台找回。只從這次更新開始累積，舊 Docker 日誌不會自動匯入。關閉網頁仍會持續記錄，不需要網頁輪詢才能收集。SQLite 不儲存 WAF 明細，沒有新增資料庫表。
 
@@ -91,7 +91,7 @@ sudo docker compose exec -T waf nginx -t
 
 ModSecurity 原始 JSON 即使省略 headers／body，URI 與 matched data 仍可能包含密碼或 Token，因此使用常駐 `waf-observer` 在 stdout、stderr 進入 Docker logger **之前**做白名單輸出。只保留時間、合法 request ID、IP、固定路由分類、方法、HTTP 狀態、引擎模式及數字 rule IDs；不保存 query string、Cookie、Authorization、request/response body、matched data、原始錯誤文字或未知格式。原始內容只經由程序 pipe 記憶體傳遞，不建立原始 audit 檔案；debug log 關閉、不保留上傳檔。
 
-`waf.runtime` 的 `diagnostic-redacted` 是已遮蔽的啟動／診斷行，並非每筆都是攻擊。設定錯誤可用上方 `nginx -t` 查看；不要為除錯直接把原始 audit log 接回 Docker stdout。日誌 `client_ip` 是 WAF 的 TCP 對端（通常為 Docker bridge），不是保證為訪客 IP；真正來源 IP 沿用外層 Nginx 覆寫後傳給 app 的 X-Forwarded-For。必要時依時間、路由、rule ID 及 Nginx 紀錄交叉比對；現有主機 Nginx 的日誌不在此過濾器範圍。
+`waf.runtime` 的 `diagnostic-redacted` 是已遮蔽的啟動／診斷行，並非每筆都是攻擊。設定錯誤可用上方 `nginx -t` 查看；不要為除錯直接把原始 audit log 接回 Docker stdout。新紀錄的 `proxy_ip` 為本版未套用 real_ip 重寫的 WAF TCP 連線對端，`source_ip` 依可信代理清單與單一 X-Forwarded-For 驗證；`client_ip` 保留舊欄位相容性，不能當作訪客來源。來源判定不會改寫 ModSecurity 既有 REMOTE_ADDR 或新增自動 IP 封鎖。現有主機 Nginx 的日誌不在此過濾器範圍。
 
 Docker logger 每個檔案最多 10 MB，保留 3 個，限制磁碟用量而非保證保留幾天；大量事件會提早輪替。`backup_ec2.sh` 會將現有 WAF 映像一併備份（除非指定 skip-images），但輪替觀察日誌不納入資料備份。需長期保留的驗收摘要請另行受控匯出。
 
@@ -103,6 +103,70 @@ sudo docker compose ps -a waf
 ```
 
 若主機有 Node，也可用 `node scripts/host-resources.mjs --docker`，已納入 WAF。觀察主機記憶體、swap、WAF restart count、OOM 與請求延遲，依實測調整上限或 EC2 規格。重開機由 restart: unless-stopped 恢復；不要在應保持啟動時手動 stop 後期待 restart policy 自動解除停止狀態。
+
+## 真實來源 IP、代理信任及統計
+
+來源紀錄與 IP 統計僅在系統管理員的 WAF 頁面／API 提供，其他角色及匿名請求仍被拒絕。新增欄位為來源 IP、代理 IP、來源判定；來源與代理 IP 可分別完全比對 IPv4／IPv6，也可用關鍵字查詢。IPv6 壓縮、大小寫與 IPv4-mapped IPv6 會正規化；不以 IP 推定人員身分。
+
+信任邊界為「指定 TCP 代理 → 單一 X-Forwarded-For」。本版不啟用 WAF Nginx 的 real_ip 重寫，保留原始 TCP peer 作為 proxy_ip。`WAF_TRUSTED_PROXY_CIDRS` 只接受逗號分隔 IP／CIDR，最多 64 項；空白信任清單不採信任何轉送來源，拒絕 DNS 名稱、無效位址及 0.0.0.0/0、::/0。來源判定規則：
+
+- 可信 peer ＋單一有效 X-Forwarded-For → `trusted_proxy`，保存來源及代理 IP。
+- 非可信 peer 帶轉送欄位 → `untrusted_proxy`，不採信來源。
+- 多個 IP、重複標頭、陣列、格式錯誤或缺少必要資訊 → 不採信來源，顯示對應原因。
+- 未受信任或缺少轉送資訊的連線，即使是本機驗證，也只保存對端／代理 IP，不推定為真正訪客。
+- 舊版摘要只有 client_ip → 僅列為舊代理資訊，來源未確認，不做回推。
+
+外層主機 Nginx 必須覆寫 X-Forwarded-For，不能保留訪客自填值或追加不受信任的鏈。確認真正服務該網域的 HTTPS location 內已有：
+
+```nginx
+proxy_set_header X-Forwarded-For $remote_addr;
+```
+
+若 Nginx 前還有 CloudFront、ALB、院內代理等，須先由主機 Nginx 依實際可信代理鏈確認來源，不能直接照用訪客標頭。修改主機設定後先 `sudo nginx -t`，通過才 `sudo systemctl reload nginx`。只有本機管理者與被指定代理應能進入 WAF，本版仍只發佈 localhost:3000；信任 CIDR 應盡量縮到 /32 或 /128，不要將整個 Docker 網段列為可信。
+
+### 第一次設定
+
+完整部署新版後，先從外部網路送出下方健康端點合成測試，在後台用回應 request ID 找到新事件的「代理 IP」。此時空白白名單下，轉送來源未確認是預期行為。核對該 peer 確實為主機 Nginx 到 Docker WAF 的對端，再在伺服器 `.env` 設定，例如實際 peer 為 172.18.0.1 時：
+
+```dotenv
+WAF_TRUSTED_PROXY_CIDRS=172.18.0.1/32
+```
+
+此 IP 僅為範例，不能直接當作該 EC2 的位址。Docker 網路重建可能改變 gateway；變動時來源會安全地回到未確認，需重新核對並更新清單。更新 `.env` 後：
+
+```bash
+cd ~/aslung-deployment/aslung_data
+unset WAF_TRUSTED_PROXY_CIDRS
+sudo docker compose up -d --no-deps --force-recreate --wait --wait-timeout 180 waf
+bash scripts/verify-waf.sh
+```
+
+這只套用代理白名單，不清除後台保存的 WAF 模式。完整部署會在正式更新前驗證清單格式；隔離測試用獨立後端的精確 IP 作為唯一可信代理，在兩種 WAF 模式核對可信來源，並確認由 WAF loopback 直接偽造 X-Forwarded-For 不會被採信。首次仍須完整建置 app／WAF，不能只重啟舊映像。
+
+### 外部來源與防偽驗證
+
+從外部電腦執行，健康端點不寫入資料；On 預期 403，DetectionOnly 預期 200：
+
+```bash
+curl -sS --max-time 30 -D - -o /dev/null --get \
+  --data-urlencode 'waf_probe=<script>alert(1)</script>' \
+  https://api.lunglab.rcec.sinica.edu.tw/api/health
+```
+
+以 X-ASLUNG-WAF-Request-ID 查後台，來源判定應為可信代理，來源 IP 應與主機 Nginx 核實的該次連線出口一致，代理 IP 則維持內部 peer。再重送同一測試，加上訪客偽造欄位：
+
+```bash
+curl -sS --max-time 30 -D - -o /dev/null --get \
+  -H 'X-Forwarded-For: 203.0.113.222' \
+  --data-urlencode 'waf_probe=<script>alert(1)</script>' \
+  https://api.lunglab.rcec.sinica.edu.tw/api/health
+```
+
+外層 Nginx 必須覆寫該值；後台來源應仍為真正連線出口，不應變成 203.0.113.222。若不符，先修正外層 Nginx，再啟用可信 peer。不要用此範例 IP 封鎖真實使用者。
+
+來源 IP 統計依目前日期、規則、模式、處理結果及 IP 篩選，掃描所有保留分頁的 audit 請求，列出偵測事件數、WAF 阻擋次數、僅觀察次數、最近發生與最近阻擋時間；規則診斷不重複算成請求。同一 request ID／時間／模式／HTTP 的稽核摘要去重。顯示前 100 個來源（依阻擋數、最近時間排序），可縮小條件；來源未確認事件另行計數，不歸入代理 IP 當成攻擊者。驗證流量也會計入，不是全站終生攻擊次數。保留仍約 10 MiB，輪替後的事件不在統計內，沒有新增 SQLite 表或外部 IP 查詢服務。
+
+為讀取 X-Forwarded-For，audit parts 改為 ABHZ；原始 request headers 只經匿名 pipe 在 WAF／過濾程序記憶體內解析。仍在寫入 Docker logger 與摘要檔之前做白名單輸出，不保存 Cookie、Authorization、完整 headers、URI query、body 或 matched data；無效轉送值不保留原文。不要停用過濾程序或將原始 audit 串流直接接到 Docker 日誌。相關設定依據：[Nginx 可信代理定義](https://nginx.org/en/docs/http/ngx_http_realip_module.html)。
 
 ## 切換觀察／阻擋模式
 

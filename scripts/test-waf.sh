@@ -27,6 +27,7 @@ waf_image=$("${DOCKER[@]}" image inspect --format '{{.Id}}' "$waf_ref") || { ech
 [[ "$app_image" == sha256:* && "$waf_image" == sha256:* ]] || { echo '無法確認本機映像 ID。' >&2; exit 1; }
 # Validate the effective Compose value without requiring Node on the EC2 host.
 mode=$("${DOCKER[@]}" compose config --format json | "${DOCKER[@]}" run --rm -i --network none --entrypoint node "$app_image" scripts/check-waf-mode.mjs)
+"${DOCKER[@]}" compose config --format json | "${DOCKER[@]}" run --rm -i --network none --entrypoint /usr/local/bin/waf-observer "$waf_image" --check-proxy-config
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -41,11 +42,13 @@ trap 'exit 143' TERM
     --mount "type=volume,src=$journal,dst=/app/waf-events,readonly" \
     --mount "type=volume,src=$control,dst=/app/waf-control,readonly" \
     --entrypoint node "$app_image" scripts/waf-fixture.mjs >/dev/null
+proxy_ip=$("${DOCKER[@]}" inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$backend")
+[[ -n "$proxy_ip" ]] || { echo "無法取得隔離後端 IP。" >&2; exit 1; }
 # Both directions must pass before a production cutover, regardless of target mode.
 for test_mode in DetectionOnly On; do
     "${DOCKER[@]}" run --rm --network none --entrypoint sh --mount "type=volume,src=$control,dst=/var/lib/aslung-waf-control" "$waf_image" -c 'rm -f /var/lib/aslung-waf-control/mode.json'
     "${DOCKER[@]}" run -d --name "$gateway" --network "$network" --network-alias waf \
-        -e "MODSEC_RULE_ENGINE=$test_mode" \
+        -e "MODSEC_RULE_ENGINE=$test_mode" -e "WAF_TRUSTED_PROXY_CIDRS=$proxy_ip" \
         --mount "type=volume,src=$journal,dst=/var/lib/aslung-waf" \
         --mount "type=volume,src=$control,dst=/var/lib/aslung-waf-control" \
         --cap-drop ALL --security-opt no-new-privileges:true --memory 384m "$waf_image" >/dev/null
@@ -54,12 +57,16 @@ for test_mode in DetectionOnly On; do
     for attempt in 1 2 3 4 5; do
         if "${DOCKER[@]}" logs "$gateway" 2>&1 | "${DOCKER[@]}" exec -i "$backend" node scripts/check-waf-audit.mjs "$probe" "$test_mode"; then
             "${DOCKER[@]}" exec "$backend" node scripts/check-waf-journal.mjs "$probe" "$test_mode"
+            "${DOCKER[@]}" exec "$backend" node scripts/check-waf-ip.mjs "$probe" trusted_proxy 192.0.2.10 "$proxy_ip"
             passed=1
             break
         fi
         sleep 1
     done
     [[ "$passed" -eq 1 ]] || { echo "WAF 隔離測試失敗：$test_mode；既有正式入口尚未切換。" >&2; exit 1; }
+    spoof_headers=$("${DOCKER[@]}" exec "$gateway" curl --silent --show-error --max-time 10 -D - -o /dev/null -H 'X-Forwarded-For: 203.0.113.222' 'http://127.0.0.1:8080/api/health?waf_probe=%3Cscript%3Ealert%281%29%3C%2Fscript%3E')
+    spoof_id=$(printf '%s\n' "$spoof_headers" | tr -d '\r' | awk 'tolower($1)=="x-aslung-waf-request-id:"{print $2;found=1}END{if(!found)exit 1}')
+    "${DOCKER[@]}" exec "$backend" node scripts/check-waf-ip.mjs "$spoof_id" untrusted_proxy '' 127.0.0.1
     "${DOCKER[@]}" exec "$backend" node scripts/check-waf-control.mjs "$test_mode"
     "${DOCKER[@]}" rm -f "$gateway" >/dev/null
 done

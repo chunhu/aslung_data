@@ -38,3 +38,20 @@ test('outcome filtering and matched totals never equate application 403 with WAF
  data=await queryWafEvents(new URLSearchParams({outcome:'blocked',engine:'On'}),{dir,now});assert.equal(data.matched,1);assert.equal(data.rows[0].outcome,'blocked');assert.equal(data.rows[0].engine,'On');
  assert.throws(()=>wafFilters(new URLSearchParams({outcome:'anything'}),now));
 }));
+test('source/proxy queries and IP totals use all matching audit pages, normalize IPv6 and exclude untrusted/legacy sources',async()=>fixture(async dir=>{
+ const recent=new Date(now-1000).toISOString();
+ const cases=Array.from({length:130},(_,n)=>({...row(n+1),at:recent,engine:'On',status:403,rule_ids:['941100','949110'],client_ip:'172.18.0.1',source_ip:'198.51.100.10',proxy_ip:'172.18.0.1',ip_status:'trusted_proxy'}));
+ cases.push({...row(131),at:new Date(now).toISOString(),source_ip:'2001:db8::abcd',proxy_ip:'172.18.0.1',ip_status:'trusted_proxy'});
+ cases.push({...row(132),source_ip:'203.0.113.99',proxy_ip:'172.18.0.9',ip_status:'untrusted_proxy'});
+ cases.push({...row(133),client_ip:'172.18.0.1',source_ip:'203.0.113.99'});
+ cases.push({...row(134),type:'waf.rule',source_ip:'198.51.100.10',proxy_ip:'172.18.0.1',ip_status:'trusted_proxy'});
+ await writeFile(join(dir,file),cases.map(v=>JSON.stringify(v)).join('\n')+'\n');
+ let data=await queryWafEvents(new URLSearchParams(),{dir,now});assert.equal(data.rows.length,100);assert.equal(data.ip_count,2);assert.equal(data.unresolved_audits,2);
+ assert.equal(data.ip_stats[0].blocked,130);assert.equal(data.ip_stats[0].last_seen,recent);assert.equal(data.ip_stats[0].last_blocked,recent);
+ const page=await queryWafEvents(new URLSearchParams({before:data.next}),{dir,now});assert.deepEqual(page.ip_stats,data.ip_stats);
+ data=await queryWafEvents(new URLSearchParams({source_ip:'::ffff:198.51.100.10',proxy_ip:'172.18.0.1'}),{dir,now});assert.equal(data.matched,130);
+ data=await queryWafEvents(new URLSearchParams({source_ip:'2001:0DB8:0:0:0:0:0:abcd'}),{dir,now});assert.equal(data.matched,1);assert.equal(data.ip_stats[0].last_seen,new Date(now).toISOString());
+ data=await queryWafEvents(new URLSearchParams({q:'198.51.100.10'}),{dir,now});assert.equal(data.matched,130);
+ data=await queryWafEvents(new URLSearchParams({source_ip:'203.0.113.99'}),{dir,now});assert.equal(data.matched,0);
+ for(const ip of ['1.2.3.999','198.51.100.0/24','2001:db8::1%eth0','1.2.3.4, 5.6.7.8'])assert.throws(()=>wafFilters(new URLSearchParams({source_ip:ip}),now));
+}));
