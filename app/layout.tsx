@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Script from "next/script";
+import {headers} from "next/headers";
 import VisitTracker from "@/components/VisitTracker";
 import "./globals.css";
 
@@ -12,15 +13,17 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Reading request headers also makes every page dynamic for its fresh nonce.
+  const nonce=(await headers()).get('x-nonce')??undefined;
   return (
     <html lang="zh-Hant">
       <body className="antialiased">
-        <Script id="translation-dom-compat" strategy="beforeInteractive" dangerouslySetInnerHTML={{
+        <Script id="translation-dom-compat" nonce={nonce} strategy="beforeInteractive" dangerouslySetInnerHTML={{
           __html: `
             if (typeof Node === 'function' && Node.prototype) {
               const originalRemoveChild = Node.prototype.removeChild;
