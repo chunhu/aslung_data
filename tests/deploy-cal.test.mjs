@@ -13,7 +13,7 @@ test('calibration deploy script has valid Bash syntax and a side-effect-free hel
   const help=spawnSync(bash,['scripts/deploy_cal.sh','--help'],{encoding:'utf8'});assert.equal(help.status,0,help.stderr);assert.match(help.stdout,/codex\/calibration-management/);
 });
 
-for(const scenario of ['success','dirty','build-failure','s3-failure','backup-failure','mysql-failure'])test('calibration deployment ordering and failure handling: '+scenario,{skip:!existsSync(bash)},async()=>{
+for(const scenario of ['success','waf-branch','dirty','build-failure','waf-failure','waf-verification-failure','s3-failure','backup-failure','mysql-failure'])test('calibration deployment ordering and failure handling: '+scenario,{skip:!existsSync(bash)},async()=>{
   const root=await mkdtemp(join(process.cwd(),'.tools','deploy-cal-test-'));
   try{
     const bin=join(root,'bin');await mkdir(bin);await mkdir(join(root,'scripts'));await mkdir(join(root,'lib'));await mkdir(join(root,'.git'));
@@ -21,6 +21,8 @@ for(const scenario of ['success','dirty','build-failure','s3-failure','backup-fa
     await writeFile(join(root,'compose.yaml'),'services: {}\n');await writeFile(join(root,'.env'),'# fixture only\n');
     await writeFile(join(root,'lib','processing-jobs.mjs'),'');await writeFile(join(root,'scripts','calibration-worker.mjs'),'');
     await writeFile(join(root,'scripts','setup-autostart.sh'),'#!/usr/bin/env bash\necho autostart >> "$DEPLOY_TEST_LOG"\n');
+    await writeFile(join(root,'scripts','test-waf.sh'),'#!/usr/bin/env bash\necho waf-isolated-test >> "$DEPLOY_TEST_LOG"\n[[ $DEPLOY_TEST_CASE != waf-failure ]]\n');
+    await writeFile(join(root,'scripts','verify-waf.sh'),'#!/usr/bin/env bash\necho waf-live-check >> "$DEPLOY_TEST_LOG"\n[[ $DEPLOY_TEST_CASE != waf-verification-failure ]]\n');
     const mocks={
       git:`#!/usr/bin/env bash
 if [[ $1 == -c ]]; then shift 2; fi
@@ -29,7 +31,7 @@ case "$1 $2" in
  'diff --quiet') [[ $DEPLOY_TEST_CASE != dirty ]] ;;
  'rev-parse --show-toplevel') pwd ;;
  'rev-parse --git-common-dir') echo .git ;;
- 'rev-parse HEAD'|'rev-parse origin/codex/calibration-management') echo fixture-commit ;;
+ 'rev-parse HEAD'|'rev-parse origin/codex/calibration-management'|'rev-parse origin/codex/modsecurity-waf') echo fixture-commit ;;
  *) exit 0 ;;
 esac
 `,
@@ -51,22 +53,29 @@ esac
     };
     for(const [name,contents] of Object.entries(mocks))await writeFile(join(bin,name),contents,{mode:0o755});
     const trace=join(root,'trace.log');await writeFile(trace,'');
-    const result=spawnSync(bash,['-c','cd -- "$DEPLOY_TEST_ROOT" && export PATH="$DEPLOY_TEST_BIN:$PATH" && [[ "$(command -v git)" == "$DEPLOY_TEST_BIN/git" ]] && [[ "$(command -v docker)" == "$DEPLOY_TEST_BIN/docker" ]] && exec bash scripts/deploy_cal.sh'],{cwd:root,encoding:'utf8',timeout:30000,env:{...process.env,DEPLOY_TEST_ROOT:posix(root),DEPLOY_TEST_BIN:posix(bin),DEPLOY_TEST_LOG:posix(trace),DEPLOY_TEST_CASE:scenario}});
+    const result=spawnSync(bash,['-c','cd -- "$DEPLOY_TEST_ROOT" && export PATH="$DEPLOY_TEST_BIN:$PATH" && [[ "$(command -v git)" == "$DEPLOY_TEST_BIN/git" ]] && [[ "$(command -v docker)" == "$DEPLOY_TEST_BIN/docker" ]] && exec bash scripts/deploy_cal.sh'],{cwd:root,encoding:'utf8',timeout:30000,env:{...process.env,DEPLOY_BRANCH:scenario==='waf-branch'?'codex/modsecurity-waf':'',DEPLOY_TEST_ROOT:posix(root),DEPLOY_TEST_BIN:posix(bin),DEPLOY_TEST_LOG:posix(trace),DEPLOY_TEST_CASE:scenario}});
     const log=await readFile(trace,'utf8');
-    if(scenario==='success'){
+    if(scenario==='success'||scenario==='waf-branch'){
       assert.equal(result.status,0,result.stdout+result.stderr);
-      assert.match(log,/git switch codex\/calibration-management/);assert.match(log,/git merge --ff-only origin\/codex\/calibration-management/);
+      const branch=scenario==='waf-branch'?'codex/modsecurity-waf':'codex/calibration-management';
+      assert.ok(log.includes('git switch '+branch));assert.ok(log.includes('git merge --ff-only origin/'+branch));
       assert.ok(log.indexOf('build app calibration-worker')<log.indexOf('stop -t 120 calibration-worker'));
       assert.ok(log.indexOf('scripts/check-calibration-s3.mjs')<log.indexOf('stop -t 120 calibration-worker'));
+      assert.ok(log.indexOf('waf-isolated-test')<log.indexOf('stop -t 120 calibration-worker'));
+      assert.match(log,/build waf/);assert.match(log,/up -d --no-build --wait --wait-timeout 180 app waf/);
+      assert.ok(log.indexOf('build waf')>log.indexOf('build app calibration-worker'));
+      assert.ok(log.indexOf('waf-live-check')>log.indexOf('up -d --no-build --wait'));
+      assert.ok(log.indexOf('waf-live-check')<log.indexOf('scripts/check-calibration-mysql.mjs'));
       assert.ok(log.indexOf('run --rm --no-deps')<log.indexOf('up -d --no-build --wait'));
       assert.ok(log.indexOf('up -d --no-build --wait')<log.indexOf('up -d --no-build --force-recreate calibration-worker'));
       assert.ok(log.indexOf('scripts/check-calibration-mysql.mjs')>log.indexOf('stop -t 120 calibration-worker'));
       assert.ok(log.indexOf('scripts/check-calibration-mysql.mjs')<log.indexOf('up -d --no-build --force-recreate calibration-worker'));assert.match(result.stdout,/部署完成/);
     }else{
-      assert.notEqual(result.status,0);if(scenario==='mysql-failure'){assert.doesNotMatch(log,/up -d --no-build --force-recreate calibration-worker/);assert.match(result.stderr,/worker 已停止/);}else assert.doesNotMatch(log,/up -d/);
+      assert.notEqual(result.status,0);if(['mysql-failure','waf-verification-failure'].includes(scenario)){assert.doesNotMatch(log,/up -d --no-build --force-recreate calibration-worker/);assert.match(result.stderr,/worker 已停止/);}else assert.doesNotMatch(log,/up -d/);
       if(scenario==='dirty')assert.doesNotMatch(log,/git fetch|docker/);
       if(scenario==='build-failure')assert.doesNotMatch(log,/stop -t|run --rm/);
       if(scenario==='s3-failure')assert.doesNotMatch(log,/stop -t/);
+      if(scenario==='waf-failure')assert.doesNotMatch(log,/stop -t|scripts\/check-calibration-s3/);
       if(scenario==='backup-failure')assert.match(log,/stop -t 120 calibration-worker/);
     }
     assert.doesNotMatch(log,/git reset|git stash|down -v|switch main/);

@@ -3,7 +3,7 @@
 # Load functions before switching Git refs: Git may replace this script on disk.
 set -Eeuo pipefail
 
-TARGET_BRANCH='codex/calibration-management'
+TARGET_BRANCH=${DEPLOY_BRANCH:-codex/calibration-management}
 CURRENT_STAGE='初始化'
 DEPLOY_STARTED_AT=$(date +%s)
 STAGE_NAMES=()
@@ -104,7 +104,8 @@ NODE
 
 start_website() {
     APP_UPDATE_STARTED=1
-    "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout 180 app
+    "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout 180 app waf
+    bash scripts/verify-waf.sh
 }
 
 start_worker() {
@@ -130,13 +131,16 @@ main() {
             --no-cache) no_cache=1 ;;
             -h|--help)
                 echo '用法：bash scripts/deploy_cal.sh [--no-cache]'
-                echo "部署 $TARGET_BRANCH，備份既有 SQLite，並啟動網站與校正 worker。"
-                echo '預設使用 Docker 建置快取；即使 Git 無更新仍檢查並部署兩項服務。'
+                echo '指定其他分支：DEPLOY_BRANCH=codex/modsecurity-waf bash scripts/deploy_cal.sh'
+                echo "部署 ${TARGET_BRANCH}，備份既有 SQLite，並啟動網站、觀察 WAF 與校正 worker。"
+                echo '預設使用 Docker 建置快取；即使 Git 無更新仍檢查並部署三項服務。'
                 return 0 ;;
             *) echo "不支援的參數：$argument" >&2; return 2 ;;
         esac
     done
     cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+    [[ "$TARGET_BRANCH" == codex/* ]] || die '部署分支必須使用 codex/ 前綴。'
+    git check-ref-format --branch "$TARGET_BRANCH" >/dev/null || die '部署分支名稱不正確。'
     for command_name in git docker flock systemctl; do
         command -v "$command_name" >/dev/null || die "缺少必要指令：$command_name；此腳本適用 Ubuntu EC2。"
     done
@@ -157,21 +161,27 @@ main() {
     run_stage '更新校正分支（僅 fast-forward）' update_branch
     run_stage '設定開機自動啟動' bash scripts/setup-autostart.sh --services-only
     run_stage '檢查 Docker Compose 設定' "${COMPOSE[@]}" config --quiet
-    local build_options=()
-    if [[ "$no_cache" -eq 1 ]]; then build_options+=(--no-cache); fi
-    run_stage '建置網站與校正 worker 映像' "${COMPOSE[@]}" --progress plain build "${build_options[@]}" app calibration-worker
+    if [[ "$no_cache" -eq 1 ]]; then
+        run_stage '建置網站與 worker' "${COMPOSE[@]}" --progress plain build --no-cache app calibration-worker
+        run_stage '建置觀察 WAF' "${COMPOSE[@]}" --progress plain build --no-cache waf
+    else
+        run_stage '建置網站與 worker' "${COMPOSE[@]}" --progress plain build app calibration-worker
+        run_stage '建置觀察 WAF' "${COMPOSE[@]}" --progress plain build waf
+    fi
+    run_stage '隔離驗證 ModSecurity、CRS 與觀察日誌' bash scripts/test-waf.sh
     run_stage '檢查校正成果儲存設定與 S3 讀寫' "${COMPOSE[@]}" run --rm --no-deps -T --entrypoint node app scripts/check-calibration-s3.mjs
     run_stage '暫停校正 worker' stop_worker
     run_stage '升級前備份與完整性檢查' backup_database
     run_stage '更新網站並等待健康檢查' start_website
     run_stage '啟動校正 worker 並驗證' start_worker
-    "${COMPOSE[@]}" ps app calibration-worker
+    "${COMPOSE[@]}" ps app waf calibration-worker
     printf '\n部署完成：%s @ %s\n' "$TARGET_BRANCH" "$DEPLOY_COMMIT"
     local index
     for index in "${!STAGE_NAMES[@]}"; do printf '  %s：%s 秒\n' "${STAGE_NAMES[$index]}" "${STAGE_SECONDS[$index]}"; done
     echo "總耗時：$(($(date +%s) - DEPLOY_STARTED_AT)) 秒"
     echo '開機後網站與 worker 依 restart: unless-stopped 恢復。'
     echo '全域／單台校正排程沿用資料庫中的設定；本腳本不會自動開啟排程。'
+    echo 'WAF 為 DetectionOnly 觀察模式，尚未阻擋攻擊；Nginx 127.0.0.1:3000 入口不變。'
 }
 
 main "$@"

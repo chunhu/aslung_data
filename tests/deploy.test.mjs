@@ -15,6 +15,7 @@ function deploy({fail='',upToDate=false,force=false,setup=false}={}) {
   const script=join(scripts,'deploy.sh'),log=join(directory,'commands.log');
   copyFileSync(new URL('../scripts/deploy.sh',import.meta.url),script);
   copyFileSync(new URL('../scripts/setup-autostart.sh',import.meta.url),join(scripts,'setup-autostart.sh'));
+  writeFileSync(join(scripts,'verify-waf.sh'),'#!/bin/bash\necho waf-live-check >> "$DEPLOY_TEST_LOG"\n');
   writeFileSync(join(bin,'git'),`#!/bin/bash
 printf 'git %s\\n' "$*" >> "$DEPLOY_TEST_LOG"
 if [[ "$1" == fetch && "$DEPLOY_FAIL" == fetch ]]; then exit 17; fi

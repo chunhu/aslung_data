@@ -25,6 +25,8 @@ curl -sS -D - -o /dev/null https://api.lunglab.rcec.sinica.edu.tw/login
 
 ## WAF 架構選擇
 
+已另提供免 ALB 的 ModSecurity＋OWASP CRS 觀察模式，部署在現有 EC2，見 [自架 WAF 部署與驗證](ModSecurity-WAF-Deployment.md)。下方保留 AWS WAF＋ALB 的替代方案，並非本版自架 WAF 必要步驟。
+
 先向機構網管確認網域是否已有院內 WAF，以及公開 DNS 實際經過哪些代理。掃描「未偵測到」不能單獨證明完全沒有防護，需以關聯設定與日誌證明。
 
 若 EC2 前已有 Application Load Balancer（ALB），把 AWS WAF Web ACL 關聯到既有 ALB。若目前為公開 EC2 → Nginx → app，建議新增 ALB + AWS WAF：

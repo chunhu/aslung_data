@@ -18,7 +18,7 @@ const report={timestamp:new Date().toISOString(),platform:os.platform(),cpus:os.
 if(process.argv.includes('--docker')){
   const command=(args)=>execFileSync('docker',args,{encoding:'utf8',timeout:10000,maxBuffer:128*1024,stdio:['ignore','pipe','pipe']}).trim();
   try{
-    const ids=command(['compose','--profile','calibration','ps','-q','app','calibration-worker']).split(/\s+/).filter(Boolean);
+    const ids=command(['compose','--profile','calibration','ps','-q','app','waf','calibration-worker']).split(/\s+/).filter(Boolean);
     if(ids.some(id=>!/^([a-f0-9]{12}|[a-f0-9]{64})$/.test(id)))throw new Error('Invalid container ID');
     report.containers=[];
     for(const id of ids){

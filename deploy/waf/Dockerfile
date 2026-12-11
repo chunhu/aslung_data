@@ -1,0 +1,24 @@
+# Official CRS 4.31.0 + Nginx/ModSecurity; fixed multi-architecture manifest.
+FROM golang:1.27.5-alpine AS observer
+WORKDIR /src
+COPY observer/ ./
+ENV CGO_ENABLED=0 GOMAXPROCS=1
+RUN go test ./... && go build -trimpath -ldflags="-s -w" -o /waf-observer .
+
+FROM owasp/modsecurity-crs:4.31.0-nginx-202612100312@sha256:74164b165d1e9002dfd6e9aa690906757519f345410850b0cdc6b2294a49b904
+COPY --from=observer /waf-observer /usr/local/bin/waf-observer
+COPY default.conf.template /etc/nginx/templates/conf.d/default.conf.template
+ENV MODSEC_RULE_ENGINE=DetectionOnly \
+    BLOCKING_PARANOIA=1 DETECTION_PARANOIA=1 \
+    MODSEC_REQ_BODY_ACCESS=On MODSEC_REQ_BODY_LIMIT=13107200 \
+    MODSEC_REQ_BODY_NOFILES_LIMIT=13107200 MODSEC_REQ_BODY_LIMIT_ACTION=ProcessPartial \
+    MODSEC_RESP_BODY_ACCESS=Off MODSEC_UPLOAD_KEEP_FILES=Off \
+    MODSEC_AUDIT_ENGINE=RelevantOnly MODSEC_AUDIT_LOG=/dev/stdout \
+    MODSEC_AUDIT_LOG_FORMAT=JSON MODSEC_AUDIT_LOG_TYPE=Serial MODSEC_AUDIT_LOG_PARTS=AHZ \
+    MODSEC_DEBUG_LOGLEVEL=0 \
+    NGINX_WORKER_PROCESSES=1 WORKER_CONNECTIONS=512 \
+    RESOLVERS=127.0.0.11 RESOLVER_CONFIG="valid=5s ipv6=off"
+# Filter BOTH stdout and stderr before Docker stores logs. Raw audit messages can
+# contain matched password/token values even with request headers/body excluded.
+ENTRYPOINT ["/usr/local/bin/waf-observer", "/docker-entrypoint.sh"]
+CMD ["nginx", "-g", "daemon off;"]

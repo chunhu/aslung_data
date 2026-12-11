@@ -20,8 +20,9 @@ done
 if [[ ${1:-} != "--services-only" ]]; then
     # Apply compose.yaml's restart policy and resume a manually stopped container.
     # Use the existing image: boot configuration never needs a rebuild or git pull.
-    sudo docker compose up -d --no-build --wait --wait-timeout 180 app
-    sudo docker compose ps app
+    sudo docker compose up -d --no-build --wait --wait-timeout 180 app waf
+    bash scripts/verify-waf.sh
+    sudo docker compose ps app waf
     echo "網站健康檢查通過。"
 fi
 echo "已設定 Docker、containerd 與 Nginx 開機自動啟動。"

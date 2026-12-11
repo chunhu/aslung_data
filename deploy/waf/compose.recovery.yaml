@@ -1,0 +1,6 @@
+# Manual temporary recovery ONLY, after stopping waf. This bypasses WAF.
+# Normal deployment with compose.yaml removes this port and restores WAF.
+services:
+  app:
+    ports:
+      - "127.0.0.1:3000:3000"

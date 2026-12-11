@@ -10,8 +10,9 @@ services:
     cpu_shares: 1024
     # Optional app cap; 0 keeps the existing unlimited setting.
     mem_limit: ${APP_MEMORY_LIMIT:-0}
-    ports:
-      - "127.0.0.1:3000:3000"
+    # Only WAF publishes the existing host port. Nginx keeps its current upstream.
+    expose:
+      - "3000"
     volumes:
       - aslung-data:/app/data
       - aslung-backups:/app/backups
@@ -21,6 +22,36 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+  waf:
+    build:
+      context: ./deploy/waf
+    restart: unless-stopped
+    init: true
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:8080"
+    # Deliberately no .env, database, S3 credentials or data volumes.
+    cpu_shares: 512
+    cpus: ${WAF_CPUS:-0.5}
+    mem_limit: ${WAF_MEMORY_LIMIT:-384m}
+    pids_limit: 96
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "5", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 45s
     logging:
       driver: json-file
       options:

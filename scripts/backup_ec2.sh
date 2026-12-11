@@ -76,6 +76,10 @@ WORKER_ID=$("${COMPOSE[@]}" ps -a -q calibration-worker)
 APP_IMAGE=$(docker inspect --format '{{.Image}}' "$APP_ID")
 WORKER_IMAGE=''
 if [[ -n "$WORKER_ID" ]]; then WORKER_IMAGE=$(docker inspect --format '{{.Image}}' "$WORKER_ID"); fi
+WAF_ID=$("${COMPOSE[@]}" ps -a -q waf)
+WAF_IMAGE=''
+[[ "$WAF_ID" != *$'\n'* ]] || die '不支援多個 WAF 容器。'
+if [[ -n "$WAF_ID" ]]; then WAF_IMAGE=$(docker inspect --format '{{.Image}}' "$WAF_ID"); fi
 
 # Read only paths from the live runtime. No secrets or application imports.
 DATABASE=$(docker exec -i "$APP_ID" node --input-type=module - <<'NODE'
@@ -108,12 +112,13 @@ cp -- .env compose.yaml "$DEST/"
 "${GIT[@]}" status --short > "$DEST/git-status.txt"
 "${GIT[@]}" diff HEAD --binary > "$DEST/working-tree.patch"
 "${GIT[@]}" archive --format=tar HEAD | gzip > "$DEST/source-code.tar.gz"
-printf 'app=%s\ncalibration-worker=%s\n' "$APP_IMAGE" "$WORKER_IMAGE" > "$DEST/images.txt"
+printf 'app=%s\ncalibration-worker=%s\nwaf=%s\n' "$APP_IMAGE" "$WORKER_IMAGE" "$WAF_IMAGE" > "$DEST/images.txt"
 
 if [[ "$SAVE_IMAGES" -eq 1 ]]; then
     STAGE='匯出目前容器映像（網站仍運行）'
     IMAGES=("$APP_IMAGE")
     if [[ -n "$WORKER_IMAGE" && "$WORKER_IMAGE" != "$APP_IMAGE" ]]; then IMAGES+=("$WORKER_IMAGE"); fi
+    if [[ -n "$WAF_IMAGE" && "$WAF_IMAGE" != "$APP_IMAGE" && "$WAF_IMAGE" != "$WORKER_IMAGE" ]]; then IMAGES+=("$WAF_IMAGE"); fi
     docker image save "${IMAGES[@]}" | gzip > "$DEST/docker-images.tar.gz"
 fi
 
