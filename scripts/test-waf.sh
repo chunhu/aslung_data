@@ -11,12 +11,20 @@ cleanup(){
     "${DOCKER[@]}" rm -f "$gateway" "$backend" >/dev/null 2>&1 || true
     "${DOCKER[@]}" network rm "$network" >/dev/null 2>&1 || true
 }
+# `compose images` lists images of CREATED containers, so a first deployment has
+# no waf row and an existing app row can still point at the previous image.
+# Resolve build tags from configuration, then pin the actual local image IDs.
+app_ref=$("${DOCKER[@]}" compose config --images app)
+[[ -n "$app_ref" && "$app_ref" != *$'\n'* ]] || { echo '無法唯一解析 app 建置映像名稱。' >&2; exit 1; }
+# Some Compose versions also list waf's app dependency; ignore that exact tag.
+waf_ref=$("${DOCKER[@]}" compose config --images waf | awk -v app="$app_ref" 'NF && $0 != app')
+[[ -n "$waf_ref" && "$waf_ref" != *$'\n'* ]] || { echo '無法唯一解析 waf 建置映像名稱。' >&2; exit 1; }
+app_image=$("${DOCKER[@]}" image inspect --format '{{.Id}}' "$app_ref") || { echo '找不到 app 建置映像，請先建置 app。' >&2; exit 1; }
+waf_image=$("${DOCKER[@]}" image inspect --format '{{.Id}}' "$waf_ref") || { echo '找不到 waf 建置映像，請先建置 waf。' >&2; exit 1; }
+[[ "$app_image" == sha256:* && "$waf_image" == sha256:* ]] || { echo '無法確認本機映像 ID。' >&2; exit 1; }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-app_image=$("${DOCKER[@]}" compose images -q app)
-waf_image=$("${DOCKER[@]}" compose images -q waf)
-[[ -n "$app_image" && -n "$waf_image" ]] || { echo '請先建置 app 與 waf 映像。' >&2; exit 1; }
 "${DOCKER[@]}" network create --internal "$network" >/dev/null
 "${DOCKER[@]}" run -d --name "$backend" --network "$network" --network-alias app \
     --entrypoint node "$app_image" scripts/waf-fixture.mjs >/dev/null

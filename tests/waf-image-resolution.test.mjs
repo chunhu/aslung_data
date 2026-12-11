@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,copyFileSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+for(const scenario of ['first-deploy','dependency-listed','missing-app','missing-waf'])test('WAF isolated test resolves fresh build images without containers: '+scenario,()=>{
+ const root=mkdtempSync(join(process.cwd(),'.tools','waf-image-test-'));
+ try{
+  mkdirSync(join(root,'scripts'));mkdirSync(join(root,'bin'));
+  copyFileSync('scripts/test-waf.sh',join(root,'scripts','test-waf.sh'));
+  const trace=join(root,'trace.jsonl');writeFileSync(trace,'');
+  writeFileSync(join(root,'bin','sudo'),'#!/bin/sh\nexec "$@"\n',{mode:0o755});
+  writeFileSync(join(root,'bin','docker'),`#!${process.execPath}
+import {appendFileSync,readFileSync} from 'node:fs';
+const args=process.argv.slice(2),command=args.join(' ');appendFileSync(process.env.WAF_TRACE,JSON.stringify(args)+'\\n');
+if(command==='compose config --images app')console.log('custom-project-app');
+else if(command==='compose config --images waf')console.log(process.env.WAF_CASE==='dependency-listed'?'custom-project-app\\nregistry.example.test/security/waf:v1':'registry.example.test/security/waf:v1');
+else if(args[0]==='image'&&args[1]==='inspect'){
+ const app=args.at(-1)==='custom-project-app';
+ if(process.env.WAF_CASE===(app?'missing-app':'missing-waf'))process.exit(1);
+ console.log('sha256:'+(app?'a':'b').repeat(64));
+}else if(args[0]==='exec'&&args.includes('scripts/check-waf-probe.mjs'))console.log('c'.repeat(32));
+else if(args[0]==='exec'&&args.includes('scripts/check-waf-audit.mjs'))readFileSync(0,'utf8');
+else if(args[0]==='compose')process.exit(55); // No running-container lookup allowed.
+`,{mode:0o755});
+  const r=spawnSync('bash',[join(root,'scripts','test-waf.sh')],{encoding:'utf8',timeout:10000,env:{...process.env,PATH:join(root,'bin')+':'+process.env.PATH,WAF_TRACE:trace,WAF_CASE:scenario}});
+  const calls=readFileSync(trace,'utf8').trim().split('\n').map(s=>JSON.parse(s));
+  assert.ok(!calls.some(a=>a.includes('images')));
+  if(scenario.startsWith('missing-')){assert.notEqual(r.status,0);assert.ok(!calls.some(a=>a[0]==='run'||a[0]==='network'));}
+  else{
+   assert.equal(r.status,0,r.stdout+r.stderr);
+   const runs=calls.filter(a=>a[0]==='run');assert.equal(runs.length,2);
+   assert.ok(runs[0].includes('sha256:'+'a'.repeat(64)));assert.ok(runs[1].includes('sha256:'+'b'.repeat(64)));
+   assert.ok(calls.some(a=>a[0]==='network'&&a[1]==='create'&&a.includes('--internal')));
+   assert.ok(calls.some(a=>a[0]==='network'&&a[1]==='rm'));
+  }
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
