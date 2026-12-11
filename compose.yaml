@@ -36,6 +36,8 @@ services:
       context: ./deploy/waf
     restart: unless-stopped
     init: true
+    environment:
+      MODSEC_RULE_ENGINE: ${WAF_MODE:-DetectionOnly}
     depends_on:
       app:
         condition: service_healthy

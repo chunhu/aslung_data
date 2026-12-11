@@ -17,9 +17,9 @@ async function fixture(change,run){
 }
 test('probe transmits real public Host to an internal URL, preserves headers and sends complete large JSON',async()=>{
  await fixture(null,async(origin,calls)=>{
-  assert.equal(await probeWaf(origin,{attempts:1}),'a'.repeat(32));assert.equal(calls.length,3);
+  assert.equal(await probeWaf(origin,{attempts:1}),'a'.repeat(32));assert.equal(calls.length,4);
   for(const c of calls){assert.equal(c.host,'api.lunglab.rcec.sinica.edu.tw');assert.equal(c.proto,'https');assert.equal(c.ip,'192.0.2.10')}
-  assert.equal(calls[2].method,'POST');assert.ok(calls[2].size>256000);
+  assert.equal(calls[3].method,'POST');assert.ok(calls[3].size>256000);
  });
 });
 test('forwarded Host corruption is still rejected instead of relaxing the assertion',async()=>{
@@ -29,5 +29,14 @@ test('a blocked synthetic XSS still fails observation verification',async()=>{
  await fixture((data,res,req)=>{if(req.url.includes('waf_probe'))res.statusCode=403},async origin=>assert.rejects(probeWaf(origin,{attempts:1}),/DetectionOnly must pass/));
 });
 test('live probe only performs harmless GETs and does not POST to production',async()=>{
- await fixture(null,async(origin,calls)=>{await probeWaf(origin,{live:true,attempts:1});assert.equal(calls.length,2);assert.ok(calls.every(c=>c.method==='GET'))});
+ await fixture(null,async(origin,calls)=>{await probeWaf(origin,{live:true,attempts:1});assert.equal(calls.length,3);assert.ok(calls.every(c=>c.method==='GET'))});
+});
+
+test('blocking verification requires 403, still verifies normal headers and uploads',async()=>{
+ await fixture((data,res,req)=>{if(req.url.includes('waf_probe'))res.statusCode=403},async(origin,calls)=>{
+  await probeWaf(origin,{mode:'On',attempts:1});assert.equal(calls.length,4);assert.equal(calls[3].method,'POST');
+ });
+ await fixture(null,async origin=>assert.rejects(probeWaf(origin,{mode:'On',attempts:1}),/On must block/));
+ await fixture((data,res)=>data.host='broken',async origin=>assert.rejects(probeWaf(origin,{mode:'On',attempts:1}),/strictly equal/));
+ await assert.rejects(probeWaf('http://invalid',{mode:'Off',attempts:1}),/WAF_MODE/);
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,copyFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-for(const scenario of ['first-deploy','dependency-listed','missing-app','missing-waf'])test('WAF isolated test resolves fresh build images without containers: '+scenario,()=>{
+for(const scenario of ['first-deploy','dependency-listed','missing-app','missing-waf','invalid-mode'])test('WAF isolated test resolves fresh build images without containers: '+scenario,()=>{
  const root=mkdtempSync(join(process.cwd(),'.tools','waf-image-test-'));
  try{
   mkdirSync(join(root,'scripts'));mkdirSync(join(root,'bin'));
@@ -15,6 +15,8 @@ import {appendFileSync,readFileSync} from 'node:fs';
 const args=process.argv.slice(2),command=args.join(' ');appendFileSync(process.env.WAF_TRACE,JSON.stringify(args)+'\\n');
 if(command==='compose config --images app')console.log('custom-project-app');
 else if(command==='compose config --images waf')console.log(process.env.WAF_CASE==='dependency-listed'?'custom-project-app\\nregistry.example.test/security/waf:v1\\nregistry.example.test/security/waf:v1':'registry.example.test/security/waf:v1');
+else if(command==='compose config --format json')console.log('{}');
+else if(args[0]==='run'&&args.includes('scripts/check-waf-mode.mjs')){readFileSync(0,'utf8');if(process.env.WAF_CASE==='invalid-mode')process.exit(1);console.log('On');}
 else if(args[0]==='image'&&args[1]==='inspect'){
  const app=args.at(-1)==='custom-project-app';
  if(process.env.WAF_CASE===(app?'missing-app':'missing-waf'))process.exit(1);
@@ -27,12 +29,15 @@ else if(args[0]==='compose')process.exit(55); // No running-container lookup all
   const calls=readFileSync(trace,'utf8').trim().split('\n').map(s=>JSON.parse(s));
   assert.ok(!calls.some(a=>a.includes('images')));
   if(scenario.startsWith('missing-')){assert.notEqual(r.status,0);assert.ok(!calls.some(a=>a[0]==='run'||a[0]==='network'));}
+  else if(scenario==='invalid-mode'){assert.notEqual(r.status,0);assert.ok(!calls.some(a=>a[0]==='network'||a[0]==='volume'));}
   else{
    assert.equal(r.status,0,r.stdout+r.stderr);
-   const runs=calls.filter(a=>a[0]==='run');assert.equal(runs.length,3);
-   assert.ok(runs[0].includes('--user'));assert.ok(runs[1].includes('sha256:'+'a'.repeat(64)));assert.ok(runs[2].includes('sha256:'+'b'.repeat(64)));
+   const runs=calls.filter(a=>a[0]==='run');assert.equal(runs.length,5);
+   assert.ok(runs[1].includes('--user'));assert.ok(runs[2].includes('sha256:'+'a'.repeat(64)));assert.ok(runs[3].includes('sha256:'+'b'.repeat(64)));
    assert.ok(calls.some(a=>a[0]==='network'&&a[1]==='create'&&a.includes('--internal')));
    assert.ok(calls.some(a=>a[0]==='network'&&a[1]==='rm'));
+   assert.ok(runs[3].includes('MODSEC_RULE_ENGINE=DetectionOnly'));assert.ok(runs[4].includes('MODSEC_RULE_ENGINE=On'));
+   for(const mode of ['DetectionOnly','On'])assert.ok(calls.some(a=>a.includes('scripts/check-waf-audit.mjs')&&a.at(-1)===mode));
   }
  }finally{rmSync(root,{recursive:true,force:true});}
 });

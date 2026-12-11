@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Real engine check after cutover. Harmless /api/health query only; no data writes.
+# Verify the configured mode after cutover. Health endpoint only; no data writes.
 set -Eeuo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 DOCKER=(docker)
@@ -9,13 +9,14 @@ app=$("${COMPOSE[@]}" ps -q app)
 waf=$("${COMPOSE[@]}" ps -q waf)
 [[ -n "$app" && -n "$waf" ]]
 "${DOCKER[@]}" inspect --format '{{json .HostConfig.PortBindings}}' "$app" "$waf" | "${COMPOSE[@]}" exec -T app node scripts/check-waf-bindings.mjs
+mode=$("${COMPOSE[@]}" config --format json | "${COMPOSE[@]}" exec -T app node scripts/check-waf-mode.mjs)
 command -v curl >/dev/null
 headers=$(curl --fail --silent --show-error --max-time 10 -I http://127.0.0.1:3000/api/health)
 printf '%s\n' "$headers" | tr -d '\r' | awk 'tolower($1)=="x-aslung-waf-request-id:"{found=1}END{exit !found}'
-probe=$("${COMPOSE[@]}" exec -T app node scripts/check-waf-probe.mjs http://waf:8080 --live)
+probe=$("${COMPOSE[@]}" exec -T app node scripts/check-waf-probe.mjs http://waf:8080 --live "--mode=$mode")
 for attempt in 1 2 3 4 5; do
-    if "${COMPOSE[@]}" logs --no-color --no-log-prefix --since 2m waf | "${COMPOSE[@]}" exec -T app node scripts/check-waf-audit.mjs "$probe"; then
-        "${COMPOSE[@]}" exec -T app node scripts/check-waf-journal.mjs "$probe"
+    if "${COMPOSE[@]}" logs --no-color --no-log-prefix --since 2m waf | "${COMPOSE[@]}" exec -T app node scripts/check-waf-audit.mjs "$probe" "$mode"; then
+        "${COMPOSE[@]}" exec -T app node scripts/check-waf-journal.mjs "$probe" "$mode"
         exit 0
     fi
     sleep 1

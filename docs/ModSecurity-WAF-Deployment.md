@@ -1,4 +1,4 @@
-# EC2／Nginx 的 ModSecurity＋OWASP CRS 觀察模式
+# EC2／Nginx 的 ModSecurity＋OWASP CRS 觀察與阻擋模式
 
 ## 是否只要重新部署？
 
@@ -8,7 +8,7 @@
 
 ```text
 訪客 → 既有 Nginx（HTTP／HTTPS、覆寫來源標頭）
-     → 127.0.0.1:3000 → waf:8080（DetectionOnly）
+     → 127.0.0.1:3000 → waf:8080（DetectionOnly／On）
      → app:3000（無主機 port mapping）
 ```
 
@@ -18,9 +18,9 @@
 
 更新本版並完整部署 app／WAF 後，系統管理員在「網站管理 → WAF 偵測紀錄」（`/#waf`）查看；匿名訪客、一般會員、研究會員、檢視會員及其他管理角色均無權查看，直接呼叫 `/api/waf` 亦會拒絕。讀取時重新檢查帳號與角色，非只隱藏選單。
 
-狀態每 15 秒更新，顯示收集程序、代理／後端健康、設定模式、最近稽核確認模式、心跳與最近稽核時間。WAF 每 5 秒更新安全狀態檔；心跳超過 60 秒、停止、紀錄寫入失敗或代理檢查失敗，不會顯示正常。設定模式不是實際執行證據，請比對稽核模式及最後確認時間；沒有命中事件時，不把空清單解讀成沒有攻擊或 WAF 已完整驗證。
+狀態每 15 秒更新，顯示收集程序、代理／後端健康、設定模式、最近稽核確認模式、心跳與最近稽核時間。WAF 每 5 秒更新安全狀態檔；心跳超過 60 秒、停止、紀錄寫入失敗或代理檢查失敗，不會顯示正常。模式以伺服器 `.env` 的 `WAF_MODE` 設定，後台不提供容器控制權。設定模式不是實際執行證據，請比對稽核模式及最後確認時間；沒有命中事件時，不把空清單解讀成沒有攻擊或 WAF 已完整驗證。
 
-查詢支援臺灣日期（結束日包含當日）、事件類型、規則完整編號、模式，以及 request ID／路由／規則關鍵字。預設最近七天、稽核事件，每次最多 100 筆，可載入更早紀錄。稽核事件代表請求；規則診斷可能與它重複，不能把兩者相加當成攻擊次數。規則命中亦可能為誤判。
+查詢支援臺灣日期（結束日包含當日）、事件類型、規則完整編號、模式、處理結果，以及 request ID／路由／規則關鍵字。預設最近七天、稽核事件，每次最多 100 筆，可載入更早紀錄。稽核事件代表請求；規則診斷可能與它重複，不能把兩者相加當成攻擊次數。規則命中亦可能為誤判。
 
 摘要寫入專用 `waf-events` volume，最多 5 份、每份約 2 MiB，合計約 10 MiB，依容量輪替而非保證固定天數；輪替後的事件無法在後台找回。只從這次更新開始累積，舊 Docker 日誌不會自動匯入。關閉網頁仍會持續記錄，不需要網頁輪詢才能收集。SQLite 不儲存 WAF 明細，沒有新增資料庫表。
 
@@ -51,11 +51,11 @@ DEPLOY_BRANCH=codex/modsecurity-waf bash scripts/deploy_cal.sh
 1. 檢查工作樹與 Compose，更新分支。
 2. 先建置 app／worker，再單獨建置 WAF，避免 Go 與 Next.js 同時編譯增加主機記憶體壓力。
 3. 在獨立、無對外 port 的測試網路啟動真實 WAF＋合成後端，不帶正式資料、Token 或磁碟區。
-4. 驗證 CRS 可偵測合成 XSS、仍回 200、日誌為 DetectionOnly、request ID 可對應；另測 256 KB JSON、來源標頭、Cookie／Authorization 與 CSP 原樣轉送。
+4. 驗證兩種模式：合成 XSS 在 DetectionOnly 回 200、On 回 403，日誌模式與 request ID 可對應；另測 256 KB JSON、來源標頭、Cookie／Authorization 與 CSP 原樣轉送。
 5. 隔離測試通過後才暫停 worker、備份 SQLite，並更新 app＋WAF。首次切換 port 及容器更新時，可能短暫回應 502。
 6. 檢查 WAF 健康、app 無直接主機入口、WAF 僅綁 localhost，以及正式健康端點的觀察日誌，再啟動並驗證 worker。
 
-若 WAF 建置／隔離測試失敗，舊正式服務不會被停止。若更新後驗證失敗，部署會回報失敗，不會偷偷繞過 WAF；修正後重跑部署。部署不會自動改成 Block 模式。
+若 WAF 建置／隔離測試失敗，舊正式服務不會被停止。若更新後驗證失敗，部署會回報失敗，不會偷偷繞過 WAF；修正後重跑部署。預設觀察；只依明確設定的 `WAF_MODE=On` 啟用阻擋。
 
 初始資源上限為 `WAF_CPUS=0.5`、`WAF_MEMORY_LIMIT=384m`，可在 `.env` 調整後重建容器。這些是上限而非預先保留量；記憶體不足仍可能 OOM。固定版本使用官方 CRS 4.31.0 Nginx 映像並鎖定 digest；更新規則須修改固定版本、驗證後重建。Go 僅在 build stage 使用，執行階段沒有 Go 編譯工具。
 
@@ -68,7 +68,7 @@ curl -sS -D - -o /dev/null https://api.lunglab.rcec.sinica.edu.tw/api/health
 sudo docker compose logs --no-color --tail=100 waf
 ```
 
-預期 app、waf 為 healthy，worker 穩定運行；外部回應應包含 `X-ASLUNG-WAF-Request-ID`。這個標頭只用來確認路徑與關聯日誌，不是單獨的防護證據。驗證腳本另檢查真實 CRS `941xxx` XSS 命中、同一 request ID、DetectionOnly，以及合成請求回 200。腳本只在健康端點加測試 query，不寫入正式資料。它驗證 Docker 與主機 localhost 路徑；正式 DNS／Nginx／TLS 路徑仍以最後一個外部 curl 和實際瀏覽器確認。
+預期 app、waf 為 healthy，worker 穩定運行；外部回應應包含 `X-ASLUNG-WAF-Request-ID`。這個標頭只用來確認路徑與關聯日誌，不是單獨的防護證據。驗證腳本另檢查真實 CRS `941xxx` XSS 命中、同一 request ID，以及符合設定模式的結果：DetectionOnly 回 200；On 回 403 並包含 CRS 入站 deny 評估規則。腳本只在健康端點加測試 query，不寫入正式資料。它驗證 Docker 與主機 localhost 路徑；正式 DNS／Nginx／TLS 路徑仍以最後一個外部 curl 和實際瀏覽器確認。
 
 日誌的安全摘要範例：
 
@@ -104,11 +104,64 @@ sudo docker compose ps -a waf
 
 若主機有 Node，也可用 `node scripts/host-resources.mjs --docker`，已納入 WAF。觀察主機記憶體、swap、WAF restart count、OOM 與請求延遲，依實測調整上限或 EC2 規格。重開機由 restart: unless-stopped 恢復；不要在應保持啟動時手動 stop 後期待 restart policy 自動解除停止狀態。
 
-## 誤判與下一階段
+## 切換觀察／阻擋模式
 
-先至少涵蓋一個完整使用週期，整理高頻 rule ID 與業務操作，再針對特定規則、路由與參數調整，保留其他檢查。不要對全部 `/api/*` 停用 WAF。此版本固定 DetectionOnly，沒有後台開關，也不自動轉為阻擋；正式阻擋需另外確認規則調校與回歸測試。
+預設 `WAF_MODE=DetectionOnly`；`WAF_MODE=On` 啟用 CRS 阻擋。只接受這兩個大小寫完全一致的值，`Off`、拼錯或其他值均會使驗證／WAF 啟動失敗，不會靜默關閉防護。Docker Compose 將 `WAF_MODE` 傳入 WAF 的 `MODSEC_RULE_ENGINE`；不要只在 app 的環境變數設定 `MODSEC_RULE_ENGINE`。入口及資料庫不變，切換 WAF 容器可能有短暫 502，不會清空紀錄磁碟區。
 
-資安報告結案應提供固定映像／CRS 版本、引擎設定、實際流量經過證據及去敏感命中摘要。**觀察模式尚未阻擋攻擊，不能描述成阻擋防護已完成**；掃描器也不一定辨識自架 WAF，由資安單位確認驗收要求。
+先至少涵蓋一個完整使用週期，整理高頻 rule ID，測試登入、密碼重設、文章富文字、圖片／檔案上傳、API、HOBO 與大量下載。規則可能誤判正常內容；需要排除時應限縮到特定規則、路由及參數，不要整段 `/api/*` 免檢，也不要移除 CRS 的 949110／949111 評估規則。On 只會阻擋達到規則門檻的請求，不代表能防範所有攻擊。保留 PL1、原有門檻與 request body 部分檢查限制，不在此版同時提高敏感度。
+
+### 第一次更新到支援切換的版本
+
+先取得已提交推送的最新程式碼，再完整建置 app／WAF，讓頁面、驗證工具及映像一致。第一次先以觀察模式驗證：
+
+```bash
+cd ~/aslung-deployment/aslung_data
+git fetch origin
+git switch codex/modsecurity-waf
+git pull --ff-only origin codex/modsecurity-waf
+# 編輯 .env，新增或修改唯一一行 WAF_MODE=DetectionOnly
+nano .env
+unset WAF_MODE
+DEPLOY_BRANCH=codex/modsecurity-waf bash scripts/deploy_cal.sh
+```
+
+`unset WAF_MODE` 避免目前 shell 中同名變數蓋過 `.env`。請勿將完整 `.env` 或 `docker compose config` 輸出貼到公開場合，因為它包含其他服務憑證。未設定／留空 WAF_MODE 沿用預設觀察模式；可直接把 `.env` 設為 On 再完整部署，但正式切換前須先完成正常業務測試。
+
+部署前的隔離測試會以獨立網路、測試磁碟區及合成後端依序驗證 **DetectionOnly 200 與 On 403**，兩種模式都通過後才更新正式服務。健康請求、Host／來源標頭、CSP、Cookie／Authorization 與 256 KB 正常 JSON 上傳也須成功。正式驗證依 Compose 當下模式核對實際請求、同一 request ID 的稽核及心跳模式；配置值與實際稽核不一致則失敗。
+
+### 啟用阻擋（已完成上述完整更新後）
+
+```bash
+cd ~/aslung-deployment/aslung_data
+# .env 中設定唯一一行 WAF_MODE=On
+nano .env
+unset WAF_MODE
+sudo docker compose up -d --no-deps --force-recreate --wait --wait-timeout 180 waf
+bash scripts/verify-waf.sh
+```
+
+這裡只重新建立 WAF，沿用已更新的 app 映像與已初始化的紀錄磁碟區；不要用舊映像略過第一次完整部署。不是 `restart`，因為 restart 不會套用新的環境變數。成功時健康請求仍為 200，驗證攻擊為 403，而且同一 request ID 稽核包含 XSS 規則與 CRS 949110／949111 阻擋證據。後台應顯示設定與最近稽核模式為 On，並能用「處理結果 → WAF 已阻擋」查到事件。再測試正常會員操作及外部 HTTPS 入口。任一步失敗均不算驗收完成。
+
+### 誤擋時切回觀察
+
+```bash
+cd ~/aslung-deployment/aslung_data
+# .env 中改回唯一一行 WAF_MODE=DetectionOnly
+nano .env
+unset WAF_MODE
+sudo docker compose up -d --no-deps --force-recreate --wait --wait-timeout 180 waf
+bash scripts/verify-waf.sh
+```
+
+預期正常及合成測試請求為 200，稽核模式為 DetectionOnly，事件顯示「僅觀察」。舊阻擋紀錄會保留，請比對事件時間與模式。此方式仍讓流量通過 WAF 並持續偵測，不需要開放 app 主機連接埠、不改 Nginx，也不回復資料庫。若僅 WAF 驗證失敗，可依此切回；若完整部署失敗且 worker 已被停止，修正後重跑完整部署腳本，單獨重建 WAF 不會代為恢復 worker。
+
+### 阻擋紀錄如何判斷
+
+後台使用固定 CRS 4.31.0 的入站 deny 規則判斷：同筆稽核須同時有啟用模式 On（Enabled 會正規化）、HTTP 403，以及 949110 或 949111，才標示「WAF 已阻擋」。DetectionOnly 稽核為「僅觀察」，其餘稽核為「未確認 WAF 阻擋」，診斷行另列；不能把所有 HTTP 403 都算成 WAF 擋下，會員授權不足也會回 403。摘要不足、自訂規則／其他拒絕狀況可能未被計為阻擋，因此數字不是所有封鎖的完整總量。
+
+統計顯示目前篩選條件及保留範圍內的摘要數，不是累積總攻擊次數。原有觀察紀錄保持可查，舊摘要不需轉檔或資料庫遷移。規則／引擎變更後應重新驗證分類條件。不要把 403 或標頭單獨當成成功證據。
+
+資安驗收應保存固定映像／CRS 版本、實際 On 設定、同一請求的 403 與去敏感稽核證據、正常業務測試、入口無繞路的結果，再請資安單位重掃。觀察模式只能證明偵測，不能描述成已完成阻擋防護。
 
 ## 緊急手動恢復舊入口
 
@@ -126,3 +179,5 @@ curl -fsS http://127.0.0.1:3000/api/health
 
 - [OWASP CRS 官方容器、設定參數](https://github.com/coreruleset/modsecurity-crs-docker)
 - [ModSecurity SecRuleEngine](https://github.com/owasp-modsecurity/ModSecurity/wiki/Reference-Manual-%28v3.x%29#secruleengine)
+
+- [固定 CRS 4.31.0 入站阻擋評估規則](https://github.com/coreruleset/coreruleset/blob/v4.31.0/rules/REQUEST-949-BLOCKING-EVALUATION.conf)

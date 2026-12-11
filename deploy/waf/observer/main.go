@@ -99,7 +99,7 @@ func sanitize(line []byte) event {
 		}
 		for _, v := range []string{"DetectionOnly", "On", "Off", "Enabled", "Disabled"} {
 			if strings.EqualFold(t.Producer.Engine, v) {
-				e.Engine = t.Producer.Engine
+				e.Engine = v
 			}
 		}
 		seen := map[string]bool{}
@@ -161,6 +161,10 @@ func consume(r io.Reader, out io.Writer, mu *sync.Mutex, journals ...*journal) {
 	}
 }
 func main() {
+	if mode := os.Getenv("MODSEC_RULE_ENGINE"); mode != "DetectionOnly" && mode != "On" {
+		json.NewEncoder(os.Stdout).Encode(event{Type: "waf.runtime", Kind: "invalid-mode"})
+		os.Exit(2)
+	}
 	if len(os.Args) < 2 {
 		os.Exit(2)
 	}

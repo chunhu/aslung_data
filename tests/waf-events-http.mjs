@@ -1,7 +1,7 @@
 // Build first. Disposable SQLite + sanitized journal fixtures, no Docker or services.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtempSync,mkdirSync,writeFileSync,existsSync,symlinkSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,appendFileSync,existsSync,symlinkSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {randomBytes} from 'node:crypto';
@@ -42,6 +42,12 @@ try{
  const found=await (await get('/api/waf?rule=942100')).json();assert.equal(found.matched,62);
  assert.equal((await (await get('/api/waf?q='+rows[4].request_id)).json()).matched,1);
  assert.equal((await get('/api/waf?from=2026-02-30')).status,400);assert.equal((await get('/api/waf?before=../../file')).status,400);
+ const blocked={...rows[0],record_id:instance+':'+String(126).padStart(20,'0'),engine:'Enabled',status:403,rule_ids:['941100','949110']};
+ const appDenied={...blocked,record_id:instance+':'+String(127).padStart(20,'0'),rule_ids:['941100'],outcome:'blocked'};
+ appendFileSync(join(events,`events-${instance}-000001.ndjson`),[blocked,appDenied].map(v=>JSON.stringify(v)).join('\n')+'\n');
+ const denied=await (await get('/api/waf?outcome=blocked&engine=On')).json();assert.equal(denied.matched,1);assert.equal(denied.blocked,1);assert.equal(denied.rows[0].outcome,'blocked');
+ const app403=await (await get('/api/waf?outcome=unconfirmed')).json();assert.equal(app403.matched,1);assert.equal(app403.blocked,0);
+ assert.equal((await get('/api/waf?outcome=anything')).status,400);
  writeStatus({heartbeat_at:new Date(now-120000).toISOString()});assert.equal((await (await get('/api/waf?status=1')).json()).status.state,'stale');writeStatus();
  d.prepare("UPDATE members SET role='member' WHERE email='admin@test.invalid'").run();assert.equal((await get('/api/waf')).status,403);d.prepare("UPDATE members SET role='admin',active=0 WHERE email='admin@test.invalid'").run();assert.ok([401,403].includes((await get('/api/waf')).status));d.prepare("UPDATE members SET active=1 WHERE email='admin@test.invalid'").run();
  assert.equal((await get('/api/manage?scope=waf')).status,200);

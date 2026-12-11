@@ -24,27 +24,36 @@ waf_ref=$("${DOCKER[@]}" compose config --images waf | awk -v app="$app_ref" 'NF
 app_image=$("${DOCKER[@]}" image inspect --format '{{.Id}}' "$app_ref") || { echo '找不到 app 建置映像，請先建置 app。' >&2; exit 1; }
 waf_image=$("${DOCKER[@]}" image inspect --format '{{.Id}}' "$waf_ref") || { echo '找不到 waf 建置映像，請先建置 waf。' >&2; exit 1; }
 [[ "$app_image" == sha256:* && "$waf_image" == sha256:* ]] || { echo '無法確認本機映像 ID。' >&2; exit 1; }
+# Validate the effective Compose value without requiring Node on the EC2 host.
+mode=$("${DOCKER[@]}" compose config --format json | "${DOCKER[@]}" run --rm -i --network none --entrypoint node "$app_image" scripts/check-waf-mode.mjs)
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 "${DOCKER[@]}" network create --internal "$network" >/dev/null
 "${DOCKER[@]}" volume create "$journal" >/dev/null
-"${DOCKER[@]}" run --rm --network none --user 0:0 --entrypoint sh \
+"${DOCKER[@]}" run --rm --network none --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --security-opt no-new-privileges:true --entrypoint sh \
     --mount "type=volume,src=$journal,dst=/var/lib/aslung-waf" "$waf_image" \
     -c 'chown nginx:nginx /var/lib/aslung-waf && chmod 755 /var/lib/aslung-waf'
 "${DOCKER[@]}" run -d --name "$backend" --network "$network" --network-alias app \
     --mount "type=volume,src=$journal,dst=/app/waf-events,readonly" \
     --entrypoint node "$app_image" scripts/waf-fixture.mjs >/dev/null
-"${DOCKER[@]}" run -d --name "$gateway" --network "$network" --network-alias waf \
-    --mount "type=volume,src=$journal,dst=/var/lib/aslung-waf" \
-    --cap-drop ALL --security-opt no-new-privileges:true --memory 384m "$waf_image" >/dev/null
-probe=$("${DOCKER[@]}" exec "$backend" node scripts/check-waf-probe.mjs http://waf:8080)
-for attempt in 1 2 3 4 5; do
-    if "${DOCKER[@]}" logs "$gateway" 2>&1 | "${DOCKER[@]}" exec -i "$backend" node scripts/check-waf-audit.mjs "$probe"; then
-        "${DOCKER[@]}" exec "$backend" node scripts/check-waf-journal.mjs "$probe"
-        exit 0
-    fi
-    sleep 1
+# Both directions must pass before a production cutover, regardless of target mode.
+for test_mode in DetectionOnly On; do
+    "${DOCKER[@]}" run -d --name "$gateway" --network "$network" --network-alias waf \
+        -e "MODSEC_RULE_ENGINE=$test_mode" \
+        --mount "type=volume,src=$journal,dst=/var/lib/aslung-waf" \
+        --cap-drop ALL --security-opt no-new-privileges:true --memory 384m "$waf_image" >/dev/null
+    probe=$("${DOCKER[@]}" exec "$backend" node scripts/check-waf-probe.mjs http://waf:8080 "--mode=$test_mode")
+    passed=0
+    for attempt in 1 2 3 4 5; do
+        if "${DOCKER[@]}" logs "$gateway" 2>&1 | "${DOCKER[@]}" exec -i "$backend" node scripts/check-waf-audit.mjs "$probe" "$test_mode"; then
+            "${DOCKER[@]}" exec "$backend" node scripts/check-waf-journal.mjs "$probe" "$test_mode"
+            passed=1
+            break
+        fi
+        sleep 1
+    done
+    [[ "$passed" -eq 1 ]] || { echo "WAF 隔離測試失敗：$test_mode；既有正式入口尚未切換。" >&2; exit 1; }
+    "${DOCKER[@]}" rm -f "$gateway" >/dev/null
 done
-echo 'WAF 隔離測試失敗；既有正式入口尚未切換。' >&2
-exit 1
+echo "PASS: both WAF modes verified; deployment target is $mode."

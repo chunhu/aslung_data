@@ -163,12 +163,12 @@ main() {
     run_stage '檢查 Docker Compose 設定' "${COMPOSE[@]}" config --quiet
     if [[ "$no_cache" -eq 1 ]]; then
         run_stage '建置網站與 worker' "${COMPOSE[@]}" --progress plain build --no-cache app calibration-worker
-        run_stage '建置觀察 WAF' "${COMPOSE[@]}" --progress plain build --no-cache waf
+        run_stage '建置 WAF' "${COMPOSE[@]}" --progress plain build --no-cache waf
     else
         run_stage '建置網站與 worker' "${COMPOSE[@]}" --progress plain build app calibration-worker
-        run_stage '建置觀察 WAF' "${COMPOSE[@]}" --progress plain build waf
+        run_stage '建置 WAF' "${COMPOSE[@]}" --progress plain build waf
     fi
-    run_stage '隔離驗證 ModSecurity、CRS 與觀察日誌' bash scripts/test-waf.sh
+    run_stage '隔離驗證 WAF 觀察、阻擋與安全日誌' bash scripts/test-waf.sh
     run_stage '檢查校正成果儲存設定與 S3 讀寫' "${COMPOSE[@]}" run --rm --no-deps -T --entrypoint node app scripts/check-calibration-s3.mjs
     run_stage '暫停校正 worker' stop_worker
     run_stage '升級前備份與完整性檢查' backup_database
@@ -181,7 +181,7 @@ main() {
     echo "總耗時：$(($(date +%s) - DEPLOY_STARTED_AT)) 秒"
     echo '開機後網站與 worker 依 restart: unless-stopped 恢復。'
     echo '全域／單台校正排程沿用資料庫中的設定；本腳本不會自動開啟排程。'
-    echo 'WAF 為 DetectionOnly 觀察模式，尚未阻擋攻擊；Nginx 127.0.0.1:3000 入口不變。'
+    echo 'WAF 已依 Compose 的 WAF_MODE 驗證（預設 DetectionOnly；On 啟用阻擋）；Nginx 127.0.0.1:3000 入口不變。'
 }
 
 main "$@"

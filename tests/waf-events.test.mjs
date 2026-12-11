@@ -30,3 +30,11 @@ test('partial append, malformed lines, symlinks and unknown files cannot leak da
  data=await queryWafEvents(new URLSearchParams(),{dir,now});assert.equal(data.retained,1);assert.equal(data.skipped,1);
  for(const p of [{from:'2026-02-30'},{from:'2026-12-12',to:'2026-12-11'},{before:'../../private.txt'},{rule:'941.*'},{kind:'raw'},{q:'x'.repeat(161)}])assert.throws(()=>wafFilters(new URLSearchParams(p),now));
 }));
+test('outcome filtering and matched totals never equate application 403 with WAF blocking',async()=>fixture(async dir=>{
+ const cases=[{...row(1),engine:'Enabled',status:403,rule_ids:['941100','949110']},{...row(2),engine:'On',status:403,outcome:'blocked'},{...row(3),status:403,rule_ids:['941100','949110']}];
+ await writeFile(join(dir,file),cases.map(v=>JSON.stringify(v)).join('\n')+'\n');
+ let data=await queryWafEvents(new URLSearchParams(),{dir,now});assert.equal(data.blocked,1);assert.equal(data.observed,1);
+ assert.equal(data.rows.find(v=>v.request_id===row(2).request_id).outcome,'unconfirmed');
+ data=await queryWafEvents(new URLSearchParams({outcome:'blocked',engine:'On'}),{dir,now});assert.equal(data.matched,1);assert.equal(data.rows[0].outcome,'blocked');assert.equal(data.rows[0].engine,'On');
+ assert.throws(()=>wafFilters(new URLSearchParams({outcome:'anything'}),now));
+}));
