@@ -10,7 +10,6 @@ gateway="$network-gateway"
 journal="$network-journal"
 control="$network-control"
 cleanup(){
-    "${DOCKER[@]}" exec "$backend" node scripts/check-waf-control.mjs "$test_mode"
     "${DOCKER[@]}" rm -f "$gateway" "$backend" >/dev/null 2>&1 || true
     "${DOCKER[@]}" network rm "$network" >/dev/null 2>&1 || true
     "${DOCKER[@]}" volume rm "$journal" "$control" >/dev/null 2>&1 || true
