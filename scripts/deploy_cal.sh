@@ -181,7 +181,7 @@ main() {
     echo "總耗時：$(($(date +%s) - DEPLOY_STARTED_AT)) 秒"
     echo '開機後網站與 worker 依 restart: unless-stopped 恢復。'
     echo '全域／單台校正排程沿用資料庫中的設定；本腳本不會自動開啟排程。'
-    echo 'WAF 已依 Compose 的 WAF_MODE 驗證（預設 DetectionOnly；On 啟用阻擋）；Nginx 127.0.0.1:3000 入口不變。'
+    echo 'WAF 已依控制服務的實際模式驗證（後台保存模式優先，首次預設 DetectionOnly）；Nginx 127.0.0.1:3000 入口不變。'
 }
 
 main "$@"

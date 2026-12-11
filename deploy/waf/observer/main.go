@@ -168,6 +168,16 @@ func main() {
 	if len(os.Args) < 2 {
 		os.Exit(2)
 	}
+	var controller *control
+	if directory := os.Getenv("WAF_CONTROL_DIR"); directory != "" {
+		var err error
+		controller, err = newControl(directory, os.Getenv("MODSEC_RULE_ENGINE"))
+		if err != nil {
+			json.NewEncoder(os.Stdout).Encode(event{Type: "waf.runtime", Kind: "control-start-failed"})
+			os.Exit(2)
+		}
+		_ = os.Setenv("MODSEC_RULE_ENGINE", controller.state.Mode)
+	}
 	var journals []*journal
 	if directory := os.Getenv("WAF_EVENTS_DIR"); directory != "" {
 		j, err := newJournal(directory, os.Getenv("MODSEC_RULE_ENGINE"))
@@ -189,6 +199,20 @@ func main() {
 	if err = child.Start(); err != nil {
 		json.NewEncoder(os.Stdout).Encode(event{Type: "waf.runtime", Kind: "start-failed"})
 		os.Exit(2)
+	}
+	if controller != nil {
+		if len(journals) != 1 {
+			_ = child.Process.Kill()
+			os.Exit(2)
+		}
+		controller.journal = journals[0]
+		controller.verify = controller.verifyMode
+		server, err := controller.listen()
+		if err != nil {
+			_ = child.Process.Kill()
+			os.Exit(2)
+		}
+		defer server.Close()
 	}
 	stopHeartbeat := make(chan struct{})
 	heartbeatDone := make(chan struct{})

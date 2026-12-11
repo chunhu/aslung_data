@@ -32,11 +32,11 @@ else if(args[0]==='compose')process.exit(55); // No running-container lookup all
   else if(scenario==='invalid-mode'){assert.notEqual(r.status,0);assert.ok(!calls.some(a=>a[0]==='network'||a[0]==='volume'));}
   else{
    assert.equal(r.status,0,r.stdout+r.stderr);
-   const runs=calls.filter(a=>a[0]==='run');assert.equal(runs.length,5);
-   assert.ok(runs[1].includes('--user'));assert.ok(runs[2].includes('sha256:'+'a'.repeat(64)));assert.ok(runs[3].includes('sha256:'+'b'.repeat(64)));
+   const runs=calls.filter(a=>a[0]==='run');assert.equal(runs.length,7);
+   assert.ok(runs[1].includes('--user'));assert.ok(runs[2].includes('sha256:'+'a'.repeat(64)));assert.ok(runs[4].includes('sha256:'+'b'.repeat(64)));
    assert.ok(calls.some(a=>a[0]==='network'&&a[1]==='create'&&a.includes('--internal')));
    assert.ok(calls.some(a=>a[0]==='network'&&a[1]==='rm'));
-   assert.ok(runs[3].includes('MODSEC_RULE_ENGINE=DetectionOnly'));assert.ok(runs[4].includes('MODSEC_RULE_ENGINE=On'));
+   assert.ok(runs[4].includes('MODSEC_RULE_ENGINE=DetectionOnly'));assert.ok(runs[6].includes('MODSEC_RULE_ENGINE=On'));
    for(const mode of ['DetectionOnly','On'])assert.ok(calls.some(a=>a.includes('scripts/check-waf-audit.mjs')&&a.at(-1)===mode));
   }
  }finally{rmSync(root,{recursive:true,force:true});}

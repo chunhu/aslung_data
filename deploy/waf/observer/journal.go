@@ -28,6 +28,7 @@ type journal struct {
 	size                                                      int64
 	file                                                      *os.File
 	failed                                                    bool
+	probes                                                    map[string]event
 }
 type journalStatus struct {
 	Version      int    `json:"version"`
@@ -57,7 +58,7 @@ func newJournal(dir, configured string) (*journal, error) {
 		return nil, err
 	}
 	now := time.Now().UTC()
-	j := &journal{dir: dir, instance: now.Format("20060102T150405.000000000") + "-" + hex.EncodeToString(random), started: now.Format(time.RFC3339), configured: configured}
+	j := &journal{dir: dir, instance: now.Format("20060102T150405.000000000") + "-" + hex.EncodeToString(random), started: now.Format(time.RFC3339), configured: configured, probes: map[string]event{}}
 	if entries, readErr := os.ReadDir(dir); readErr == nil {
 		for _, e := range entries {
 			if !e.IsDir() && strings.HasPrefix(e.Name(), ".status-") && strings.HasSuffix(e.Name(), ".tmp") {
@@ -126,6 +127,12 @@ func (j *journal) append(e event) event {
 	j.size += int64(n)
 	j.failed = err != nil || n != len(data)
 	if e.Type == "waf.audit" {
+		if e.Route == "/api/health" && e.ID != "" {
+			if len(j.probes) >= 128 {
+				j.probes = map[string]event{}
+			}
+			j.probes[e.ID] = e
+		}
 		j.lastEngine = e.Engine
 		j.lastAudit = e.At
 	}

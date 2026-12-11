@@ -8,10 +8,12 @@ network="aslung-waf-test-$$-$RANDOM$RANDOM"
 backend="$network-backend"
 gateway="$network-gateway"
 journal="$network-journal"
+control="$network-control"
 cleanup(){
+    "${DOCKER[@]}" exec "$backend" node scripts/check-waf-control.mjs "$test_mode"
     "${DOCKER[@]}" rm -f "$gateway" "$backend" >/dev/null 2>&1 || true
     "${DOCKER[@]}" network rm "$network" >/dev/null 2>&1 || true
-    "${DOCKER[@]}" volume rm "$journal" >/dev/null 2>&1 || true
+    "${DOCKER[@]}" volume rm "$journal" "$control" >/dev/null 2>&1 || true
 }
 # `compose images` lists images of CREATED containers, so a first deployment has
 # no waf row and an existing app row can still point at the previous image.
@@ -31,17 +33,22 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 "${DOCKER[@]}" network create --internal "$network" >/dev/null
 "${DOCKER[@]}" volume create "$journal" >/dev/null
+"${DOCKER[@]}" volume create "$control" >/dev/null
 "${DOCKER[@]}" run --rm --network none --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --security-opt no-new-privileges:true --entrypoint sh \
-    --mount "type=volume,src=$journal,dst=/var/lib/aslung-waf" "$waf_image" \
-    -c 'chown nginx:nginx /var/lib/aslung-waf && chmod 755 /var/lib/aslung-waf'
+    --mount "type=volume,src=$journal,dst=/var/lib/aslung-waf" \
+    --mount "type=volume,src=$control,dst=/var/lib/aslung-waf-control" "$waf_image" \
+    -c 'chown nginx:nginx /var/lib/aslung-waf /var/lib/aslung-waf-control && chmod 755 /var/lib/aslung-waf /var/lib/aslung-waf-control'
 "${DOCKER[@]}" run -d --name "$backend" --network "$network" --network-alias app \
     --mount "type=volume,src=$journal,dst=/app/waf-events,readonly" \
+    --mount "type=volume,src=$control,dst=/app/waf-control,readonly" \
     --entrypoint node "$app_image" scripts/waf-fixture.mjs >/dev/null
 # Both directions must pass before a production cutover, regardless of target mode.
 for test_mode in DetectionOnly On; do
+    "${DOCKER[@]}" run --rm --network none --entrypoint sh --mount "type=volume,src=$control,dst=/var/lib/aslung-waf-control" "$waf_image" -c 'rm -f /var/lib/aslung-waf-control/mode.json'
     "${DOCKER[@]}" run -d --name "$gateway" --network "$network" --network-alias waf \
         -e "MODSEC_RULE_ENGINE=$test_mode" \
         --mount "type=volume,src=$journal,dst=/var/lib/aslung-waf" \
+        --mount "type=volume,src=$control,dst=/var/lib/aslung-waf-control" \
         --cap-drop ALL --security-opt no-new-privileges:true --memory 384m "$waf_image" >/dev/null
     probe=$("${DOCKER[@]}" exec "$backend" node scripts/check-waf-probe.mjs http://waf:8080 "--mode=$test_mode")
     passed=0
@@ -54,6 +61,7 @@ for test_mode in DetectionOnly On; do
         sleep 1
     done
     [[ "$passed" -eq 1 ]] || { echo "WAF 隔離測試失敗：$test_mode；既有正式入口尚未切換。" >&2; exit 1; }
+    "${DOCKER[@]}" exec "$backend" node scripts/check-waf-control.mjs "$test_mode"
     "${DOCKER[@]}" rm -f "$gateway" >/dev/null
 done
 echo "PASS: both WAF modes verified; deployment target is $mode."

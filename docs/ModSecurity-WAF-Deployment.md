@@ -18,7 +18,7 @@
 
 更新本版並完整部署 app／WAF 後，系統管理員在「網站管理 → WAF 偵測紀錄」（`/#waf`）查看；匿名訪客、一般會員、研究會員、檢視會員及其他管理角色均無權查看，直接呼叫 `/api/waf` 亦會拒絕。讀取時重新檢查帳號與角色，非只隱藏選單。
 
-狀態每 15 秒更新，顯示收集程序、代理／後端健康、設定模式、最近稽核確認模式、心跳與最近稽核時間。WAF 每 5 秒更新安全狀態檔；心跳超過 60 秒、停止、紀錄寫入失敗或代理檢查失敗，不會顯示正常。模式以伺服器 `.env` 的 `WAF_MODE` 設定，後台不提供容器控制權。設定模式不是實際執行證據，請比對稽核模式及最後確認時間；沒有命中事件時，不把空清單解讀成沒有攻擊或 WAF 已完整驗證。
+狀態每 15 秒更新，顯示收集程序、代理／後端健康、設定模式、最近稽核確認模式、心跳與最近稽核時間。WAF 每 5 秒更新安全狀態檔；心跳超過 60 秒、停止、紀錄寫入失敗或代理檢查失敗，不會顯示正常。首次啟動模式取自伺服器 `.env` 的 `WAF_MODE`；管理員可從本頁切換，網站不取得 Docker 管理權限。設定模式不是實際執行證據，請比對稽核模式及最後確認時間；沒有命中事件時，不把空清單解讀成沒有攻擊或 WAF 已完整驗證。
 
 查詢支援臺灣日期（結束日包含當日）、事件類型、規則完整編號、模式、處理結果，以及 request ID／路由／規則關鍵字。預設最近七天、稽核事件，每次最多 100 筆，可載入更早紀錄。稽核事件代表請求；規則診斷可能與它重複，不能把兩者相加當成攻擊次數。規則命中亦可能為誤判。
 
@@ -55,7 +55,7 @@ DEPLOY_BRANCH=codex/modsecurity-waf bash scripts/deploy_cal.sh
 5. 隔離測試通過後才暫停 worker、備份 SQLite，並更新 app＋WAF。首次切換 port 及容器更新時，可能短暫回應 502。
 6. 檢查 WAF 健康、app 無直接主機入口、WAF 僅綁 localhost，以及正式健康端點的觀察日誌，再啟動並驗證 worker。
 
-若 WAF 建置／隔離測試失敗，舊正式服務不會被停止。若更新後驗證失敗，部署會回報失敗，不會偷偷繞過 WAF；修正後重跑部署。預設觀察；只依明確設定的 `WAF_MODE=On` 啟用阻擋。
+若 WAF 建置／隔離測試失敗，舊正式服務不會被停止。若更新後驗證失敗，部署會回報失敗，不會偷偷繞過 WAF；修正後重跑部署。首次預設觀察；後續以管理員保存模式優先，否則採 `.env` 的 `WAF_MODE`。
 
 初始資源上限為 `WAF_CPUS=0.5`、`WAF_MEMORY_LIMIT=384m`，可在 `.env` 調整後重建容器。這些是上限而非預先保留量；記憶體不足仍可能 OOM。固定版本使用官方 CRS 4.31.0 Nginx 映像並鎖定 digest；更新規則須修改固定版本、驗證後重建。Go 僅在 build stage 使用，執行階段沒有 Go 編譯工具。
 
@@ -106,7 +106,7 @@ sudo docker compose ps -a waf
 
 ## 切換觀察／阻擋模式
 
-預設 `WAF_MODE=DetectionOnly`；`WAF_MODE=On` 啟用 CRS 阻擋。只接受這兩個大小寫完全一致的值，`Off`、拼錯或其他值均會使驗證／WAF 啟動失敗，不會靜默關閉防護。Docker Compose 將 `WAF_MODE` 傳入 WAF 的 `MODSEC_RULE_ENGINE`；不要只在 app 的環境變數設定 `MODSEC_RULE_ENGINE`。入口及資料庫不變，切換 WAF 容器可能有短暫 502，不會清空紀錄磁碟區。
+首次啟動預設 `WAF_MODE=DetectionOnly`；`WAF_MODE=On` 啟用 CRS 阻擋。後台成功切換後會保存模式，以保存值優先；重啟、重新部署或只修改 `.env` 都不會清掉後台選擇。只接受這兩個大小寫完全一致的值，`Off`、拼錯或其他值均會使驗證／WAF 啟動失敗，不會靜默關閉防護。Docker Compose 將 `WAF_MODE` 傳入 WAF 的 `MODSEC_RULE_ENGINE`；不要只在 app 的環境變數設定 `MODSEC_RULE_ENGINE`。入口及資料庫不變，切換 WAF 容器可能有短暫 502，不會清空紀錄磁碟區。
 
 先至少涵蓋一個完整使用週期，整理高頻 rule ID，測試登入、密碼重設、文章富文字、圖片／檔案上傳、API、HOBO 與大量下載。規則可能誤判正常內容；需要排除時應限縮到特定規則、路由及參數，不要整段 `/api/*` 免檢，也不要移除 CRS 的 949110／949111 評估規則。On 只會阻擋達到規則門檻的請求，不代表能防範所有攻擊。保留 PL1、原有門檻與 request body 部分檢查限制，不在此版同時提高敏感度。
 
@@ -127,33 +127,48 @@ DEPLOY_BRANCH=codex/modsecurity-waf bash scripts/deploy_cal.sh
 
 `unset WAF_MODE` 避免目前 shell 中同名變數蓋過 `.env`。請勿將完整 `.env` 或 `docker compose config` 輸出貼到公開場合，因為它包含其他服務憑證。未設定／留空 WAF_MODE 沿用預設觀察模式；可直接把 `.env` 設為 On 再完整部署，但正式切換前須先完成正常業務測試。
 
-部署前的隔離測試會以獨立網路、測試磁碟區及合成後端依序驗證 **DetectionOnly 200 與 On 403**，兩種模式都通過後才更新正式服務。健康請求、Host／來源標頭、CSP、Cookie／Authorization 與 256 KB 正常 JSON 上傳也須成功。正式驗證依 Compose 當下模式核對實際請求、同一 request ID 的稽核及心跳模式；配置值與實際稽核不一致則失敗。
+部署前的隔離測試會以獨立網路、測試磁碟區及合成後端依序驗證 **DetectionOnly 200 與 On 403**，兩種模式都通過後才更新正式服務。健康請求、Host／來源標頭、CSP、Cookie／Authorization 與 256 KB 正常 JSON 上傳也須成功。正式驗證透過專用 Unix socket 讀取實際模式，核對請求、同一 request ID 的稽核及心跳；不會拿 `.env` 的初始值誤判後台設定。控制服務不可用、恢復狀態異常或實際稽核不一致則失敗。隔離測試另驗證從 app 唯讀掛載的 socket 切換、回復原模式及真實 CRS 結果。
 
-### 啟用阻擋（已完成上述完整更新後）
+### 從網站後台切換（建議方式）
+
+首次需完整部署新版 app 與 WAF，建立 `waf-control` 專用磁碟區及 socket。完成後以系統管理員登入「網站管理 → WAF 偵測紀錄 → 切換 WAF 模式」：
+
+1. 選擇「阻擋模式（On）」或「觀察模式（DetectionOnly）」。
+2. 重新輸入目前管理員密碼，勾選影響確認，再按「套用模式」。
+3. 等待設定檢查、Nginx 平滑重載及健康／實際 CRS 驗證；成功訊息會附上驗證 request ID。
+4. 確認設定模式、最近稽核模式及該 request ID 的事件結果。On 的測試請求應為 403 並有入站 deny 規則；DetectionOnly 應為 200 並標為僅觀察。
+
+僅有效登入工作階段且當下仍為 admin 的帳號可執行，拒絕一般會員、其他管理角色及 API Token 操作。操作要求同源 Origin、限制 JSON 大小、密碼再驗證、每個帳號每分鐘最多 5 次，並檢查版本避免兩位管理員互相覆寫。切換期間不接受下一個切換。密碼不會送到 WAF、不寫入模式檔或紀錄；活動紀錄保留申請人、目標模式及成功／失敗。切換嘗試紀錄無法寫入時不會執行。
+
+網站只透過專用 Unix socket 要求兩個列舉模式，不可傳入命令、檔案路徑或 Nginx 設定；沒有 Docker socket、Docker API、sudo、額外公網 port 或 app 容器重啟權限。app 對控制磁碟區仍為唯讀，但可連接 socket；只有 WAF 寫入持久模式。WAF 以固定參數修改單一 SecRuleEngine，執行 nginx -t、平滑重載，再核對健康請求及同一 request ID 的實際稽核；重載命令成功本身不算驗證通過。
+
+切換或模式保存失敗會嘗試重載並驗證原模式，不會回報成功。若恢復也無法驗證，控制服務進入異常狀態、後台顯示錯誤並禁止下一次切換，需由伺服器處理。模式切換不修改 SQLite 結構，不重建 app；既有連線由 Nginx 平滑重載處理，仍需測試正常登入、富文字、上傳、下載與 API。若 WAF 已誤擋到無法登入或送出操作，請使用下方 SSH 恢復。
+
+### 伺服器驗證實際模式
 
 ```bash
 cd ~/aslung-deployment/aslung_data
-# .env 中設定唯一一行 WAF_MODE=On
+bash scripts/verify-waf.sh
+```
+
+此指令不改模式。若修改後台模式後驗證失敗，先查看控制狀態與對應偵測事件，不要僅根據 `.env` 推測生效值。保存模式位於 WAF 專用 `waf-control` 磁碟區的 `mode.json`，檔案僅 nginx 使用者可讀寫，app 只能透過控制服務取得安全摘要。此磁碟區不在 SQLite／app-data 備份內，重建主機時需依正式防護策略重新確認模式。
+
+### SSH 緊急切回觀察模式
+
+若網站無法操作、控制狀態異常，或需由 `.env` 強制接管，先將 `.env` 的唯一 `WAF_MODE` 設為 `DetectionOnly`，再停止 WAF，清除**僅模式覆寫檔**，以初始值重建。會短暫停止網站入口，但保留資料庫、檔案與事件紀錄。
+
+```bash
+cd ~/aslung-deployment/aslung_data
 nano .env
+# 設為 WAF_MODE=DetectionOnly，儲存離開
 unset WAF_MODE
+sudo docker compose stop waf
+sudo docker compose run --rm --no-deps --entrypoint rm waf -f /var/lib/aslung-waf-control/mode.json
 sudo docker compose up -d --no-deps --force-recreate --wait --wait-timeout 180 waf
 bash scripts/verify-waf.sh
 ```
 
-這裡只重新建立 WAF，沿用已更新的 app 映像與已初始化的紀錄磁碟區；不要用舊映像略過第一次完整部署。不是 `restart`，因為 restart 不會套用新的環境變數。成功時健康請求仍為 200，驗證攻擊為 403，而且同一 request ID 稽核包含 XSS 規則與 CRS 949110／949111 阻擋證據。後台應顯示設定與最近稽核模式為 On，並能用「處理結果 → WAF 已阻擋」查到事件。再測試正常會員操作及外部 HTTPS 入口。任一步失敗均不算驗收完成。
-
-### 誤擋時切回觀察
-
-```bash
-cd ~/aslung-deployment/aslung_data
-# .env 中改回唯一一行 WAF_MODE=DetectionOnly
-nano .env
-unset WAF_MODE
-sudo docker compose up -d --no-deps --force-recreate --wait --wait-timeout 180 waf
-bash scripts/verify-waf.sh
-```
-
-預期正常及合成測試請求為 200，稽核模式為 DetectionOnly，事件顯示「僅觀察」。舊阻擋紀錄會保留，請比對事件時間與模式。此方式仍讓流量通過 WAF 並持續偵測，不需要開放 app 主機連接埠、不改 Nginx，也不回復資料庫。若僅 WAF 驗證失敗，可依此切回；若完整部署失敗且 worker 已被停止，修正後重跑完整部署腳本，單獨重建 WAF 不會代為恢復 worker。
+清除模式覆寫檔後可同樣以 `WAF_MODE=On` 接管為阻擋模式。不要刪除整個 volume。只做 restart 或只改 `.env` 不會清除已保存的後台選擇。切回觀察後，舊阻擋紀錄保留，請比對事件時間；新測試請求為 200／DetectionOnly。若完整部署失敗且 worker 已被停止，修正後重跑完整部署腳本，單獨重建 WAF 不會代為恢復 worker。
 
 ### 阻擋紀錄如何判斷
 

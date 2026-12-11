@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {createServer} from 'node:net';
+import {createServer as createHttpServer} from 'node:http';
 import {setTimeout as delay} from 'node:timers/promises';
 import {hashPassword,tokenHash} from '../lib/passwords.mjs';
 const root=process.platform==='win32'?'K:/CodexCache/aslung_data/waf-dashboard-tests':tmpdir();mkdirSync(root,{recursive:true});
@@ -22,10 +23,20 @@ const writeStatus=(extra={})=>writeFileSync(join(events,'status.json'),JSON.stri
 writeStatus();
 const rows=Array.from({length:125},(_,n)=>({record_id:instance+':'+String(n+1).padStart(20,'0'),type:'waf.audit',at:new Date(now-(125-n)*60000).toISOString(),request_id:(n+1).toString(16).padStart(32,'0'),route:n%2?'/api/auth/login':'/api/health',method:'GET',status:200,engine:'DetectionOnly',rule_ids:[n%2?'942100':'941100'],token:'NEVER_PRIVATE_WAF_TOKEN',message:'NEVER_PRIVATE_WAF_MESSAGE'}));
 writeFileSync(join(events,`events-${instance}-000001.ndjson`),rows.map(r=>JSON.stringify(r)).join('\n')+'\n');
+let modeState={available:true,mode:'DetectionOnly',revision:0,changed_at:'',switching:false,degraded:false},controlCalls=0,forceControlFailure=false;
+const controlPath=join(dir,'control.sock');
+const modeServer=createHttpServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;res.setHeader('Content-Type','application/json');if(req.method==='POST'){
+ controlCalls++;const input=JSON.parse(body);assert.ok(!('password' in input));
+ if(forceControlFailure){res.statusCode=503;res.end(JSON.stringify({rolled_back:true}));return}
+ if(input.expected_revision!==modeState.revision){res.statusCode=409;res.end('{}');return}
+ modeState={...modeState,mode:input.mode,revision:modeState.revision+1,changed_at:new Date().toISOString()};writeStatus({configured_engine:input.mode,observed_engine:input.mode});
+ res.end(JSON.stringify({...modeState,ok:true,verified:true,request_id:'a'.repeat(32)}));
+}else res.end(JSON.stringify(modeState));});
+await new Promise(r=>modeServer.listen(controlPath,r));
 const probe=createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));
 const origin=`http://127.0.0.1:${port}`,cwd=resolve('.next/standalone');
 for(const [target,source] of [['public','public'],['.next/static','.next/static']])if(!existsSync(join(cwd,target)))symlinkSync(resolve(source),join(cwd,target),'dir');
-const child=spawn(process.execPath,[join(cwd,'server.js')],{cwd,env:{...process.env,NODE_ENV:'production',HOSTNAME:'127.0.0.1',PORT:String(port),APP_ORIGIN:origin,WAF_EVENTS_DIR:events,MYSQL_HOST:'',MYSQL_USER:'',MYSQL_PASSWORD:''},stdio:['ignore','pipe','pipe']});
+const child=spawn(process.execPath,[join(cwd,'server.js')],{cwd,env:{...process.env,NODE_ENV:'production',HOSTNAME:'127.0.0.1',PORT:String(port),APP_ORIGIN:origin,WAF_EVENTS_DIR:events,WAF_CONTROL_SOCKET:controlPath,MYSQL_HOST:'',MYSQL_USER:'',MYSQL_PASSWORD:''},stdio:['ignore','pipe','pipe']});
 let logs='';child.stdout.on('data',s=>logs+=s);child.stderr.on('data',s=>logs+=s);
 const get=(path,role='admin',method='GET')=>fetch(origin+path,{method,headers:role?{Cookie:cookies[role]||''}:{},redirect:'manual'});
 let previewTimer;
@@ -51,6 +62,24 @@ try{
  writeStatus({heartbeat_at:new Date(now-120000).toISOString()});assert.equal((await (await get('/api/waf?status=1')).json()).status.state,'stale');writeStatus();
  d.prepare("UPDATE members SET role='member' WHERE email='admin@test.invalid'").run();assert.equal((await get('/api/waf')).status,403);d.prepare("UPDATE members SET role='admin',active=0 WHERE email='admin@test.invalid'").run();assert.ok([401,403].includes((await get('/api/waf')).status));d.prepare("UPDATE members SET active=1 WHERE email='admin@test.invalid'").run();
  assert.equal((await get('/api/manage?scope=waf')).status,200);
+ const change=(role,body,extra={})=>fetch(origin+'/api/waf',{method:'POST',headers:{Cookie:cookies[role]||'',Origin:origin,'Content-Type':'application/json',...extra},body:JSON.stringify(body)});
+ const input={mode:'On',expected_revision:0,password,confirm:true};
+ for(const role of ['basic','member','viewer','device_manager','calibration_manager'])assert.equal((await change(role,input)).status,403);
+ assert.equal(controlCalls,0);
+ assert.equal((await change('admin',input,{Origin:'https://evil.invalid'})).status,403);
+ assert.equal((await change('admin',input,{'X-API-Key':'not-allowed'})).status,403);
+ assert.equal((await change('admin',{...input,mode:'Off'})).status,400);
+ assert.equal((await change('admin',{...input,password:'incorrect'})).status,403);
+ assert.equal(controlCalls,0);
+ assert.equal((await change('admin',input)).status,200);assert.equal(modeState.mode,'On');
+ assert.equal((await change('admin',{...input,mode:'DetectionOnly'})).status,409);
+ d.prepare("DELETE FROM activity_rate").run();
+ forceControlFailure=true;assert.equal((await change('admin',{...input,mode:'DetectionOnly',expected_revision:1})).status,503);assert.equal(modeState.mode,'On');forceControlFailure=false;
+ assert.equal((await change('admin',{...input,mode:'DetectionOnly',expected_revision:1})).status,200);
+ assert.equal(modeState.mode,'DetectionOnly');
+ const audit=d.prepare("SELECT * FROM activity_events WHERE event LIKE '%waf.mode%' ").all();assert.ok(audit.some(v=>v.actor==='admin@test.invalid'&&v.outcome==='success'));assert.ok(audit.some(v=>v.outcome==='failure'));assert.ok(!JSON.stringify(audit).includes(password));
+ for(let n=0;n<4;n++)await change('admin',{...input,password:'incorrect'});assert.equal((await change('admin',input)).status,429);
+ console.log('PASS: session-only admin mode control, CSRF, password, rate limit, concurrency, rollback error and secret-free activity records.');
  console.log('PASS: WAF admin-only GET/HEAD, all other roles denied, hidden feature, keyset paging, filters, no raw secrets, stale status and live role revocation.');
- if(process.argv.includes('--preview')){previewTimer=setInterval(()=>writeStatus(),5000);console.log('PREVIEW '+origin+' admin@test.invalid / '+password);await new Promise(r=>process.once('SIGTERM',r));}
-}catch(e){console.error(logs);throw e}finally{clearInterval(previewTimer);child.kill('SIGTERM');if(child.exitCode===null)await new Promise(r=>child.once('exit',r));d.close();rmSync(dir,{recursive:true,force:true})}
+ if(process.argv.includes('--preview')){d.prepare('DELETE FROM activity_rate').run();previewTimer=setInterval(()=>writeStatus({configured_engine:modeState.mode,observed_engine:modeState.mode}),5000);console.log('PREVIEW '+origin+' admin@test.invalid / '+password);await new Promise(r=>process.once('SIGTERM',r));}
+}catch(e){console.error(logs);throw e}finally{clearInterval(previewTimer);child.kill('SIGTERM');if(child.exitCode===null)await new Promise(r=>child.once('exit',r));await new Promise(r=>modeServer.close(r));d.close();rmSync(dir,{recursive:true,force:true})}

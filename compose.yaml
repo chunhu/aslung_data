@@ -17,8 +17,10 @@ services:
       - aslung-data:/app/data
       - aslung-backups:/app/backups
       - waf-events:/app/waf-events:ro
+      - waf-control:/app/waf-control:ro
     environment:
       WAF_EVENTS_DIR: /app/waf-events
+      WAF_CONTROL_SOCKET: /app/waf-control/control.sock
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
@@ -48,6 +50,7 @@ services:
     # Only sanitized event summaries; no .env, database or application data.
     volumes:
       - waf-events:/var/lib/aslung-waf
+      - waf-control:/var/lib/aslung-waf-control
     cpu_shares: 512
     cpus: ${WAF_CPUS:-0.5}
     mem_limit: ${WAF_MEMORY_LIMIT:-384m}
@@ -71,7 +74,7 @@ services:
     image: ${COMPOSE_PROJECT_NAME:-aslung_data}-waf
     user: "0:0"
     entrypoint: ["/bin/sh", "-c"]
-    command: ["chown nginx:nginx /var/lib/aslung-waf && chmod 755 /var/lib/aslung-waf"]
+    command: ["chown nginx:nginx /var/lib/aslung-waf /var/lib/aslung-waf-control && chmod 755 /var/lib/aslung-waf /var/lib/aslung-waf-control"]
     network_mode: none
     restart: "no"
     security_opt: ["no-new-privileges:true"]
@@ -79,6 +82,7 @@ services:
     cap_add: ["CHOWN", "FOWNER"]
     volumes:
       - waf-events:/var/lib/aslung-waf
+      - waf-control:/var/lib/aslung-waf-control
   calibration-worker:
     build:
       context: .
@@ -106,3 +110,4 @@ volumes:
   aslung-data:
   aslung-backups:
   waf-events:
+  waf-control:

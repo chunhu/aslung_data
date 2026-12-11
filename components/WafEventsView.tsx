@@ -7,6 +7,7 @@ type Filters={from:string;to:string;kind:string;engine:string;rule:string;q:stri
 const defaults:Filters={from:'',to:'',kind:'waf.audit',engine:'',rule:'',q:'',outcome:''};
 export default function WafEventsView({api,isEnglish:en,formatTime}:Props){
  const [filters,setFilters]=useState(defaults),[applied,setApplied]=useState(defaults),[data,setData]=useState<any>(null),[status,setStatus]=useState<any>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [control,setControl]=useState<any>(null),[targetMode,setTargetMode]=useState('On'),[password,setPassword]=useState(''),[confirmed,setConfirmed]=useState(false),[changing,setChanging]=useState(false),[changeMessage,setChangeMessage]=useState('');
  const sequence=useRef(0),controller=useRef<AbortController|null>(null),statusSequence=useRef(0);
  async function load(value:Filters,before?:string){
   controller.current?.abort();const requestController=new AbortController();controller.current=requestController;
@@ -14,20 +15,31 @@ export default function WafEventsView({api,isEnglish:en,formatTime}:Props){
   try{
    const params=new URLSearchParams(value);if(before)params.set('before',before);
    const result=await api('/api/waf?'+params,{signal:requestController.signal});if(id!==sequence.current)return;
-   setData((old:any)=>before?{...result,rows:[...(old?.rows||[]),...result.rows]}:result);setStatus(result.status);
+   setData((old:any)=>before?{...result,rows:[...(old?.rows||[]),...result.rows]}:result);setStatus(result.status);setControl(result.control);
    setApplied(result.filters);if(!before)setFilters(result.filters);
-  }catch(e){if(id===sequence.current&&(e as Error).name!=='AbortError'){setData(null);setStatus(null);setError((e as Error).message)}}
+  }catch(e){if(id===sequence.current&&(e as Error).name!=='AbortError'){setData(null);setStatus(null);setControl(null);setError((e as Error).message)}}
   finally{if(id===sequence.current)setBusy(false)}
  }
  useEffect(()=>{
   void load(defaults);let alive=true;const abort=new AbortController();
   const timer=setInterval(async()=>{
    if(document.visibilityState==='hidden')return;const id=++statusSequence.current;
-   try{const result=await api('/api/waf?status=1',{signal:abort.signal});if(alive&&id===statusSequence.current)setStatus(result.status)}
-   catch(e){if(alive&&id===statusSequence.current&&(e as Error).name!=='AbortError'){setStatus(null);setError((e as Error).message);if([401,403].includes((e as any).status))setData(null)}}
+   try{const result=await api('/api/waf?status=1',{signal:abort.signal});if(alive&&id===statusSequence.current){setStatus(result.status);setControl(result.control)}}
+   catch(e){if(alive&&id===statusSequence.current&&(e as Error).name!=='AbortError'){setStatus(null);setControl(null);setError((e as Error).message);if([401,403].includes((e as any).status))setData(null)}}
   },15000);
   return()=>{alive=false;clearInterval(timer);abort.abort();sequence.current++;controller.current?.abort()};
  },[]);
+ async function changeMode(event:React.FormEvent){
+  event.preventDefault();if(changing)return;setChanging(true);setChangeMessage('');setError('');
+  const currentPassword=password;setPassword('');setConfirmed(false);
+  try{
+   const result=await api('/api/waf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:targetMode,password:currentPassword,expected_revision:control?.revision,confirm:true})});
+   setControl(result.control);setStatus(result.status);
+   await load(applied);
+   setChangeMessage((en?'Mode applied and verified: ':'模式已套用並通過驗證：')+result.control.mode+(en?' · Request ID: ':' · 驗證請求：')+result.control.request_id);
+  }catch(e){setError((e as Error).message);try{const fresh=await api('/api/waf?status=1');setStatus(fresh.status);setControl(fresh.control)}catch{setControl(null)}}
+  finally{setChanging(false)}
+ }
  const wording:Record<string,[string,string]>={healthy:['最近檢查正常','Recent checks healthy'],unavailable:['尚無狀態資料','Status unavailable'],stale:['心跳過期／時間異常','Stale heartbeat or clock issue'],stopped:['收集程序已停止','Collector stopped'],storage_error:['紀錄儲存異常','Event storage error'],proxy_unhealthy:['WAF／網站連線異常','WAF/backend check failed']};
  const mode=(value:string)=>value==='DetectionOnly'?(en?'Observation (DetectionOnly)':'觀察模式（DetectionOnly）'):value==='On'||value==='Enabled'?(en?'Blocking mode (On)':'阻擋模式（On）'):value==='Off'||value==='Disabled'?(en?'Disabled':'未啟用'):(en?'Not yet confirmed':'尚待紀錄確認');
  const outcomeLabel=(value:string)=>({blocked:en?'WAF blocked':'WAF 已阻擋',observed:en?'Observed only':'僅觀察',unconfirmed:en?'No blocking evidence':'未確認 WAF 阻擋',diagnostic:en?'Diagnostic':'診斷摘要'})[value]||'—';
@@ -42,7 +54,20 @@ export default function WafEventsView({api,isEnglish:en,formatTime}:Props){
     [en?'Mode in latest audit':'最近稽核確認模式',mode(status?.observed_engine)]
    ].map(([label,value])=><div key={label} className="rounded-lg border border-slate-200 bg-slate-50 p-4"><p className="text-xs text-slate-500">{label}</p><p className="mt-2 font-semibold">{value}</p></div>)}</div>
    <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs text-slate-500"><span>{en?'Last heartbeat':'最近心跳'}：{time(status?.heartbeat_at)}</span><span>{en?'Collector started':'收集開始'}：{time(status?.started_at)}</span><span>{en?'Latest audit':'最近稽核'}：{time(status?.last_audit_at)}</span></div>
-   <p className="text-xs text-slate-500">{en?'Change WAF_MODE in the server .env and recreate WAF. This page is read-only.':'模式由伺服器 .env 的 WAF_MODE 設定並重新建立 WAF 容器，此頁僅供查看。'}</p>
+   <div className="rounded-lg border border-slate-200 p-4 space-y-3">
+    <h3 className="font-semibold">{en?'Change WAF mode':'切換 WAF 模式'}</h3>
+    <p className="text-sm text-slate-600">{en?'Administrator password and confirmation required. Configuration is tested, gracefully reloaded and verified; failures trigger an attempt to restore the previous mode. The selected mode survives container recreation.':'需重新輸入管理員密碼並確認。系統會檢查設定、平滑重載及驗證，失敗時嘗試恢復原模式；選定模式會保留至容器重新建立後。'}</p>
+    {!control?.available&&<p role="status" className="text-amber-800">{en?'Control service unavailable. Deploy the latest app and WAF before switching here.':'控制服務尚未就緒，請先完整部署新版 app 與 WAF，才能在此切換。'}</p>}
+    {control?.degraded&&<p role="alert" className="text-red-700">{en?'Mode recovery could not be verified. Inspect WAF on the server before another change.':'恢復模式未通過驗證，請立即由伺服器檢查 WAF；目前禁止再次切換。'}</p>}
+    {control?.switching&&<p role="status">{en?'Another mode change is in progress.':'模式切換進行中，請稍候。'}</p>}
+    <form onSubmit={changeMode} className="space-y-3">
+     <label className="block text-sm">{en?'Target mode':'目標模式'}<select className="block h-10 w-full rounded border px-2" value={targetMode} disabled={changing} onChange={e=>{setTargetMode(e.target.value);setConfirmed(false);setChangeMessage('')}}><option value="DetectionOnly">{en?'Observation (DetectionOnly)':'觀察模式（DetectionOnly）'}</option><option value="On">{en?'Blocking (On)':'阻擋模式（On）'}</option></select></label>
+     <label className="block text-sm">{en?'Current administrator password':'目前管理員密碼'}<Input type="password" autoComplete="current-password" value={password} maxLength={128} disabled={changing} onChange={e=>setPassword(e.target.value)}/></label>
+     <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} disabled={changing} onChange={e=>setConfirmed(e.target.checked)}/><span>{targetMode==='On'?(en?'I understand blocking can reject legitimate traffic.':'我了解阻擋模式可能誤擋正常請求。'):(en?'I understand observation records detections without blocking attacks.':'我了解觀察模式會記錄偵測，但不阻擋攻擊。')}</span></label>
+     <Button disabled={changing||busy||!control?.available||control?.degraded||control?.switching||status?.state!=='healthy'||!confirmed||!password||control?.mode===targetMode}>{changing?(en?'Applying and verifying…':'套用與驗證中…'):(en?'Apply mode':'套用模式')}</Button>
+    </form>
+    {changeMessage&&<p role="status" className="break-all text-sm text-emerald-800">{changeMessage}</p>}
+   </div>
    <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{en?'DetectionOnly records without blocking. On blocks when CRS thresholds are met. Verify the latest audit mode and deployment checks; a healthy heartbeat alone is not proof of protection.':'DetectionOnly 僅記錄；On 在達到 CRS 門檻時阻擋。請比對最近稽核模式及部署驗證結果，心跳正常不等於阻擋已驗證。'}</p>
    {status&&status.state!=='healthy'&&<p role="status" className="text-sm text-amber-800">{en?'Check the WAF deployment, shared event volume and service health. Missing status is not evidence that no attacks occurred.':'請確認 WAF 已更新、摘要磁碟區掛載及服務健康狀態；缺少狀態資料不代表沒有攻擊。'}</p>}
    {status?.configured_engine&&status?.observed_engine&&status.configured_engine!==status.observed_engine&&<p role="alert" className="text-red-700">{en?'Configured mode differs from the latest audit. Investigate before relying on protection.':'設定模式與最近稽核模式不一致，請先檢查設定與驗證結果。'}</p>}

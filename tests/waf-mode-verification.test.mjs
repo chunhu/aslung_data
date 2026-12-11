@@ -16,6 +16,7 @@ if(args[0]==='inspect')console.log('null\\n'+JSON.stringify({'8080/tcp':[{HostIp
 else if(args[0]==='compose'&&args[1]==='ps')console.log(args.at(-1));
 else if(args[0]==='compose'&&args[1]==='config')console.log(JSON.stringify({services:{waf:{environment:{MODSEC_RULE_ENGINE:process.env.CONFIG_MODE}}}}));
 else if(args[0]==='compose'&&args[1]==='logs')console.log(process.env.TEST_AUDIT);
+else if(args.includes('scripts/check-waf-mode.mjs')&&args.includes('--effective')){fs.readFileSync(0,'utf8');if(!['On','DetectionOnly'].includes(process.env.CONFIG_MODE)){console.error('Invalid WAF mode');process.exit(1)}console.log(process.env.CONFIG_MODE);}
 else if(args.includes('scripts/check-waf-probe.mjs'))console.log('a'.repeat(32));
 else if(args.includes('node')){const r=cp.spawnSync(process.execPath,args.slice(args.indexOf('node')+1),{stdio:'inherit',env:process.env});process.exit(r.status??1)}
 else process.exit(42);
