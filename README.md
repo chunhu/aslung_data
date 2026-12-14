@@ -548,6 +548,7 @@ HOBO 搜尋每頁 200 筆，透過 `next_cursor` / `cursor` 接續下一筆符�
 - 管理員可在「網站管理 → WAF 偵測紀錄」查看心跳、代理健康、設定與實際稽核模式，依臺灣日期、處理結果、規則編號及 request ID 查詢，區分 WAF 已阻擋、僅觀察與未確認阻擋。專用摘要磁碟區由 WAF 寫入、app 唯讀，不使用 Docker socket，最多約 10 MiB 容量輪替；需更新 app／WAF 後才開始累積，無資料庫結構變更。
 - 系統管理員可在 WAF 紀錄頁重新驗證密碼後，切換觀察／阻擋模式；透過專用 Unix socket 測試、平滑重載與實際稽核驗證，失敗嘗試恢復原模式。選擇保存在獨立控制磁碟區，重啟／部署後沿用，優先於 `.env` 初始值；網站不取得 Docker 管理權限。SSH 恢復步驟見上方部署文件。
 - WAF 頁面新增來源／代理 IP、可信來源判定與 IP 篩選統計（阻擋數、最近發生及最近阻擋時間）。伺服器以 `WAF_TRUSTED_PROXY_CIDRS` 指定可信 peer；預設空白不信任轉送來源，外層 Nginx 須覆寫 X-Forwarded-For。舊資料不推定來源，詳見部署文件的來源與防偽驗證。
+- 健康檢查使用正確 Host／Accept 與容器內私有標記；後台新增流量分類，預設只排除已確認正常內部檢查，保留內部異常、XSS 驗證、外部與未知／舊紀錄。不依 localhost、路由或 User-Agent 放行／刪除紀錄，也不讓正常檢查灌入來源統計。
 - 三項管理端 Google 同步只接受有效的 `https://docs.google.com/spreadsheets/d/...`，下載重新導向只允許指定 Google 來源，並限制 30 秒與 12 MiB，拒絕內網／metadata URL。
 - `cronCheck` 改為管理員專用；一般錯誤不再回傳內部例外訊息，SMTP 密碼不再送回瀏覽器。移除程式內的預設 MySQL 主機／密碼。若正式資料庫曾沿用舊預設密碼，須由管理員另外輪替；刪除目前原始碼不會抹除 Git 歷史。
 - 管理員變更會員密碼或 Email 時撤銷 sessions；登入及改密碼流程重新確認憑證，降低重設／停用與舊請求並行的競爭問題。API 權杖仍按既有機制管理，重設登入密碼不會自動輪替 API 權杖；懷疑帳號外洩時須一併撤銷。
@@ -770,3 +771,5 @@ docker compose exec -T app node scripts/check-hobo-notifications.mjs
 新增 `hobo_notification_settings`、`hobo_notification_health`、`hobo_notification_incidents`、`hobo_notification_outbox`、`hobo_notification_control` SQLite 資料表，會隨既有資料庫備份。管理設定與通知紀錄 API `/api/hobo-notifications` 僅系統管理員可用，同源寫入並記錄操作稽核。
 
 驗證：`node --test tests/hobo-notifications.test.mjs tests/hobo-notification-view.test.mjs tests/hobo.test.mjs tests/hobo-search.test.mjs tests/hobo-storage.test.mjs tests/worker-resources.test.mjs`；建置後 `node tests/hobo-notifications-http.mjs` 使用獨立暫存資料庫、假收件人及空 SMTP 主機驗證實際 API，不寄出實際郵件、不讀取真實 LI-COR／MySQL／S3。SMTP 成功／失敗、結果不明及去重以寄送替身測試。
+
+- WAF 管理員可依臺灣日期預覽舊 920350 健康稽核，複核密碼後先備份再清除；保留 XSS／異常與預覽後新增事件。備份可由後台下載，完整流程見 [WAF 部署說明](docs/ModSecurity-WAF-Deployment.md)。

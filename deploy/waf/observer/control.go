@@ -1,6 +1,6 @@
 package main
 
-// A Unix socket exposes only two enumerated modes, never shell/Docker commands.
+// A Unix socket exposes enumerated modes and bounded journal maintenance, never shell/Docker commands.
 import (
 	"context"
 	"encoding/json"
@@ -30,6 +30,7 @@ type control struct {
 	dir       string
 	journal   *journal
 	degraded  bool
+	cleanup   *cleanupPlan
 	apply     func(string) error
 	verify    func(string) (string, error)
 }
@@ -170,8 +171,7 @@ func (c *control) verifyMode(mode string) (string, error) {
 			continue
 		}
 		req, _ := http.NewRequest("GET", "http://127.0.0.1:8080/api/health?waf_probe="+url.QueryEscape("<script>alert(1)</script>"), nil)
-		req.Host = "api.lunglab.rcec.sinica.edu.tw"
-		req.Header.Set("User-Agent", "ASLUNG-WAF-Control/1.0")
+		healthHeaders(req, healthMarker, "ASLUNG-WAF-Control/1.0")
 		r, err := client.Do(req)
 		if err == nil {
 			id := r.Header.Get("X-ASLUNG-WAF-Request-ID")
@@ -193,6 +193,10 @@ func (c *control) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	reply := func(status int, value any) { w.WriteHeader(status); _ = json.NewEncoder(w).Encode(value) }
+	if r.URL.Path == "/cleanup" {
+		c.serveCleanup(w, r)
+		return
+	}
 	if r.URL.Path != "/mode" {
 		reply(404, map[string]string{"error": "unknown operation"})
 		return

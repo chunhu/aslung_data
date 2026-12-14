@@ -64,10 +64,13 @@ for test_mode in DetectionOnly On; do
         sleep 1
     done
     [[ "$passed" -eq 1 ]] || { echo "WAF 隔離測試失敗：$test_mode；既有正式入口尚未切換。" >&2; exit 1; }
-    spoof_headers=$("${DOCKER[@]}" exec "$gateway" curl --silent --show-error --max-time 10 -D - -o /dev/null -H 'X-Forwarded-For: 203.0.113.222' 'http://127.0.0.1:8080/api/health?waf_probe=%3Cscript%3Ealert%281%29%3C%2Fscript%3E')
+    spoof_headers=$("${DOCKER[@]}" exec "$gateway" curl --silent --show-error --max-time 10 -D - -o /dev/null -H 'Host: api.lunglab.rcec.sinica.edu.tw' -H 'Accept: application/json' -A ASLUNG-WAF-Verification/1.0 -H 'X-Forwarded-For: 203.0.113.222' 'http://127.0.0.1:8080/api/health?waf_probe=%3Cscript%3Ealert%281%29%3C%2Fscript%3E')
     spoof_id=$(printf '%s\n' "$spoof_headers" | tr -d '\r' | awk 'tolower($1)=="x-aslung-waf-request-id:"{print $2;found=1}END{if(!found)exit 1}')
     "${DOCKER[@]}" exec "$backend" node scripts/check-waf-ip.mjs "$spoof_id" untrusted_proxy '' 127.0.0.1
     "${DOCKER[@]}" exec "$backend" node scripts/check-waf-control.mjs "$test_mode"
+    health_baseline=$("${DOCKER[@]}" exec "$backend" node scripts/check-waf-health.mjs --baseline)
+    for check in 1 2 3; do "${DOCKER[@]}" exec "$gateway" /usr/local/bin/waf-observer --healthcheck; done
+    "${DOCKER[@]}" exec "$backend" node scripts/check-waf-health.mjs "$health_baseline"
     "${DOCKER[@]}" rm -f "$gateway" >/dev/null
 done
 echo "PASS: both WAF modes verified; deployment target is $mode."

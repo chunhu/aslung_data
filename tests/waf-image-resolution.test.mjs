@@ -27,6 +27,7 @@ else if(command==='compose config --format json')console.log('{}');
 else if(args[0]==='run'&&args.includes('scripts/check-waf-mode.mjs')){readFileSync(0,'utf8');if(process.env.WAF_CASE==='invalid-mode')process.exit(1);console.log('On');}
 else if(args[0]==='run'&&args.includes('--check-proxy-config')){readFileSync(0,'utf8');if(process.env.WAF_CASE==='invalid-proxies')process.exit(51);}
 else if(args[0]==='inspect')console.log('172.22.0.2');
+else if(args[0]==='exec'&&args.includes('scripts/check-waf-health.mjs')&&args.includes('--baseline'))console.log('start');
 else if(args[0]==='exec'&&args.includes('curl'))console.log('X-ASLUNG-WAF-Request-ID: '+ 'd'.repeat(32));
 else if(args[0]==='image'&&args[1]==='inspect'){
  const app=args.at(-1)==='custom-project-app';
@@ -59,6 +60,7 @@ else if(args[0]==='compose')process.exit(55); // No running-container lookup all
    for(const mode of ['DetectionOnly','On'])assert.ok(calls.some(a=>a.includes('scripts/check-waf-audit.mjs')&&a.at(-1)===mode));
    assert.ok(runs[5].includes('WAF_TRUSTED_PROXY_CIDRS=172.22.0.2'));
    const ipCalls=calls.filter(a=>a.includes('scripts/check-waf-ip.mjs'));assert.equal(ipCalls.length,4);assert.equal(ipCalls.filter(a=>a.includes('untrusted_proxy')).length,2);
+   assert.equal(calls.filter(a=>a[0]==='exec'&&a.includes('--healthcheck')).length,6);
    const controlCalls=calls.filter(a=>a.includes('scripts/check-waf-control.mjs'));
    assert.deepEqual(controlCalls.map(a=>a.at(-1)),['DetectionOnly','On']);
   }

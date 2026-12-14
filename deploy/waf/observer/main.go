@@ -25,20 +25,22 @@ var safeID = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,80}$`)
 var digits = regexp.MustCompile(`^[0-9]{1,10}$`)
 
 type event struct {
-	EntryID  string   `json:"record_id,omitempty"`
-	Type     string   `json:"type"`
-	At       string   `json:"at"`
-	ID       string   `json:"request_id,omitempty"`
-	IP       string   `json:"client_ip,omitempty"`
-	SourceIP string   `json:"source_ip,omitempty"`
-	ProxyIP  string   `json:"proxy_ip,omitempty"`
-	IPStatus string   `json:"ip_status,omitempty"`
-	Route    string   `json:"route,omitempty"`
-	Method   string   `json:"method,omitempty"`
-	Status   int      `json:"status,omitempty"`
-	Engine   string   `json:"engine,omitempty"`
-	Rules    []string `json:"rule_ids,omitempty"`
-	Kind     string   `json:"kind,omitempty"`
+	EntryID       string   `json:"record_id,omitempty"`
+	Type          string   `json:"type"`
+	At            string   `json:"at"`
+	ID            string   `json:"request_id,omitempty"`
+	IP            string   `json:"client_ip,omitempty"`
+	SourceIP      string   `json:"source_ip,omitempty"`
+	ProxyIP       string   `json:"proxy_ip,omitempty"`
+	IPStatus      string   `json:"ip_status,omitempty"`
+	Traffic       string   `json:"traffic,omitempty"`
+	TrafficSchema int      `json:"traffic_schema,omitempty"`
+	Route         string   `json:"route,omitempty"`
+	Method        string   `json:"method,omitempty"`
+	Status        int      `json:"status,omitempty"`
+	Engine        string   `json:"engine,omitempty"`
+	Rules         []string `json:"rule_ids,omitempty"`
+	Kind          string   `json:"kind,omitempty"`
 }
 type audit struct {
 	Transaction struct {
@@ -115,6 +117,8 @@ func sanitize(line []byte) event {
 				seen[r] = true
 			}
 		}
+		e.Traffic = classifyTraffic(t.IP, t.Request.URI, t.Request.Method, t.Request.Headers, e.Status, e.Rules)
+		e.TrafficSchema = 1
 		return e
 	}
 	if m := rulePattern.FindSubmatch(line); m != nil {
@@ -166,6 +170,13 @@ func consume(r io.Reader, out io.Writer, mu *sync.Mutex, journals ...*journal) {
 	}
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--healthcheck" {
+		marker, err := readHealthMarker(healthMarkerPath)
+		if err != nil || !proxyHealthyWithMarker(marker) {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--check-proxy-config" {
 		if checkProxyConfig(os.Stdin, os.Stdout) != nil {
 			os.Stderr.WriteString("Invalid WAF_TRUSTED_PROXY_CIDRS configuration.\n")
@@ -184,6 +195,12 @@ func main() {
 		os.Exit(2)
 	}
 	if len(os.Args) < 2 {
+		os.Exit(2)
+	}
+	var markerErr error
+	healthMarker, markerErr = createHealthMarker(healthMarkerPath)
+	if markerErr != nil {
+		json.NewEncoder(os.Stdout).Encode(event{Type: "waf.runtime", Kind: "health-marker-failed"})
 		os.Exit(2)
 	}
 	var controller *control

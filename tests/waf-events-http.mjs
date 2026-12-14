@@ -23,9 +23,20 @@ const writeStatus=(extra={})=>writeFileSync(join(events,'status.json'),JSON.stri
 writeStatus();
 const rows=Array.from({length:125},(_,n)=>({record_id:instance+':'+String(n+1).padStart(20,'0'),type:'waf.audit',at:new Date(now-(125-n)*60000).toISOString(),request_id:(n+1).toString(16).padStart(32,'0'),route:n%2?'/api/auth/login':'/api/health',method:'GET',status:200,engine:'DetectionOnly',rule_ids:[n%2?'942100':'941100'],source_ip:n%2?'2001:db8::abcd':'198.51.100.10',proxy_ip:'172.18.0.1',ip_status:'trusted_proxy',client_ip:'172.18.0.1',token:'NEVER_PRIVATE_WAF_TOKEN',message:'NEVER_PRIVATE_WAF_MESSAGE'}));
 writeFileSync(join(events,`events-${instance}-000001.ndjson`),rows.map(r=>JSON.stringify(r)).join('\n')+'\n');
+let cleanupCalls=0,cleanupPreview=null;
+const cleanupBackupID='c'.repeat(32);
 let modeState={available:true,mode:'DetectionOnly',revision:0,changed_at:'',switching:false,degraded:false},controlCalls=0,forceControlFailure=false;
 const controlPath=join(dir,'control.sock');
-const modeServer=createHttpServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;res.setHeader('Content-Type','application/json');if(req.method==='POST'){
+const modeServer=createHttpServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;res.setHeader('Content-Type','application/json');
+if(req.url==='/cleanup'){
+ if(req.method==='GET'){res.end(JSON.stringify({backups:existsSync(join(events,'cleanup-backup-'+cleanupBackupID+'.json'))?[{id:cleanupBackupID,bytes:1024,created_at:new Date().toISOString()}]:[],backup_bytes:1024,backup_limit:134217728}));return}
+ const input=JSON.parse(body);assert.ok(!('password' in input));cleanupCalls++;
+ if(input.action==='preview'){cleanupPreview={token:'d'.repeat(32),count:2,from:input.from,to:input.to,expires_at:new Date(Date.now()+900000).toISOString()};res.end(JSON.stringify(cleanupPreview));return}
+ if(!cleanupPreview||input.token!==cleanupPreview.token){res.statusCode=409;res.end('{}');return}
+ writeFileSync(join(events,'cleanup-backup-'+cleanupBackupID+'.json'),JSON.stringify({version:1,id:cleanupBackupID,files_base64:{fixture:Buffer.from('sanitized fixture backup').toString('base64')}}));cleanupPreview=null;
+ res.end(JSON.stringify({ok:true,partial:false,removed:2,skipped:0,backup_id:cleanupBackupID,backup_bytes:1024}));return
+}
+if(req.method==='POST'){
  controlCalls++;const input=JSON.parse(body);assert.ok(!('password' in input));
  if(forceControlFailure){res.statusCode=503;res.end(JSON.stringify({rolled_back:true}));return}
  if(input.expected_revision!==modeState.revision){res.statusCode=409;res.end('{}');return}
@@ -66,6 +77,43 @@ try{
  writeStatus({heartbeat_at:new Date(now-120000).toISOString()});assert.equal((await (await get('/api/waf?status=1')).json()).status.state,'stale');writeStatus();
  d.prepare("UPDATE members SET role='member' WHERE email='admin@test.invalid'").run();assert.equal((await get('/api/waf')).status,403);d.prepare("UPDATE members SET role='admin',active=0 WHERE email='admin@test.invalid'").run();assert.ok([401,403].includes((await get('/api/waf')).status));d.prepare("UPDATE members SET active=1 WHERE email='admin@test.invalid'").run();
  assert.equal((await get('/api/manage?scope=waf')).status,200);
+ const trafficRows=[
+ {...rows[0],record_id:instance+':'+String(128).padStart(20,'0'),request_id:'8'.repeat(32),traffic_schema:1,traffic:'internal_health',source_ip:'',client_ip:'127.0.0.1',proxy_ip:'127.0.0.1',rule_ids:[]},
+ {...rows[0],record_id:instance+':'+String(129).padStart(20,'0'),request_id:'9'.repeat(32),traffic_schema:1,traffic:'internal_verification',source_ip:'',client_ip:'127.0.0.1',proxy_ip:'127.0.0.1'},
+ {...rows[0],record_id:instance+':'+String(130).padStart(20,'0'),request_id:'b'.repeat(32),traffic_schema:1,traffic:'internal_anomaly',source_ip:'',client_ip:'127.0.0.1',proxy_ip:'127.0.0.1'}
+ ];
+ appendFileSync(join(events,`events-${instance}-000001.ndjson`),trafficRows.map(v=>JSON.stringify(v)).join('\n')+'\n');
+ const securityEvents=await (await get('/api/waf')).json();assert.equal(securityEvents.normal_checks_hidden,1);assert.equal(securityEvents.matched,129);assert.equal(securityEvents.traffic_counts.internal_verification,1);assert.equal(securityEvents.traffic_counts.internal_anomaly,1);
+ const normalChecks=await (await get('/api/waf?traffic=internal_health')).json();assert.equal(normalChecks.matched,1);assert.equal(normalChecks.rows[0].outcome,'health_check');assert.equal(normalChecks.unresolved_audits,0);
+ assert.equal((await (await get('/api/waf?traffic=all')).json()).matched,130);
+ assert.equal((await get('/api/waf?traffic=skip-all-health')).status,400);
+ const clean=(role,body,extra={})=>fetch(origin+'/api/waf/cleanup',{method:'POST',headers:{Cookie:cookies[role]||'',Origin:origin,'Content-Type':'application/json',...extra},body:JSON.stringify(body)});
+ const previewInput={action:'preview',from:'2026-12-01',to:'2026-12-02'};
+ assert.equal((await get('/api/waf/cleanup',null)).status,401);
+ for(const role of ['basic','member','viewer','device_manager','calibration_manager']){
+  assert.equal((await get('/api/waf/cleanup',role)).status,403);assert.equal((await get('/api/waf/cleanup?backup='+cleanupBackupID,role)).status,403);
+  assert.equal((await clean(role,previewInput)).status,403);
+  assert.equal((await clean(role,{action:'execute',token:'d'.repeat(32),confirm:true,password})).status,403);
+ }
+ assert.equal(cleanupCalls,0);
+ assert.equal((await clean('admin',previewInput,{Origin:'https://evil.invalid'})).status,403);
+ assert.equal((await clean('admin',previewInput,{'X-API-Key':'not-allowed'})).status,403);
+ assert.equal((await clean('admin',{...previewInput,from:'../invalid'})).status,400);
+ const previewResult=await (await clean('admin',previewInput)).json();assert.equal(previewResult.count,2);
+ const executeInput={action:'execute',token:previewResult.token,confirm:true,password};
+ assert.equal((await clean('admin',{...executeInput,confirm:false})).status,400);
+ assert.equal((await clean('admin',{...executeInput,password:'wrong'})).status,403);assert.equal(cleanupCalls,1);
+ d.prepare("UPDATE members SET role='member' WHERE email='admin@test.invalid'").run();assert.equal((await clean('admin',executeInput)).status,403);d.prepare("UPDATE members SET role='admin' WHERE email='admin@test.invalid'").run();
+ const executed=await (await clean('admin',executeInput)).json();assert.equal(executed.removed,2);assert.equal(executed.backup_id,cleanupBackupID);
+ assert.equal((await clean('admin',executeInput)).status,409);
+ const backupDownload=await get('/api/waf/cleanup?backup='+cleanupBackupID);assert.equal(backupDownload.status,200);assert.match(backupDownload.headers.get('content-disposition'),/attachment/);assert.match(backupDownload.headers.get('cache-control'),/no-store/);assert.equal((await backupDownload.json()).id,cleanupBackupID);
+ assert.equal((await get('/api/waf/cleanup?backup=..%2Fstatus')).status,400);
+ assert.equal((await get('/api/waf/cleanup?backup='+'e'.repeat(32))).status,404);
+ assert.equal((await (await get('/api/waf/cleanup')).json()).backups.length,1);
+ const cleanupAudit=d.prepare("SELECT * FROM activity_events WHERE event LIKE '%waf.cleanup%' ").all();assert.ok(cleanupAudit.some(v=>v.actor==='admin@test.invalid'&&v.outcome==='success'));assert.ok(cleanupAudit.some(v=>v.outcome==='failure'));assert.ok(!JSON.stringify(cleanupAudit).includes(password));
+ console.log('PASS: admin-only cleanup preview/execute/download, session/CSRF/password checks, replay rejection, live revocation, safe backup filenames and secret-free audit.');
+ d.prepare("UPDATE members SET role='member' WHERE email='admin@test.invalid'").run();assert.equal((await get('/api/waf/cleanup?backup='+cleanupBackupID)).status,403);d.prepare("UPDATE members SET role='admin' WHERE email='admin@test.invalid'").run();
+ d.prepare("DELETE FROM activity_rate").run();
  const change=(role,body,extra={})=>fetch(origin+'/api/waf',{method:'POST',headers:{Cookie:cookies[role]||'',Origin:origin,'Content-Type':'application/json',...extra},body:JSON.stringify(body)});
  const input={mode:'On',expected_revision:0,password,confirm:true};
  for(const role of ['basic','member','viewer','device_manager','calibration_manager'])assert.equal((await change(role,input)).status,403);

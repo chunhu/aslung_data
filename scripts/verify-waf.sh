@@ -11,7 +11,7 @@ waf=$("${COMPOSE[@]}" ps -q waf)
 "${DOCKER[@]}" inspect --format '{{json .HostConfig.PortBindings}}' "$app" "$waf" | "${COMPOSE[@]}" exec -T app node scripts/check-waf-bindings.mjs
 mode=$("${COMPOSE[@]}" config --format json | "${COMPOSE[@]}" exec -T app node scripts/check-waf-mode.mjs --effective)
 command -v curl >/dev/null
-headers=$(curl --fail --silent --show-error --max-time 10 -I http://127.0.0.1:3000/api/health)
+headers=$(curl --fail --silent --show-error --max-time 10 -H 'Host: api.lunglab.rcec.sinica.edu.tw' -H 'Accept: application/json' -A ASLUNG-WAF-Verification/1.0 -I http://127.0.0.1:3000/api/health)
 printf '%s\n' "$headers" | tr -d '\r' | awk 'tolower($1)=="x-aslung-waf-request-id:"{found=1}END{exit !found}'
 probe=$("${COMPOSE[@]}" exec -T app node scripts/check-waf-probe.mjs http://waf:8080 --live "--mode=$mode")
 for attempt in 1 2 3 4 5; do

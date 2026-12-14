@@ -104,6 +104,49 @@ sudo docker compose ps -a waf
 
 若主機有 Node，也可用 `node scripts/host-resources.mjs --docker`，已納入 WAF。觀察主機記憶體、swap、WAF restart count、OOM 與請求延遲，依實測調整上限或 EC2 規格。重開機由 restart: unless-stopped 恢復；不要在應保持啟動時手動 stop 後期待 restart policy 自動解除停止狀態。
 
+## 健康檢查雜訊與流量分類
+
+Docker／WAF 自我檢查仍使用固定 localhost 端點，但改由 `waf-observer --healthcheck` 發出正確 Host、Accept: application/json 及固定健康檢查 User-Agent。部署驗證的 Node／curl 請求也送出正確 Host／Accept；不再因數字 Host 等一般格式問題反覆命中協定規則。本版沒有停用 `/api/health` 的 WAF 檢查，也沒有新增依路由、IP 或 User-Agent 放行的規則。
+
+WAF 主程序啟動時產生隨機 256-bit 私有標記，存於容器本身 `/tmp/aslung-waf-health.token`，權限 0600；不掛載給 app、不回傳給瀏覽器、不列在命令列或日誌。健康檢查及 WAF 內部切換驗證才會讀取該標記。WAF 在轉送到 app 前會移除 `X-ASLUNG-Internal-Check`；主機 Nginx 範本也加入移除訪客同名標頭的設定。若更新主機設定，仍須先 nginx -t 再 reload，但分類安全性不只依賴此項移除。
+
+只有 loopback 連線與私有標記以固定時間比對通過，才有資格列為內部請求；正常分類還要求 GET、完全相符的 `/api/health`（無 query）、正確且不重複的 Host／Accept／User-Agent、沒有轉送／認證／Cookie／非零內容長度、HTTP 200、沒有任何命中規則。標記不同、重複或只偽造 User-Agent／localhost 位址，都不會標示正常內部檢查。
+
+後台流量分類與查詢值：
+
+| 類別 | 說明 |
+| --- | --- |
+| 正常內部檢查 `internal_health` | 完整符合上述條件；通常不會產生 RelevantOnly audit。若有摘要，仍保留，可切換全部／正常內部檢查查詢。 |
+| 內部異常 `internal_anomaly` | 內部標記有效，但出現規則命中、非 200、不預期路由／方法／query 或其他格式異常；預設保留顯示。 |
+| 內部 XSS 驗證 `internal_verification` | WAF 控制程序帶私有標記的特定合成 XSS 驗證；無論放行、阻擋或失敗都保留。 |
+| 外部／代理請求 `external` | 非 loopback 的一般連線，包含外層代理及 app 容器發出的驗證；不等於已確認惡意攻擊。 |
+| 未確認／舊紀錄 `unknown` | 沒有新版分類資料，或 loopback 請求未通過私有標記驗證；不依 IP／User-Agent 回推內部正常。 |
+
+app 或外部 curl 的合成驗證無權取得私有標記，會列為外部／代理或未確認，仍保留規則與阻擋結果。不能靠 `waf_probe`、健康路由、127.0.0.1 或 User-Agent 單獨將異常藏起來。
+
+預設「安全相關」只排除已確認正常的內部檢查；內部異常、內部 XSS 驗證、外部及未知紀錄都顯示。IP／阻擋統計排除已確認正常的內部檢查，即使選擇全部流量也不計入攻擊來源數；異常與驗證仍依原規則統計，資料仍限約 10 MiB 的保留範圍。既有 localhost 稽核不會自動刪除、不假定都是健康檢查，會保留為未知直到輪替；管理員可使用下節的保守清除流程。可依新版部署後的日期觀察新增雜訊是否減少。
+
+需完整更新 app 與 WAF，Docker healthcheck 與 Go 心跳才會一起改用新版。部署前隔離測試會執行正常健康檢查並確認不新增 WAF audit，同時保留兩種模式的 XSS 偵測、阻擋、切換與 IP 防偽驗證。部署完成後執行 `bash scripts/verify-waf.sh`，再確認一般健康檢查仍為 healthy、XSS 在 On 為 403／DetectionOnly 為 200。若正常檢查仍命中其他規則，會以異常保留，應依 rule ID 檢查；不要整段排除健康端點或關閉規則以隱藏紀錄。
+
+### 舊健康檢查紀錄的預覽、備份與清除
+
+完整部署新版 **app 與 WAF** 後，管理員進入「WAF 偵測紀錄 → 清除舊 WAF 健康檢查紀錄」：
+
+1. 指定開始及結束日期（臺灣時間，含結束當日），按「預覽可清除筆數」。
+2. 確認日期與筆數；預覽固定名單、15 分鐘有效，其他管理員重新預覽會取代它。預覽後新增資料不納入，輪替、變更或後續發現關聯異常的資料略過。
+3. 輸入目前管理員密碼、勾選確認，再按「先備份並清除」。先落盤完整備份，再改寫紀錄分段；備份失敗不清除。不是直接清空 Docker 日誌或整個磁碟區。
+4. 查看已清除／略過數量並下載此次 JSON 備份。若部分完成或逾時，先重新整理備份與紀錄，再重新預覽剩餘資料，勿重送舊名單。
+
+清除資格限 **舊版無 traffic_schema 分類、localhost、GET、/api/health、HTTP 200、只有規則 920350（數字 Host）** 的稽核，來源 IP 不得是已確認的外部來源。相同 request ID 有其他事件／規則時保留。無規則、其他協定規則、XSS／SQL 注入規則、403／5xx、非 GET、非健康路由、無法解析或資訊不足、新版分類紀錄與規則診斷行都不刪除。舊摘要未保存 query、Host／User-Agent，這是「僅數字 Host 雜訊候選」的保守篩選，不能回溯證明原始請求一定正常；因此須由管理員確認，不會批量刪掉所有 127.0.0.1 事件。
+
+清除與寫入使用同一程序的 journal 鎖；並與模式切換互斥，不停用 WAF／CRS。網站不掛載 Docker socket、不新增事件卷寫入權。預覽、執行與下載 API 每次驗證目前管理員資格；執行另外要求同源、網站登入 session、密碼複核及限流，使用一次性且綁定管理員的預覽 token。一般會員、API Key 與 Bearer 呼叫不可使用。
+
+備份保存在既有 `waf-events` 持久卷的 `cleanup-backup-<32位hex>.json`，不參與事件 5 份輪替，不放在公開靜態目錄；僅管理員可透過 `/api/waf/cleanup?backup=<id>` 下載。內含 version、日期、候選 record_ids 及當時所有保留分段的 `files_base64`（解碼後為去敏摘要 NDJSON，不是原始 HTTP 請求）。後台顯示最近 20 份備份；**所有備份總上限 128 MiB，額滿即拒絕再清除，不會自動刪除舊備份**。先下載並妥善封存，再由伺服器管理員將指定舊備份移出卷內；不要使用 `docker compose down -v`。SQLite 網站備份不等於 WAF 卷備份。
+
+如需還原，先由伺服器管理員保全目前事件卷並安排維護，從備份的 `files_base64` 解碼 NDJSON，只取 manifest `record_ids` 中目前缺少的紀錄，依 record ID 去重後合併；不要直接用整份舊分段覆蓋正式卷，否則會遺失清除後新增事件。此版沒有網站一鍵還原功能。
+
+驗證時先在隔離環境建立舊 920350 健康稽核、XSS／異常、新版正常／驗證紀錄，確認預覽只計舊 920350 稽核；新增同條件紀錄後再執行，新增紀錄應保留。下載備份確認候選 ID 與完整原始摘要均存在，重新查詢確認異常與 XSS 仍存在，並確認新事件繼續寫入。Go 測試包含這些案例、備份失敗／額滿、過期與重送、輪替和同時寫入；HTTP 測試涵蓋角色、同源、密碼及下載權限。
+
 ## 真實來源 IP、代理信任及統計
 
 來源紀錄與 IP 統計僅在系統管理員的 WAF 頁面／API 提供，其他角色及匿名請求仍被拒絕。新增欄位為來源 IP、代理 IP、來源判定；來源與代理 IP 可分別完全比對 IPv4／IPv6，也可用關鍵字查詢。IPv6 壓縮、大小寫與 IPv4-mapped IPv6 會正規化；不以 IP 推定人員身分。

@@ -25,5 +25,6 @@ ENV MODSEC_RULE_ENGINE=DetectionOnly \
     RESOLVERS=127.0.0.11 RESOLVER_CONFIG="valid=5s ipv6=off"
 # Filter BOTH stdout and stderr before Docker stores logs. Raw audit messages can
 # contain matched password/token values even with request headers/body excluded.
+HEALTHCHECK --interval=30s --timeout=6s --start-period=45s --retries=3 CMD ["/usr/local/bin/waf-observer", "--healthcheck"]
 ENTRYPOINT ["/usr/local/bin/waf-observer", "/docker-entrypoint.sh"]
 CMD ["nginx", "-g", "daemon off;"]

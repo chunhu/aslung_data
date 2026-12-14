@@ -63,7 +63,7 @@ func newJournal(dir, configured string) (*journal, error) {
 	j := &journal{dir: dir, instance: now.Format("20060102T150405.000000000") + "-" + hex.EncodeToString(random), started: now.Format(time.RFC3339), configured: configured, probes: map[string]event{}}
 	if entries, readErr := os.ReadDir(dir); readErr == nil {
 		for _, e := range entries {
-			if !e.IsDir() && strings.HasPrefix(e.Name(), ".status-") && strings.HasSuffix(e.Name(), ".tmp") {
+			if !e.IsDir() && (strings.HasPrefix(e.Name(), ".status-") || strings.HasPrefix(e.Name(), ".cleanup-")) && strings.HasSuffix(e.Name(), ".tmp") {
 				_ = os.Remove(filepath.Join(dir, e.Name()))
 			}
 		}
@@ -167,11 +167,11 @@ func (j *journal) heartbeat(running, healthy bool) error {
 	}
 	return os.Rename(name, filepath.Join(j.dir, "status.json"))
 }
-func proxyHealthy() bool {
+func proxyHealthy() bool { return proxyHealthyWithMarker(healthMarker) }
+func proxyHealthyWithMarker(marker string) bool {
 	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, _ := http.NewRequest("GET", "http://127.0.0.1:8080/api/health", nil)
-	req.Host = "api.lunglab.rcec.sinica.edu.tw"
-	req.Header.Set("User-Agent", "ASLUNG-WAF-Health/1.0")
+	healthHeaders(req, marker, "ASLUNG-WAF-Health/1.0")
 	r, err := client.Do(req)
 	if err != nil {
 		return false

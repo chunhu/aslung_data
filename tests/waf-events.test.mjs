@@ -55,3 +55,13 @@ test('source/proxy queries and IP totals use all matching audit pages, normalize
  data=await queryWafEvents(new URLSearchParams({source_ip:'203.0.113.99'}),{dir,now});assert.equal(data.matched,0);
  for(const ip of ['1.2.3.999','198.51.100.0/24','2001:db8::1%eth0','1.2.3.4, 5.6.7.8'])assert.throws(()=>wafFilters(new URLSearchParams({source_ip:ip}),now));
 }));
+test('only proven normal checks are excluded by default; anomalies, verification and legacy loopback remain',async()=>fixture(async dir=>{
+ const health={...row(1),client_ip:'127.0.0.1',proxy_ip:'127.0.0.1',traffic_schema:1,traffic:'internal_health',rule_ids:[]};
+ const cases=[health,{...row(2),client_ip:'127.0.0.1'}, {...row(3),traffic_schema:1,traffic:'internal_verification'}, {...row(4),traffic_schema:1,traffic:'internal_anomaly'}, {...row(5),traffic_schema:1,traffic:'external'}, {...health,record_id:row(6).record_id,rule_ids:['941100']}];
+ await writeFile(join(dir,file),cases.map(v=>JSON.stringify(v)).join('\n')+'\n');
+ let data=await queryWafEvents(new URLSearchParams(),{dir,now});assert.equal(data.matched,5);assert.equal(data.normal_checks_hidden,1);assert.equal(data.unresolved_audits,5);assert.ok(data.rows.some(v=>v.traffic==='unknown'));assert.equal(data.traffic_counts.internal_anomaly,2);
+ data=await queryWafEvents(new URLSearchParams({traffic:'all'}),{dir,now});assert.equal(data.matched,6);assert.equal(data.unresolved_audits,5);
+ data=await queryWafEvents(new URLSearchParams({traffic:'internal_health'}),{dir,now});assert.equal(data.rows.length,1);assert.equal(data.rows[0].outcome,'health_check');assert.equal(data.unresolved_audits,0);
+ data=await queryWafEvents(new URLSearchParams({traffic:'internal_verification'}),{dir,now});assert.equal(data.rows.length,1);assert.deepEqual(data.rows[0].rule_ids,['941100']);
+ assert.throws(()=>wafFilters(new URLSearchParams({traffic:'skip-all-health'}),now));
+}));
