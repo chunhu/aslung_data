@@ -30,6 +30,34 @@ app 僅唯讀掛載此磁碟區，不掛載 Docker socket、不取得 Docker 管
 
 本版需重新建置並更新 app／WAF，不能只重啟舊容器。沿用下方的 `DEPLOY_BRANCH=codex/modsecurity-waf bash scripts/deploy_cal.sh`，會自動完成磁碟區建立與初始化，現有 Nginx、DNS、TLS 及會員資料不變。備份腳本的 app-data 備份不包含這個輪替日誌磁碟區，需要保留的驗收紀錄應另行受控匯出。
 
+## 使用更新腳本（含權限修復）
+
+專案提供 `scripts/update-waf.sh`，供 Ubuntu EC2 的一般部署帳號執行（不要以 `sudo bash` 啟動整個腳本）。固定部署 `codex/modsecurity-waf`，沿用 `.env` 與主機 Nginx。一般更新：
+
+```bash
+cd ~/aslung-deployment/aslung_data
+bash scripts/update-waf.sh
+```
+
+它會先保存 Git 差異、原始提交及 `.env` 到 `$HOME/aslung-update-backups/update-<時間>-<隨機值>`（目錄 0700），修復程式／Git 擁有者，取得遠端並檢查只可 fast-forward，然後短暫停止 WAF、複製完整紀錄卷、恢復 WAF。紀錄備份失敗會嘗試恢復 WAF 並停止，不進行程式覆寫或部署。接著呼叫完整部署腳本，檢查健康狀態、5 MiB 上限與目前事件用量。備份不在專案內，不會干擾 Git 的乾淨目錄檢查，也不會自動清除。部署腳本原有 SQLite 備份仍會執行。
+
+若主機尚無此腳本，或 `git pull` 因 root 擁有的程式檔而更新中斷，可先只抓遠端 Git 物件，將腳本匯出到 `/tmp`，不必先 checkout 整個專案：
+
+```bash
+cd ~/aslung-deployment/aslung_data
+UPDATE_SCRIPT="$(mktemp /tmp/aslung-update-waf.XXXXXX)"
+
+sudo git -c "safe.directory=$PWD" fetch origin \
+  refs/heads/codex/modsecurity-waf:refs/remotes/origin/codex/modsecurity-waf &&
+sudo git -c "safe.directory=$PWD" show \
+  origin/codex/modsecurity-waf:scripts/update-waf.sh > "$UPDATE_SCRIPT" &&
+bash "$UPDATE_SCRIPT" --project-dir "$PWD" --repair-interrupted-update
+```
+
+`--repair-interrupted-update` 明確允許在備份成功後，將所有受 Git 追蹤的本機差異恢復至目前 HEAD，再同步遠端；因此只在確定這些差異可由備份取回時使用。一般更新不帶此選項，發現本機差異會停止。未追蹤檔案、分支錯誤或本機未推送提交都會停止，不會強制覆蓋。腳本不切換到其他分支、不執行 `reset --hard`、不自動 stash、不刪除資料卷。修復後 Git 與部署本體以一般帳號運行，只有必要的 Docker／擁有者操作使用 sudo。
+
+腳本會使用既有 `.git/deploy-cal.lock` 與部署互斥，不能與另一個部署同時操作。完整部署失敗時，請依部署腳本輸出的階段處理；不會自動回復 SQLite。執行成功後，仍需由系統管理員在後台預覽、複核密碼並清除全部舊紀錄；腳本不代替網站管理員執行清除。
+
 ## 第一次部署
 
 先確認 Nginx 的網站流量確實轉送 `127.0.0.1:3000`（若是其他架構，先由管理員確認），且公網沒有其他直接進入 app 的入口。既有 Nginx 必須覆寫 `Host`、`X-Forwarded-Host`、`X-Forwarded-Proto` 與單一來源的 `X-Forwarded-For`，參考 `deploy/nginx.conf`。若前面還有其他可信代理，必須依實際代理鏈設定，不可直接信任訪客自填的 IP。

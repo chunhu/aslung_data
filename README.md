@@ -773,3 +773,5 @@ docker compose exec -T app node scripts/check-hobo-notifications.mjs
 驗證：`node --test tests/hobo-notifications.test.mjs tests/hobo-notification-view.test.mjs tests/hobo.test.mjs tests/hobo-search.test.mjs tests/hobo-storage.test.mjs tests/worker-resources.test.mjs`；建置後 `node tests/hobo-notifications-http.mjs` 使用獨立暫存資料庫、假收件人及空 SMTP 主機驗證實際 API，不寄出實際郵件、不讀取真實 LI-COR／MySQL／S3。SMTP 成功／失敗、結果不明及去重以寄送替身測試。
 
 - WAF 管理員可依臺灣日期預覽舊 920350 健康稽核，複核密碼後先備份再清除；保留 XSS／異常與預覽後新增事件。備份可由後台下載，完整流程見 [WAF 部署說明](docs/ModSecurity-WAF-Deployment.md)。
+
+- EC2 WAF 更新可使用 `bash scripts/update-waf.sh`，含程式／環境與 WAF 紀錄備份、權限修復、完整部署及 5 MiB 驗證。若 Git 更新中斷，先由遠端匯出腳本到 `/tmp` 再加 `--repair-interrupted-update` 執行，取得方式見 [WAF 更新腳本說明](docs/ModSecurity-WAF-Deployment.md#使用更新腳本含權限修復)。
