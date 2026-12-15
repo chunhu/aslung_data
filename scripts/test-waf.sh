@@ -9,6 +9,24 @@ backend="$network-backend"
 gateway="$network-gateway"
 journal="$network-journal"
 control="$network-control"
+diagnostics(){
+    echo "WAF 隔離測試診斷（僅測試容器，模式 ${test_mode:-not-started}）" >&2
+    local container
+    for container in "$backend" "$gateway"; do
+        "${DOCKER[@]}" inspect --format '{{.Name}} status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}{{if .State.Health}} health={{.State.Health.Status}}{{end}}' "$container" >&2 || true
+        # These are disposable fixtures, without .env/database/production mounts.
+        # The WAF observer already sanitizes its child stdout and stderr.
+        "${DOCKER[@]}" logs --tail 30 "$container" >&2 2>&1 || true
+    done
+    "${DOCKER[@]}" stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} memory={{.MemUsage}}' "$backend" "$gateway" >&2 || true
+}
+finish(){
+    local status=$?
+    trap - EXIT
+    if [[ "$status" -ne 0 ]]; then diagnostics; fi
+    cleanup
+    exit "$status"
+}
 cleanup(){
     "${DOCKER[@]}" rm -f "$gateway" "$backend" >/dev/null 2>&1 || true
     "${DOCKER[@]}" network rm "$network" >/dev/null 2>&1 || true
@@ -28,7 +46,7 @@ waf_image=$("${DOCKER[@]}" image inspect --format '{{.Id}}' "$waf_ref") || { ech
 # Validate the effective Compose value without requiring Node on the EC2 host.
 mode=$("${DOCKER[@]}" compose config --format json | "${DOCKER[@]}" run --rm -i --network none --entrypoint node "$app_image" scripts/check-waf-mode.mjs)
 "${DOCKER[@]}" compose config --format json | "${DOCKER[@]}" run --rm -i --network none --entrypoint /usr/local/bin/waf-observer "$waf_image" --check-proxy-config
-trap cleanup EXIT
+trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 "${DOCKER[@]}" network create --internal "$network" >/dev/null
@@ -42,6 +60,15 @@ trap 'exit 143' TERM
     --mount "type=volume,src=$journal,dst=/app/waf-events,readonly" \
     --mount "type=volume,src=$control,dst=/app/waf-control,readonly" \
     --entrypoint node "$app_image" scripts/waf-fixture.mjs >/dev/null
+# Validate the disposable backend independently before attributing failure to WAF.
+"${DOCKER[@]}" exec "$backend" node --input-type=module -e '
+import {setTimeout as delay} from "node:timers/promises";
+for(let n=0;n<30;n++){
+ try{const r=await fetch("http://127.0.0.1:3000/api/health",{signal:AbortSignal.timeout(2000)});await r.body?.cancel();if(r.status===200){console.log("PASS: isolated backend ready.");process.exit(0)}}catch{}
+ if(n<29)await delay(1000);
+}
+console.error("Isolated backend health check failed before WAF startup.");process.exit(1);
+'
 proxy_ip=$("${DOCKER[@]}" inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$backend")
 [[ -n "$proxy_ip" ]] || { echo "無法取得隔離後端 IP。" >&2; exit 1; }
 # Both directions must pass before a production cutover, regardless of target mode.

@@ -83,6 +83,17 @@ DEPLOY_BRANCH=codex/modsecurity-waf bash scripts/deploy_cal.sh
 5. 隔離測試通過後才暫停 worker、備份 SQLite，並更新 app＋WAF。首次切換 port 及容器更新時，可能短暫回應 502。
 6. 檢查 WAF 健康、app 無直接主機入口、WAF 僅綁 localhost，以及正式健康端點的觀察日誌，再啟動並驗證 worker。
 
+若隔離階段顯示 `WAF/backend not healthy`，代表還未通過測試入口，不足以判定正式 MySQL／S3 或網站資料異常。新版會先獨立驗證合成後端，失敗時在清除測試容器前輸出 backend／gateway 的 status、退出碼、OOM、健康狀態與最近測試日誌，協助區分後端啟動、WAF 退出或代理連線問題；不會輸出正式容器設定、`.env` 或原始正式 audit log。健康探測例外只帶最後 HTTP 狀態或白名單網路錯誤碼，不包含回應內文或完整 URL。
+
+當 app／WAF 映像已建置成功，可單獨重跑隔離測試（不會更新正式容器）：
+
+```bash
+cd ~/aslung-deployment/aslung_data
+bash -o pipefail -c 'bash scripts/test-waf.sh 2>&1 | tee "$HOME/waf-isolated-diagnostics.log"'
+```
+
+若仍失敗，保留上述檔案中「WAF 隔離測試診斷」與健康檢查錯誤。不要略過隔離驗證後直接切換正式容器。新增的容器診斷在更新主機測試腳本後即生效；最後 HTTP／網路錯誤的精確探測訊息則隨新 app 映像生效。
+
 若 WAF 建置／隔離測試失敗，舊正式服務不會被停止。若更新後驗證失敗，部署會回報失敗，不會偷偷繞過 WAF；修正後重跑部署。首次預設觀察；後續以管理員保存模式優先，否則採 `.env` 的 `WAF_MODE`。
 
 初始資源上限為 `WAF_CPUS=0.5`、`WAF_MEMORY_LIMIT=384m`，可在 `.env` 調整後重建容器。這些是上限而非預先保留量；記憶體不足仍可能 OOM。固定版本使用官方 CRS 4.31.0 Nginx 映像並鎖定 digest；更新規則須修改固定版本、驗證後重建。Go 僅在 build stage 使用，執行階段沒有 Go 編譯工具。

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,copyFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-for(const scenario of ['first-deploy','dependency-listed','missing-app','missing-waf','invalid-mode','invalid-proxies','control-failure','probe-failure','network-failure'])test('WAF isolated test resolves fresh build images without containers: '+scenario,()=>{
+for(const scenario of ['first-deploy','dependency-listed','missing-app','missing-waf','invalid-mode','invalid-proxies','control-failure','probe-failure','network-failure','backend-failure'])test('WAF isolated test resolves fresh build images without containers: '+scenario,()=>{
  const root=mkdtempSync(join(process.cwd(),'.tools','waf-image-test-'));
  try{
   mkdirSync(join(root,'scripts'));mkdirSync(join(root,'bin'));
@@ -14,6 +14,7 @@ for(const scenario of ['first-deploy','dependency-listed','missing-app','missing
 import {appendFileSync,readFileSync,writeFileSync,existsSync,rmSync} from 'node:fs';
 const args=process.argv.slice(2),command=args.join(' ');appendFileSync(process.env.WAF_TRACE,JSON.stringify(args)+'\\n');
 const state=process.env.WAF_TRACE+'.gateway';
+if(args[0]==='exec'&&args.includes('--input-type=module')&&process.env.WAF_CASE==='backend-failure')process.exit(52);
 if(args[0]==='network'&&args[1]==='create'&&process.env.WAF_CASE==='network-failure')process.exit(47);
 if(args[0]==='run'&&args.includes('--name')&&args[args.indexOf('--name')+1].endsWith('-gateway'))writeFileSync(state,'running');
 if(args[0]==='rm'&&args.some(v=>v.endsWith('-gateway')))rmSync(state,{force:true});
@@ -44,8 +45,10 @@ else if(args[0]==='compose')process.exit(55); // No running-container lookup all
   else if(scenario==='invalid-proxies'){assert.equal(r.status,51);assert.ok(!calls.some(a=>a[0]==='network'||a[0]==='volume'));}
   else if(scenario==='invalid-mode'){assert.notEqual(r.status,0);assert.ok(!calls.some(a=>a[0]==='network'||a[0]==='volume'));}
   else if(scenario.endsWith('-failure')){
-   assert.equal(r.status,{'control-failure':49,'probe-failure':50,'network-failure':47}[scenario],r.stdout+r.stderr);
+   assert.equal(r.status,{'control-failure':49,'probe-failure':50,'network-failure':47,'backend-failure':52}[scenario],r.stdout+r.stderr);
    assert.ok(calls.some(a=>a[0]==='rm'&&a.some(v=>v.endsWith('-backend'))));
+   const lastLog=calls.findLastIndex(a=>a[0]==='logs');const removal=calls.findIndex(a=>a[0]==='rm'&&a.some(v=>v.endsWith('-backend')));assert.ok(lastLog>=0&&lastLog<removal);
+   if(scenario==='backend-failure')assert.ok(!calls.some(a=>a[0]==='run'&&a.some(v=>v==='MODSEC_RULE_ENGINE=DetectionOnly')));
    assert.ok(calls.some(a=>a[0]==='network'&&a[1]==='rm'));
    assert.ok(calls.some(a=>a[0]==='volume'&&a[1]==='rm'));
    assert.equal(calls.filter(a=>a.includes('scripts/check-waf-control.mjs')).length,scenario==='control-failure'?1:0);

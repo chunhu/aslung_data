@@ -40,3 +40,13 @@ test('blocking verification requires 403, still verifies normal headers and uplo
  await fixture((data,res)=>data.host='broken',async origin=>assert.rejects(probeWaf(origin,{mode:'On',attempts:1}),/strictly equal/));
  await assert.rejects(probeWaf('http://invalid',{mode:'Off',attempts:1}),/WAF_MODE/);
 });
+
+test('health failure reports only HTTP status, never response bodies or private data',async()=>{
+ await fixture((data,res)=>{res.statusCode=503;data.private='NEVER_PRIVATE_HEALTH_BODY'},async origin=>{
+  await assert.rejects(probeWaf(origin,{attempts:2,retryDelay:0}),e=>e.message.includes('last health result: HTTP 503')&&!e.message.includes('NEVER_PRIVATE'));
+ });
+});
+test('connection failure reports a safe network code without request URL or raw diagnostics',async()=>{
+ const server=createServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));const port=server.address().port;await new Promise(r=>server.close(r));
+ await assert.rejects(probeWaf('http://127.0.0.1:'+port,{attempts:1}),e=>e.message.includes('ECONNREFUSED')&&!e.message.includes(String(port)));
+});
