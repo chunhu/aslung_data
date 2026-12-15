@@ -53,3 +53,27 @@ Garmin Personal API 官方說明以個人用途為範圍；多人研究平台使
 - https://developer.garmin.com/gc-developer-program/personal/personal-api/
 - https://developer.garmin.com/gc-developer-program/personal/swagger-docs/
 - https://developer.garmin.com/gc-developer-program/personal/personal-faq/
+
+## EC2 一鍵更新
+
+以 ubuntu 部署帳號執行。首次取得新腳本（可從原 WAF 分支開始，不必先手動切換）：
+
+```bash
+cd /home/ubuntu/aslung-deployment/aslung_data &&
+GARMIN_UPDATE_SCRIPT="$(mktemp /tmp/aslung-update-garmin.XXXXXX)" &&
+git fetch origin refs/heads/codex/garmin-integration:refs/remotes/origin/codex/garmin-integration &&
+git show origin/codex/garmin-integration:scripts/update-garmin.sh > "$GARMIN_UPDATE_SCRIPT" &&
+bash "$GARMIN_UPDATE_SCRIPT" --project-dir "$PWD"
+```
+
+腳本檢查本機修改與部署鎖，同步 codex/garmin-integration，接續呼叫 scripts/deploy_cal.sh 更新網站、WAF 與 calibration-worker；沿用部署前 SQLite 及 Garmin 加密金鑰備份、WAF 隔離測試與健康檢查。
+
+後續直接執行：
+
+```bash
+bash /home/ubuntu/aslung-deployment/aslung_data/scripts/update-garmin.sh
+```
+
+需要重建而不使用快取時加上 --no-cache；專案不在預設路徑時指定 --project-dir。不要 sudo 整個腳本。若有本機修改、未追蹤檔案、權限問題或分支分歧，先處理錯誤再重跑，腳本不會自動修復或覆寫。首次切換後，伺服器目錄會停留在 Garmin 分支；WAF 設定及持久化資料沿用既有部署。
+
+成功後於網站 Garmin 頁面以一日資料驗證同步。新增腳本的 Git／部署流程使用替身指令測試；實際 Docker、EC2 及真實 Garmin 金鑰仍需在正式環境驗證。
