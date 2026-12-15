@@ -148,8 +148,8 @@ main() {
     DOCKER=(docker)
     if [[ "$EUID" -ne 0 ]]; then
         command -v sudo >/dev/null || die '缺少 sudo。'
-        sudo -v
-        DOCKER=(sudo docker)
+        sudo -n true || die '無法免密碼取得管理權限；請確認部署帳號 sudo 規則，不會等待輸入密碼。'
+        DOCKER=(sudo -n docker)
     fi
     [[ -f .env ]] || die '缺少專案 .env，請先設定正式環境變數。'
     "${GIT[@]}" rev-parse --show-toplevel >/dev/null

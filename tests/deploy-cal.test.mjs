@@ -48,7 +48,7 @@ case "$*" in
  *) exit 0 ;;
 esac
 `,
-      sudo:'#!/usr/bin/env bash\nif [[ $1 == -v ]]; then exit 0; fi\nexec "$@"\n',
+      sudo:'#!/usr/bin/env bash\nif [[ $1 == -v ]]; then echo unexpected-sudo-validation >&2; exit 88; fi\nif [[ $1 == -n ]]; then shift; fi\nexec "$@"\n',
       flock:'#!/usr/bin/env bash\nexit 0\n',systemctl:'#!/usr/bin/env bash\nexit 0\n',sleep:'#!/usr/bin/env bash\nexit 0\n'
     };
     for(const [name,contents] of Object.entries(mocks))await writeFile(join(bin,name),contents,{mode:0o755});

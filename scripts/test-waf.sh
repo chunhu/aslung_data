@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 DOCKER=(docker)
-if [[ "$EUID" -ne 0 ]]; then DOCKER=(sudo docker); fi
+if [[ "$EUID" -ne 0 ]]; then DOCKER=(sudo -n docker); fi
 network="aslung-waf-test-$$-$RANDOM$RANDOM"
 backend="$network-backend"
 gateway="$network-gateway"

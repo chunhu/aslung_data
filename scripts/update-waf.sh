@@ -9,6 +9,7 @@ usage() {
 預設專案：$HOME/aslung-deployment/aslung_data
 固定分支：codex/modsecurity-waf
 請以 ubuntu 等一般部署帳號執行，不要 sudo 整個腳本。
+需要免密 sudo 權限，權限不足直接停止，不會等待輸入密碼。
 先備份程式差異、.env 及完整 WAF 紀錄卷，再修復權限、同步、完整部署並驗證 5 MiB。
 --repair-interrupted-update：備份後恢復受 Git 追蹤的本機差異，再更新。
 未指定修復選項時，若程式有本機修改即停止，不會自動覆寫。
@@ -23,7 +24,7 @@ on_error() {
     trap - ERR
     if [[ "$WAF_STOPPED" -eq 1 ]]; then
         echo '嘗試恢復備份前暫停的 WAF...' >&2
-        if ! sudo docker compose start waf; then
+        if ! sudo -n docker compose start waf; then
             echo 'WAF 恢復失敗，請立即檢查 docker compose ps 及 waf 日誌。' >&2
         fi
     fi
@@ -35,11 +36,11 @@ on_error() {
 repair_permissions() {
     local owner directory
     owner="$(id -un):$(id -gn)"
-    sudo chown -- "$owner" "$PROJECT_DIR"
+    sudo -n chown -- "$owner" "$PROJECT_DIR"
     for directory in .git app components deploy docs lib tests scripts; do
-        if [[ -e "$directory" ]]; then sudo chown -R -- "$owner" "$directory"; fi
+        if [[ -e "$directory" ]]; then sudo -n chown -R -- "$owner" "$directory"; fi
     done
-    git_repo ls-files -z | sudo xargs -0 -r chown -h -- "$owner"
+    git_repo ls-files -z | sudo -n xargs -0 -r chown -h -- "$owner"
 }
 
 main() {
@@ -65,7 +66,7 @@ main() {
     WAF_STOPPED=0
     BACKUP_DIR=''
     trap on_error ERR
-    sudo -v
+    sudo -n true || die '無法免密碼取得管理權限，請確認目前帳號的 sudo 規則。'
 
     echo '=== 備份程式差異與環境設定 ==='
     mkdir -p -m 700 "$HOME/aslung-update-backups"
@@ -95,12 +96,12 @@ main() {
     git_repo merge-base --is-ancestor 3d950cd "origin/$branch" || die '遠端尚未包含全部清除及 5 MiB 更新。'
 
     echo '=== 備份 WAF 紀錄卷，網站會短暫無法連線 ==='
-    [[ -n "$(sudo docker compose ps -q waf)" ]] || die '找不到運行中的 WAF，停止操作。'
+    [[ -n "$(sudo -n docker compose ps -q waf)" ]] || die '找不到運行中的 WAF，停止操作。'
     WAF_STOPPED=1
-    sudo docker compose stop waf
-    sudo docker compose cp waf:/var/lib/aslung-waf "$BACKUP_DIR/waf-events"
+    sudo -n docker compose stop waf
+    sudo -n docker compose cp waf:/var/lib/aslung-waf "$BACKUP_DIR/waf-events"
     [[ -d "$BACKUP_DIR/waf-events" ]] || die 'WAF 備份目錄未建立。'
-    sudo docker compose start waf
+    sudo -n docker compose start waf
     WAF_STOPPED=0
 
     echo '=== 同步程式碼 ==='
@@ -118,11 +119,11 @@ main() {
     DEPLOY_BRANCH="$branch" bash scripts/deploy_cal.sh
 
     echo '=== 確認容器及可信代理 ==='
-    sudo docker compose --profile calibration ps app waf calibration-worker
-    sudo docker compose exec -T waf printenv WAF_TRUSTED_PROXY_CIDRS
+    sudo -n docker compose --profile calibration ps app waf calibration-worker
+    sudo -n docker compose exec -T waf printenv WAF_TRUSTED_PROXY_CIDRS
 
     echo '=== 確認 WAF 狀態及 5 MiB 容量 ==='
-    sudo docker compose exec -T app node --input-type=module -e '
+    sudo -n docker compose exec -T app node --input-type=module -e '
 import {wafStatus} from "./lib/waf-events.mjs";
 const status = await wafStatus();
 console.log(JSON.stringify({state:status.state,retention:status.retention},null,2));

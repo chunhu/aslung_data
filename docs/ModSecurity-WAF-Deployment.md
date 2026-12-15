@@ -32,7 +32,7 @@ app 僅唯讀掛載此磁碟區，不掛載 Docker socket、不取得 Docker 管
 
 ## 使用更新腳本（含權限修復）
 
-專案提供 `scripts/update-waf.sh`，供 Ubuntu EC2 的一般部署帳號執行（不要以 `sudo bash` 啟動整個腳本）。固定部署 `codex/modsecurity-waf`，沿用 `.env` 與主機 Nginx。一般更新：
+專案提供 `scripts/update-waf.sh`，供 Ubuntu EC2 的一般部署帳號執行（不要以 `sudo bash` 啟動整個腳本）。 更新、部署、開機服務與 WAF 驗證流程均使用 `sudo -n`，需要部署帳號具備必要的免密 sudo 權限；權限不足時直接停止。已移除可能因混合 PASSWD／NOPASSWD 規則而要求密碼的 `sudo -v` 驗證，不必為此修改系統的 verifypw 政策。固定部署 `codex/modsecurity-waf`，沿用 `.env` 與主機 Nginx。一般更新：
 
 ```bash
 cd ~/aslung-deployment/aslung_data
@@ -47,9 +47,9 @@ bash scripts/update-waf.sh
 cd ~/aslung-deployment/aslung_data
 UPDATE_SCRIPT="$(mktemp /tmp/aslung-update-waf.XXXXXX)"
 
-sudo git -c "safe.directory=$PWD" fetch origin \
+sudo -n git -c "safe.directory=$PWD" fetch origin \
   refs/heads/codex/modsecurity-waf:refs/remotes/origin/codex/modsecurity-waf &&
-sudo git -c "safe.directory=$PWD" show \
+sudo -n git -c "safe.directory=$PWD" show \
   origin/codex/modsecurity-waf:scripts/update-waf.sh > "$UPDATE_SCRIPT" &&
 bash "$UPDATE_SCRIPT" --project-dir "$PWD" --repair-interrupted-update
 ```

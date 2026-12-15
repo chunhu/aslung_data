@@ -10,7 +10,7 @@ test('updater Bash syntax and help require no sudo or project directory',()=>{
  const syntax=spawnSync('bash',['-n',source.pathname],{encoding:'utf8'});assert.equal(syntax.status,0,syntax.stderr);
  const help=spawnSync('bash',[source.pathname,'--help'],{encoding:'utf8',env:{...process.env,HOME:'/nonexistent-waf-help-test'}});assert.equal(help.status,0,help.stderr);assert.match(help.stdout,/repair-interrupted-update/);assert.match(help.stdout,/codex\/modsecurity-waf/);
 });
-for(const scenario of ['success','dirty','repair','untracked','diverged','copy-failure','deploy-failure','capacity-failure','self-update','lock-busy'])test('WAF updater backup and failure handling: '+scenario,{skip:!runnable},async()=>{
+for(const scenario of ['success','dirty','repair','untracked','diverged','copy-failure','deploy-failure','capacity-failure','self-update','lock-busy','sudo-denied'])test('WAF updater backup and failure handling: '+scenario,{skip:!runnable},async()=>{
  const root=await mkdtemp(join(tmpdir(),'aslung-updater-'));
  try{
   const project=join(root,'project'),bin=join(root,'bin'),home=join(root,'home'),trace=join(root,'trace');
@@ -35,7 +35,7 @@ case "$1 $2" in
  *) exit 0 ;;
 esac
 `,
-   sudo:'#!/usr/bin/env bash\nif [[ $1 == -v ]]; then exit 0; fi\nexec "$@"\n',
+   sudo:'#!/usr/bin/env bash\nif [[ $1 == -v ]]; then echo unexpected-sudo-validation >&2; exit 88; fi\nif [[ $1 != -n ]]; then exit 87; fi\nshift\nif [[ $UPDATE_TEST_CASE == sudo-denied ]]; then exit 1; fi\nexec "$@"\n',
    flock:'#!/usr/bin/env bash\nif [[ $UPDATE_TEST_CASE == lock-busy && $1 == -n ]]; then exit 1; fi\nexit 0\n',
    chown:'#!/usr/bin/env bash\necho chown >> "$UPDATE_TEST_TRACE"\n',
    docker:`#!/usr/bin/env bash
@@ -52,6 +52,7 @@ esac
   const args=[join(project,'scripts/update-waf.sh'),'--project-dir',project];if(scenario==='repair')args.push('--repair-interrupted-update');
   const result=spawnSync('bash',args,{cwd:project,encoding:'utf8',timeout:30000,env:{...process.env,HOME:home,PATH:bin+':'+process.env.PATH,UPDATE_TEST_CASE:scenario,UPDATE_TEST_TRACE:trace}});
   const log=await readFile(trace,'utf8');
+  if(scenario==='sudo-denied'){assert.notEqual(result.status,0);assert.match(result.stderr,/無法免密碼/);assert.doesNotMatch(log,/docker|git restore|git merge/);return}
   const backups=await readdir(join(home,'aslung-update-backups')).catch(()=>{throw new Error(result.stdout+result.stderr)});assert.equal(backups.length,1);
   const backup=join(home,'aslung-update-backups',backups[0]);assert.equal(await readFile(join(backup,'env.backup'),'utf8'),'PRIVATE_FIXTURE_ONLY\n');assert.match(await readFile(join(backup,'tracked-changes.patch'),'utf8'),/FIXTURE_PATCH/);assert.equal((await stat(backup)).mode&0o777,0o700);
   assert.doesNotMatch(result.stdout+result.stderr,/PRIVATE_FIXTURE_ONLY/);
@@ -70,4 +71,14 @@ esac
   }
   assert.doesNotMatch(log,/reset --hard|git stash|down -v|switch main/);
  }finally{await rm(root,{recursive:true,force:true})}
+});
+
+test('WAF deployment flow uses command authorization without interactive sudo validation',async()=>{
+ for(const file of ['update-waf.sh','deploy_cal.sh','setup-autostart.sh','test-waf.sh','verify-waf.sh']){
+  const content=await readFile(new URL('../scripts/'+file,import.meta.url),'utf8');
+  assert.doesNotMatch(content,/\bsudo -v\b/,file);
+  const commands=content.replace(/^\s*for command_name in[^\n]*$/gm,'');
+  assert.doesNotMatch(commands,/\bsudo (?:docker|systemctl|nginx|chown|xargs)\b/,file);
+  assert.doesNotMatch(content,/git sudo -n docker/,file);
+ }
 });

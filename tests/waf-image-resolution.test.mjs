@@ -9,7 +9,7 @@ for(const scenario of ['first-deploy','dependency-listed','missing-app','missing
   mkdirSync(join(root,'scripts'));mkdirSync(join(root,'bin'));
   copyFileSync('scripts/test-waf.sh',join(root,'scripts','test-waf.sh'));
   const trace=join(root,'trace.jsonl');writeFileSync(trace,'');
-  writeFileSync(join(root,'bin','sudo'),'#!/bin/sh\nexec "$@"\n',{mode:0o755});
+  writeFileSync(join(root,'bin','sudo'),'#!/bin/sh\n[ "$1" != -n ] || shift\nexec "$@"\n',{mode:0o755});
   writeFileSync(join(root,'bin','docker'),`#!${process.execPath}
 import {appendFileSync,readFileSync,writeFileSync,existsSync,rmSync} from 'node:fs';
 const args=process.argv.slice(2),command=args.join(' ');appendFileSync(process.env.WAF_TRACE,JSON.stringify(args)+'\\n');
