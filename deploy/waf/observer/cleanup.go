@@ -23,27 +23,30 @@ const cleanupBackupLimit = 128 * 1024 * 1024
 var cleanupID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 type cleanupPlan struct {
-	Token, Owner, From, To string
-	Expires                time.Time
-	Records                map[string][32]byte
+	Token, Owner, From, To, Scope string
+	Expires                       time.Time
+	Records                       map[string][32]byte
 }
 type cleanupInput struct {
 	Action string `json:"action"`
+	Scope  string `json:"scope"`
 	Owner  string `json:"owner"`
 	From   string `json:"from"`
 	To     string `json:"to"`
 	Token  string `json:"token"`
 }
 type cleanupBackup struct {
-	Version int               `json:"version"`
-	ID      string            `json:"id"`
-	Created string            `json:"created_at"`
-	Owner   string            `json:"owner"`
-	From    string            `json:"from"`
-	To      string            `json:"to"`
-	Count   int               `json:"count"`
-	Records []string          `json:"record_ids"`
-	Files   map[string][]byte `json:"files_base64"`
+	Version  int               `json:"version"`
+	Scope    string            `json:"scope,omitempty"`
+	LineKeys []string          `json:"line_keys,omitempty"`
+	ID       string            `json:"id"`
+	Created  string            `json:"created_at"`
+	Owner    string            `json:"owner"`
+	From     string            `json:"from"`
+	To       string            `json:"to"`
+	Count    int               `json:"count"`
+	Records  []string          `json:"record_ids"`
+	Files    map[string][]byte `json:"files_base64"`
 }
 type cleanupFile struct {
 	name string
@@ -78,7 +81,7 @@ func legacyHealth(e event) bool {
 		(e.IP == "" || e.IP == e.ProxyIP || e.ProxyIP == "") && len(e.Rules) == 1 && e.Rules[0] == "920350" && safeID.MatchString(e.ID) &&
 		(e.Engine == "On" || e.Engine == "Enabled" || e.Engine == "DetectionOnly") && e.EntryID != ""
 }
-func (j *journal) cleanupFiles() ([]cleanupFile, error) {
+func (j *journal) cleanupFiles(allowPartial ...bool) ([]cleanupFile, error) {
 	entries, err := os.ReadDir(j.dir)
 	if err != nil {
 		return nil, err
@@ -97,7 +100,7 @@ func (j *journal) cleanupFiles() ([]cleanupFile, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(data) > 0 && data[len(data)-1] != '\n' {
+		if len(data) > 0 && data[len(data)-1] != '\n' && !(len(allowPartial) > 0 && allowPartial[0]) {
 			return nil, fmt.Errorf("incomplete journal")
 		}
 		files = append(files, cleanupFile{entry.Name(), data})
@@ -136,6 +139,20 @@ func cleanupCandidates(files []cleanupFile, from, to time.Time) map[string][32]b
 			at, err := time.Parse(time.RFC3339Nano, e.At)
 			if ok && err == nil && legacyHealth(e) && counts[e.EntryID] == 1 && requests[e.ID] == 1 && !blocked[e.ID] && !at.Before(from) && at.Before(to) {
 				result[e.EntryID] = sha256.Sum256(line)
+			}
+		}
+	}
+	return result
+}
+
+// All-record cleanup uses file/line positions and hashes, including malformed legacy lines.
+// Positions remain stable while new writes append; rotated segments are skipped.
+func allCleanupCandidates(files []cleanupFile) map[string][32]byte {
+	result := map[string][32]byte{}
+	for _, f := range files {
+		for n, line := range bytes.Split(f.data, []byte{'\n'}) {
+			if len(line) > 0 {
+				result[fmt.Sprintf("%s:%d", f.name, n)] = sha256.Sum256(line)
 			}
 		}
 	}
@@ -232,14 +249,25 @@ func (c *control) serveCleanup(w http.ResponseWriter, r *http.Request) {
 		reply(400, map[string]string{"error": "invalid cleanup request"})
 		return
 	}
-	files, err := j.cleanupFiles()
+	scope := in.Scope
+	if scope == "" {
+		scope = "health"
+	}
+	if scope != "health" && scope != "all" {
+		reply(400, map[string]string{"error": "invalid scope"})
+		return
+	}
+	if in.Action == "execute" && c.cleanup != nil {
+		scope = c.cleanup.Scope
+	}
+	files, err := j.cleanupFiles(scope == "all")
 	if err != nil || j.failed {
 		reply(503, map[string]string{"error": "journal unreadable"})
 		return
 	}
 	if in.Action == "preview" {
 		from, to, err := cleanupRange(in.From, in.To)
-		if err != nil {
+		if scope == "health" && err != nil {
 			reply(400, map[string]string{"error": "invalid date range"})
 			return
 		}
@@ -248,9 +276,16 @@ func (c *control) serveCleanup(w http.ResponseWriter, r *http.Request) {
 			reply(503, map[string]string{"error": "preview failed"})
 			return
 		}
-		plan := &cleanupPlan{Token: hex.EncodeToString(random), Owner: in.Owner, From: in.From, To: in.To, Expires: time.Now().Add(15 * time.Minute), Records: cleanupCandidates(files, from, to)}
+		records := allCleanupCandidates(files)
+		if scope == "health" {
+			records = cleanupCandidates(files, from, to)
+		} else {
+			in.From = ""
+			in.To = ""
+		}
+		plan := &cleanupPlan{Scope: scope, Token: hex.EncodeToString(random), Owner: in.Owner, From: in.From, To: in.To, Expires: time.Now().Add(15 * time.Minute), Records: records}
 		c.cleanup = plan
-		reply(200, map[string]any{"token": plan.Token, "count": len(plan.Records), "from": in.From, "to": in.To, "expires_at": plan.Expires.UTC().Format(time.RFC3339)})
+		reply(200, map[string]any{"scope": scope, "token": plan.Token, "count": len(plan.Records), "from": in.From, "to": in.To, "expires_at": plan.Expires.UTC().Format(time.RFC3339)})
 		return
 	}
 	plan := c.cleanup
@@ -259,7 +294,10 @@ func (c *control) serveCleanup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	from, to, _ := cleanupRange(plan.From, plan.To)
-	current := cleanupCandidates(files, from, to)
+	current := allCleanupCandidates(files)
+	if plan.Scope == "health" {
+		current = cleanupCandidates(files, from, to)
+	}
 	selected := map[string][32]byte{}
 	for id, hash := range plan.Records {
 		if h, ok := current[id]; ok && h == hash {
@@ -282,11 +320,16 @@ func (c *control) serveCleanup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := hex.EncodeToString(random)
-	backup := cleanupBackup{Version: 1, ID: id, Created: time.Now().UTC().Format(time.RFC3339), Owner: in.Owner, From: plan.From, To: plan.To, Count: len(selected), Files: map[string][]byte{}}
+	backup := cleanupBackup{Scope: plan.Scope, Version: 1, ID: id, Created: time.Now().UTC().Format(time.RFC3339), Owner: in.Owner, From: plan.From, To: plan.To, Count: len(selected), Files: map[string][]byte{}}
 	for record := range selected {
-		backup.Records = append(backup.Records, record)
+		if plan.Scope == "all" {
+			backup.LineKeys = append(backup.LineKeys, record)
+		} else {
+			backup.Records = append(backup.Records, record)
+		}
 	}
 	sort.Strings(backup.Records)
+	sort.Strings(backup.LineKeys)
 	for _, f := range files {
 		backup.Files[f.name] = f.data
 	}
@@ -306,10 +349,15 @@ func (c *control) serveCleanup(w http.ResponseWriter, r *http.Request) {
 	for _, f := range files {
 		var next bytes.Buffer
 		n := 0
-		for _, line := range bytes.SplitAfter(f.data, []byte{'\n'}) {
+		for index, line := range bytes.SplitAfter(f.data, []byte{'\n'}) {
 			raw := bytes.TrimSuffix(line, []byte{'\n'})
 			e, ok := cleanupEvent(raw)
-			h, found := selected[e.EntryID]
+			key := e.EntryID
+			if plan.Scope == "all" {
+				key = fmt.Sprintf("%s:%d", f.name, index)
+				ok = true
+			}
+			h, found := selected[key]
 			if ok && found && h == sha256.Sum256(raw) {
 				n++
 				continue
@@ -350,5 +398,9 @@ func (c *control) serveCleanup(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	reply(200, map[string]any{"ok": !partial, "partial": partial, "removed": removed, "skipped": len(plan.Records) - removed, "backup_id": id, "backup_bytes": len(data)})
+	if err = j.prune(0); err != nil {
+		j.failed = true
+		partial = true
+	}
+	reply(200, map[string]any{"scope": plan.Scope, "ok": !partial, "partial": partial, "removed": removed, "skipped": len(plan.Records) - removed, "backup_id": id, "backup_bytes": len(data)})
 }

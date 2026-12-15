@@ -31,7 +31,7 @@ const modeServer=createHttpServer(async(req,res)=>{let body='';for await(const c
 if(req.url==='/cleanup'){
  if(req.method==='GET'){res.end(JSON.stringify({backups:existsSync(join(events,'cleanup-backup-'+cleanupBackupID+'.json'))?[{id:cleanupBackupID,bytes:1024,created_at:new Date().toISOString()}]:[],backup_bytes:1024,backup_limit:134217728}));return}
  const input=JSON.parse(body);assert.ok(!('password' in input));cleanupCalls++;
- if(input.action==='preview'){cleanupPreview={token:'d'.repeat(32),count:2,from:input.from,to:input.to,expires_at:new Date(Date.now()+900000).toISOString()};res.end(JSON.stringify(cleanupPreview));return}
+ if(input.action==='preview'){cleanupPreview={scope:input.scope||'health',token:'d'.repeat(32),count:2,from:input.from,to:input.to,expires_at:new Date(Date.now()+900000).toISOString()};res.end(JSON.stringify(cleanupPreview));return}
  if(!cleanupPreview||input.token!==cleanupPreview.token){res.statusCode=409;res.end('{}');return}
  writeFileSync(join(events,'cleanup-backup-'+cleanupBackupID+'.json'),JSON.stringify({version:1,id:cleanupBackupID,files_base64:{fixture:Buffer.from('sanitized fixture backup').toString('base64')}}));cleanupPreview=null;
  res.end(JSON.stringify({ok:true,partial:false,removed:2,skipped:0,backup_id:cleanupBackupID,backup_bytes:1024}));return
@@ -100,9 +100,12 @@ try{
  assert.equal((await clean('admin',previewInput,{'X-API-Key':'not-allowed'})).status,403);
  assert.equal((await clean('admin',{...previewInput,from:'../invalid'})).status,400);
  const previewResult=await (await clean('admin',previewInput)).json();assert.equal(previewResult.count,2);
+ const allPreview=await (await clean('admin',{action:'preview',scope:'all'})).json();assert.equal(allPreview.scope,'all');assert.equal(allPreview.from,'');assert.equal(allPreview.to,'');
+ assert.equal((await clean('admin',{action:'preview',scope:'invalid'})).status,400);
+ d.prepare("DELETE FROM activity_rate").run();
  const executeInput={action:'execute',token:previewResult.token,confirm:true,password};
  assert.equal((await clean('admin',{...executeInput,confirm:false})).status,400);
- assert.equal((await clean('admin',{...executeInput,password:'wrong'})).status,403);assert.equal(cleanupCalls,1);
+ assert.equal((await clean('admin',{...executeInput,password:'wrong'})).status,403);assert.equal(cleanupCalls,2);
  d.prepare("UPDATE members SET role='member' WHERE email='admin@test.invalid'").run();assert.equal((await clean('admin',executeInput)).status,403);d.prepare("UPDATE members SET role='admin' WHERE email='admin@test.invalid'").run();
  const executed=await (await clean('admin',executeInput)).json();assert.equal(executed.removed,2);assert.equal(executed.backup_id,cleanupBackupID);
  assert.equal((await clean('admin',executeInput)).status,409);

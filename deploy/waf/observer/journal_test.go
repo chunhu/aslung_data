@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,4 +70,55 @@ func TestConcurrentHeartbeatAndJournalWrites(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+func TestJournalEnforcesFiveMiBAggregateAcrossRestartAndWrites(t *testing.T) {
+	dir := t.TempDir()
+	j, err := newJournal(dir, "On")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Real segment sizes, not just the in-memory rotation counter.
+	e := event{Type: "waf.runtime", Kind: strings.Repeat("x", 500000)}
+	for n := 0; n < 20; n++ {
+		j.append(e)
+		if j.failed {
+			t.Fatal("writer failed")
+		}
+		entries, _ := os.ReadDir(dir)
+		var total int64
+		for _, f := range entries {
+			if journalName.MatchString(f.Name()) {
+				st, _ := f.Info()
+				total += st.Size()
+			}
+		}
+		if total > journalTotalLimit || total != j.total {
+			t.Fatal("capacity exceeded or stale accounting", total, j.total)
+		}
+	}
+	j.file.Close()
+	// Simulate old-version 2 MiB segments; restart must honor the new total budget.
+	for n := 1; n <= 5; n++ {
+		name := fmt.Sprintf("events-20200101T000000.000000000-0123456789abcdef-%06d.ndjson", n)
+		if err = os.WriteFile(filepath.Join(dir, name), make([]byte, journalLimit), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	j, err = newJournal(dir, "On")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.file.Close()
+	if j.total > journalTotalLimit {
+		t.Fatal("old capacity retained", j.total)
+	}
+	if err = j.heartbeat(true, true); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "status.json"))
+	var status journalStatus
+	json.Unmarshal(data, &status)
+	if status.TotalBytes != 5*1024*1024 || status.EventBytes != j.total {
+		t.Fatal("incorrect status", status)
+	}
 }

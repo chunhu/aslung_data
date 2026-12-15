@@ -244,3 +244,58 @@ func TestCleanupPreservesNewCorrelatedAnomalyAndUnrecognizedMetadata(t *testing.
 		t.Fatal("unknown metadata ignored", p)
 	}
 }
+func TestAllCleanupBacksUpAllTypesAndPreservesNewEvents(t *testing.T) {
+	c, e := cleanupFixture(t)
+	j := c.journal
+	for _, kind := range []string{"waf.audit", "waf.rule", "waf.runtime"} {
+		row := e
+		row.Type = kind
+		row.ID = kind
+		row.Rules = []string{"941100", "949110"}
+		row.Status = 403
+		j.append(row)
+	}
+	// All scope also removes old unparseable lines, backed up byte-for-byte.
+	j.file.WriteString("malformed legacy record\n")
+	w := cleanupRequest(c, map[string]string{"action": "preview", "owner": "admin", "scope": "all"})
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var p map[string]any
+	json.Unmarshal(w.Body.Bytes(), &p)
+	if p["count"] != float64(4) || p["scope"] != "all" {
+		t.Fatal(p)
+	}
+	late := e
+	late.ID = "new-after-all-preview"
+	j.append(late)
+	w = cleanupRequest(c, map[string]string{"action": "execute", "owner": "admin", "token": p["token"].(string), "scope": "health"})
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var result map[string]any
+	json.Unmarshal(w.Body.Bytes(), &result)
+	if result["removed"] != float64(4) || result["scope"] != "all" {
+		t.Fatal(result)
+	}
+	data, err := os.ReadFile(filepath.Join(j.dir, "cleanup-backup-"+result["backup_id"].(string)+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b cleanupBackup
+	json.Unmarshal(data, &b)
+	if b.Scope != "all" || len(b.LineKeys) != 4 || len(b.Records) != 0 {
+		t.Fatal(b)
+	}
+	files, _ := j.cleanupFiles()
+	if len(files) != 1 || bytes.Count(files[0].data, []byte{'\n'}) != 1 || !bytes.Contains(files[0].data, []byte(late.ID)) {
+		t.Fatal("new event lost or old data retained", files)
+	}
+	if j.total != int64(len(files[0].data)) {
+		t.Fatal("storage usage not updated")
+	}
+	j.append(late)
+	if j.failed {
+		t.Fatal("writer failed after all cleanup")
+	}
+}

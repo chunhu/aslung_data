@@ -17,6 +17,7 @@ import (
 
 const journalLimit = 2 * 1024 * 1024
 const journalFiles = 5
+const journalTotalLimit = 5 * 1024 * 1024
 
 var journalName = regexp.MustCompile(`^events-[0-9]{8}T[0-9]{6}\.[0-9]{9}-[a-f0-9]{16}-[0-9]{6}\.ndjson$`)
 
@@ -26,6 +27,7 @@ type journal struct {
 	seq                                                       uint64
 	segment                                                   int
 	size                                                      int64
+	total                                                     int64
 	file                                                      *os.File
 	failed                                                    bool
 	probes                                                    map[string]event
@@ -43,6 +45,8 @@ type journalStatus struct {
 	LastAudit      string   `json:"last_audit_at"`
 	MaxFiles       int      `json:"max_files"`
 	SegmentBytes   int      `json:"segment_bytes"`
+	TotalBytes     int      `json:"total_limit_bytes"`
+	EventBytes     int64    `json:"event_bytes"`
 	TrustedProxies []string `json:"trusted_proxy_cidrs"`
 	IPSchema       int      `json:"ip_schema"`
 }
@@ -82,25 +86,55 @@ func (j *journal) rotate() error {
 		return err
 	}
 	j.file = f
+	return j.prune(0)
+}
+
+// Enforce both file count and a hard 5 MiB aggregate budget, including old 2 MiB segments.
+func (j *journal) prune(reserve int64) error {
 	entries, err := os.ReadDir(j.dir)
 	if err != nil {
 		return err
 	}
 	names := []string{}
+	sizes := map[string]int64{}
+	j.total = 0
+	active := ""
+	if j.file != nil {
+		active = filepath.Base(j.file.Name())
+	}
+	count := 0
 	for _, e := range entries {
-		if !e.IsDir() && journalName.MatchString(e.Name()) && e.Name() != name {
+		if !journalName.MatchString(e.Name()) {
+			continue
+		}
+		st, err := os.Lstat(filepath.Join(j.dir, e.Name()))
+		if err != nil || !st.Mode().IsRegular() {
+			return fmt.Errorf("invalid segment")
+		}
+		count++
+		j.total += st.Size()
+		sizes[e.Name()] = st.Size()
+		if e.Name() != active {
 			names = append(names, e.Name())
 		}
 	}
 	sort.Strings(names)
-	for len(names) >= journalFiles {
-		if err = os.Remove(filepath.Join(j.dir, names[0])); err != nil {
+	for _, name := range names {
+		if count <= journalFiles && j.total+reserve <= journalTotalLimit {
+			break
+		}
+		if err = os.Remove(filepath.Join(j.dir, name)); err != nil {
 			return err
 		}
-		names = names[1:]
+		count--
+		j.total -= sizes[name]
+	}
+	if j.total+reserve > journalTotalLimit {
+		return fmt.Errorf("journal capacity exceeded")
 	}
 	return nil
 }
+
 func (j *journal) append(e event) event {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -125,8 +159,15 @@ func (j *journal) append(e event) event {
 		j.failed = true
 		return e
 	}
+	if j.total+int64(len(data)) > journalTotalLimit {
+		if err = j.prune(int64(len(data))); err != nil {
+			j.failed = true
+			return e
+		}
+	}
 	n, err := j.file.Write(data)
 	j.size += int64(n)
+	j.total += int64(n)
 	j.failed = err != nil || n != len(data)
 	if e.Type == "waf.audit" {
 		if e.Route == "/api/health" && e.ID != "" {
@@ -143,7 +184,7 @@ func (j *journal) append(e event) event {
 func (j *journal) heartbeat(running, healthy bool) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	status := journalStatus{Version: 1, Instance: j.instance, Started: j.started, Heartbeat: time.Now().UTC().Format(time.RFC3339), Running: running, Healthy: healthy, Storage: !j.failed, Configured: j.configured, Observed: j.lastEngine, LastAudit: j.lastAudit, MaxFiles: journalFiles, SegmentBytes: journalLimit, TrustedProxies: trustedProxyNames(), IPSchema: 1}
+	status := journalStatus{Version: 1, Instance: j.instance, Started: j.started, Heartbeat: time.Now().UTC().Format(time.RFC3339), Running: running, Healthy: healthy, Storage: !j.failed, Configured: j.configured, Observed: j.lastEngine, LastAudit: j.lastAudit, MaxFiles: journalFiles, SegmentBytes: journalLimit, TotalBytes: journalTotalLimit, EventBytes: j.total, TrustedProxies: trustedProxyNames(), IPSchema: 1}
 	data, err := json.Marshal(status)
 	if err != nil {
 		return err

@@ -65,3 +65,8 @@ test('only proven normal checks are excluded by default; anomalies, verification
  data=await queryWafEvents(new URLSearchParams({traffic:'internal_verification'}),{dir,now});assert.equal(data.rows.length,1);assert.deepEqual(data.rows[0].rule_ids,['941100']);
  assert.throws(()=>wafFilters(new URLSearchParams({traffic:'skip-all-health'}),now));
 }));
+test('retention status reports the active collector limit and usage, preserving legacy 10 MiB compatibility',async()=>fixture(async dir=>{
+ assert.equal((await wafStatus({dir,now})).retention.total_limit_bytes,10485760);
+ await writeFile(join(dir,'status.json'),JSON.stringify({version:1,instance,heartbeat_at:new Date(now).toISOString(),collector_running:true,proxy_healthy:true,storage_ok:true,total_limit_bytes:5242880,event_bytes:12345}));
+ const status=await wafStatus({dir,now});assert.equal(status.retention.total_limit_bytes,5242880);assert.equal(status.retention.event_bytes,12345);
+}));
