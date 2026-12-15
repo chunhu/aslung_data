@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Ubuntu EC2 updater. Load all functions before Git may replace this file.
 set -Eeuo pipefail
+WAF_UPDATE_ORIGINAL_UMASK="$(umask)"
 umask 077
 
 usage() {
@@ -104,6 +105,8 @@ main() {
     sudo -n docker compose start waf
     WAF_STOPPED=0
 
+    # Keep backups private without propagating their umask into Git/build contexts.
+    umask "$WAF_UPDATE_ORIGINAL_UMASK"
     echo '=== 同步程式碼 ==='
     if [[ "$dirty" -eq 1 ]]; then
         echo "差異備份：$BACKUP_DIR/tracked-changes.patch"

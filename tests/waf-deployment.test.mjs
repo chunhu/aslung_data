@@ -40,3 +40,10 @@ test('Compose mode validation permits only explicit observation or blocking with
   assert.equal(r.status,['DetectionOnly','On'].includes(mode)?0:1);assert.ok(!(r.stdout+r.stderr).includes('NEVER_SECRET'));
  }
 });
+
+test('WAF build fixes context permissions and verifies template access as nginx',()=>{
+ const docker=readFileSync('deploy/waf/Dockerfile','utf8');
+ assert.match(docker,/COPY --chmod=0644 default\.conf\.template \/etc\/nginx\/templates\/conf\.d\/default\.conf\.template/);
+ assert.match(docker,/COPY --from=observer --chmod=0755 \/waf-observer \/usr\/local\/bin\/waf-observer/);
+ assert.match(docker,/USER nginx\nRUN test -r \/etc\/nginx\/templates\/conf\.d\/default\.conf\.template && test -x \/usr\/local\/bin\/waf-observer/);
+});

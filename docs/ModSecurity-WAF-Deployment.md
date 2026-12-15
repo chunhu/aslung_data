@@ -83,6 +83,8 @@ DEPLOY_BRANCH=codex/modsecurity-waf bash scripts/deploy_cal.sh
 5. 隔離測試通過後才暫停 worker、備份 SQLite，並更新 app＋WAF。首次切換 port 及容器更新時，可能短暫回應 502。
 6. 檢查 WAF 健康、app 無直接主機入口、WAF 僅綁 localhost，以及正式健康端點的觀察日誌，再啟動並驗證 worker。
 
+若啟動診斷顯示 `cannot open /etc/nginx/templates/conf.d/default.conf.template: Permission denied`，代表映像中的範本無法由 `nginx` 使用者讀取。Git 在 `umask 077` 下簽出時可產生 0600 原始檔；新版 Dockerfile 使用 `COPY --chmod=0644` 固定範本權限、`--chmod=0755` 固定 observer 執行權限，並在建置階段以 `USER nginx` 檢查可讀／可執行。更新腳本也會在備份完成後、Git 同步前恢復呼叫者原本的 umask，避免把備份的私有權限設定傳遞到程式碼簽出與建置。需要重新建置 WAF 映像才能修正；單純重啟舊映像無效。容器仍以 nginx 身分執行，保留原有能力限制與日誌過濾。
+
 若隔離階段顯示 `WAF/backend not healthy`，代表還未通過測試入口，不足以判定正式 MySQL／S3 或網站資料異常。新版會先獨立驗證合成後端，失敗時在清除測試容器前輸出 backend／gateway 的 status、退出碼、OOM、健康狀態與最近測試日誌，協助區分後端啟動、WAF 退出或代理連線問題；不會輸出正式容器設定、`.env` 或原始正式 audit log。健康探測例外只帶最後 HTTP 狀態或白名單網路錯誤碼，不包含回應內文或完整 URL。
 
 當 app／WAF 映像已建置成功，可單獨重跑隔離測試（不會更新正式容器）：
