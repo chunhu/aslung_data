@@ -79,7 +79,8 @@ backup_database() {
     # Opening SQLite directly in read-only mode avoids running new schema migrations.
     "${COMPOSE[@]}" run --rm --no-deps -T --entrypoint node app --input-type=module - <<'NODE'
 import {DatabaseSync,backup} from 'node:sqlite';
-import {access,mkdir,chmod} from 'node:fs/promises';
+import {access,mkdir,chmod,copyFile} from 'node:fs/promises';
+import {constants} from 'node:fs';
 import {resolve,join,dirname} from 'node:path';
 const database=resolve(process.env.DATABASE_PATH||'./data/aslung.sqlite');
 const directory=resolve(process.env.BACKUP_PATH||'./backups');
@@ -98,6 +99,8 @@ try{
   const integrity=check.prepare('PRAGMA integrity_check').get();
   if(Object.values(integrity)[0]!=='ok')throw new Error('備份完整性檢查失敗，停止部署。');
 }finally{check.close();}
+const garminKey=join(dirname(database),'garmin-encryption.key');
+try{await access(garminKey);await copyFile(garminKey,filename+'.garmin-key',constants.COPYFILE_EXCL);await chmod(filename+'.garmin-key',0o600);}catch(e){if(e.code!=='ENOENT')throw e;}
 console.log('升級前資料庫備份完成：'+filename);
 NODE
 }

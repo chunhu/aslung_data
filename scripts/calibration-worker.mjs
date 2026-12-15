@@ -9,6 +9,7 @@ import {fetchCalibrationCsv} from '../lib/calibration-google.mjs';
 import {uploadNextProcessingResult} from '../lib/processing-storage.mjs';
 import {storageConfiguration} from '../lib/s3-storage.mjs';
 import {runNextCleanup} from '../lib/processing-cleanup.mjs';
+import {runGarminSync} from '../lib/garmin.mjs';
 import {runHoboSync} from '../lib/hobo.mjs';
 import {archiveNextHoboDay,hoboStorageConfiguration} from '../lib/hobo-storage.mjs';
 import {runHoboCleanup} from '../lib/hobo-cleanup.mjs';
@@ -24,6 +25,8 @@ const once=process.argv.includes('--once');
 console.log('[Processing] worker ready; one job at a time.',JSON.stringify(options));
 try{
   await workerLoop({
+    syncGarmin:()=>runGarminSync(d),
+    garminError:()=>console.error('[Garmin] 同步檢查失敗，請至 Garmin 頁面查看。'),
     cleanupHobo:()=>runHoboCleanup(d),
     archiveHobo:()=>archiveNextHoboDay(d),
     syncHobo:()=>runHoboSync(d),
