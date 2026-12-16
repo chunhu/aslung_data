@@ -90,6 +90,22 @@ WAF 首次啟動預設為 `On`。對正常業務流量做驗收時，可在受�
 
 ## 備份與遷移範圍
 
+### 將 Windows 本機測試站的資料搬到 VMware VM
+
+先在 VMware VM 上執行 `git pull --ff-only origin local-server` 並完成網站部署。VM 的 Ubuntu 專案需位於 SSH 帳號家目錄下的 `aslung-local-server`。接著在已更新分支的 **Windows 專案目錄**開啟 PowerShell，執行：
+
+```powershell
+.\scripts\sync_vmware_data.ps1 -Target 'chunhu@192.168.1.50' -IdentityFile "$env:USERPROFILE\.ssh\aslung_vm_ed25519"
+```
+
+請換成 VM 的 SSH 帳號、IP 與私鑰路徑。若 SSH 已自動選用金鑰，可省略 `-IdentityFile`。若使用其他連接埠或專案目錄，可傳入 `-Port` 或 `-TargetProject`。若 VM 的 sudo 需要密碼，SSH 會提示輸入。
+
+腳本從 `aslung-ubuntu-test` WSL 測試站取得一致的 SQLite 備份，檢查已加密的 Garmin API Key 能以配對金鑰解密，再透過 SSH 上傳。VM 在停止網站與 worker 後建立自己的回復備份，再用上傳的 SQLite 與金鑰取代現有資料庫。網站啟動或還原後驗證失敗時，腳本會嘗試用回復備份恢復原狀。原本的 WSL 備份和 VM 回復備份都會保留。
+
+這是一次性的資料庫替換，會帶入來源站的帳號、設定、Garmin 匯入資料和排程。VM 原有帳號與資料保存在回復備份中。若來源已啟用 Garmin 自動同步，驗收後請確認只在預定的站台啟用正式排程。SQLite 之外的上傳附件、校正成果和舊 S3 檔案需另外搬移。
+
+### 手動備份與注意事項
+
 - 執行 `"${compose[@]}" exec -T app node scripts/backup.mjs` 產生 SQLite 備份和配對的 Garmin 金鑰備份（若已有金鑰）。完整還原還需要資料目錄內的附件與校正成果，以及相對應的部署設定。若要取得同一時間點的完整檔案副本，應在本機服務停止寫入後備份資料目錄。保護包含資料、金鑰與 `.env.ubuntu` 的備份。
 - 搬入既有資料時，在第一次啟動前還原 SQLite 和配對的 `garmin-encryption.key`，保留 `1001:1001` 擁有者及金鑰的 `0600` 權限。先在測試環境驗證外部同步、排程及通知設定，再啟用正式執行。
 - 此設定固定新資料使用本機儲存。舊 S3 校正成果與 HOBO 封存須獨立遷移，舊的索引仍可能引用 S3。ASLUNG 歷史批次和定期封存在現有版本仍依賴 S3，需另行開發本機支援。
