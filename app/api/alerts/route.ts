@@ -26,9 +26,9 @@ export async function GET(req: NextRequest) {
       smtp_host: "",
       smtp_port: 587,
       smtp_user: "",
-      smtp_pass: "",
       smtp_from: "",
-      ...(rawSettings || {})
+      ...(rawSettings || {}),
+      smtp_pass: ""
     };
     const logs = (await store.prepare("SELECT * FROM alert_logs ORDER BY created_at DESC LIMIT 100").all()).results;
 

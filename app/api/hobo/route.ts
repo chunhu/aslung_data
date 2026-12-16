@@ -29,7 +29,7 @@ async function handleGET(req:Request){try{
 async function handlePOST(req: Request){try{
   writeGuard(req);const me=await access(req);const body=await req.json();const d=getConnection();
   if(body?.action==='batch'){
-    if(body.queue&&!process.env.LICOR_API_TOKEN?.trim())throw new AppError(503,'請先在 EC2 .env 設定 LICOR_API_TOKEN 並重建容器。');
+    if(body.queue&&!process.env.LICOR_API_TOKEN?.trim())throw new AppError(503,'請先在部署設定檔填入 LICOR_API_TOKEN，並重新建立網站與同步 worker 容器。');
     return Response.json(saveHoboBatch(d,{...body,actor:me.email}),{headers});
   }
   else if(body?.action==='save'){
@@ -38,7 +38,7 @@ async function handlePOST(req: Request){try{
     saveHoboLogger(d,body);
   }
   else if(body?.action==='sync'){
-    if(!process.env.LICOR_API_TOKEN?.trim())throw new AppError(503,'請先在 EC2 .env 設定 LICOR_API_TOKEN 並重建容器。');
+    if(!process.env.LICOR_API_TOKEN?.trim())throw new AppError(503,'請先在部署設定檔填入 LICOR_API_TOKEN，並重新建立網站與同步 worker 容器。');
     return Response.json({id:queueHoboSync(d,{...body,actor:me.email})},{status:202,headers});
   }else if(body?.action==='retry')retryHoboSync(d,body.id);
   else if(body?.action==='cancel')return Response.json(cancelHoboSync(d,body.id),{headers});
