@@ -3,7 +3,11 @@ set -Eeuo pipefail
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
-if [[ $# -gt 1 ]]; then fail '用法：bash scripts/deploy_ubuntu.sh [網站網域或 VM 的 IPv4]'; fi
+if [[ $# -gt 2 || ( $# -eq 2 && $2 != --no-build ) ]]; then
+    fail '用法：bash scripts/deploy_ubuntu.sh [網站網域或 VM 的 IPv4] [--no-build]';
+fi
+build_mode=--build
+if [[ ${2:-} == --no-build ]]; then build_mode=--no-build; fi
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 [[ -f compose.ubuntu.yaml && -f .env.ubuntu.example ]] || fail '找不到 Ubuntu 部署檔案。'
 source /etc/os-release
@@ -51,6 +55,31 @@ compose_version=$(sudo docker compose version --short)
 dpkg --compare-versions "$engine_version" ge 28 || fail 'Docker Engine 須為 28 以上。'
 dpkg --compare-versions "${compose_version#v}" ge 2.24.4 || fail 'Docker Compose 須為 2.24.4 以上。'
 
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+cert_dir=/etc/ssl/aslung
+cert=$cert_dir/fullchain.pem
+key=$cert_dir/privkey.pem
+san=DNS:$site
+identity_check=-verify_hostname
+if [[ $site =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    san=IP:$site
+    identity_check=-verify_ip
+fi
+sudo install -d -m 0700 "$cert_dir"
+if ! sudo test -e "$cert" && ! sudo test -e "$key"; then
+    openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 30 \
+        -subj "/CN=$site" -addext "subjectAltName=$san" \
+        -keyout "$scratch/key.pem" -out "$scratch/cert.pem" 2>"$scratch/openssl.log" || {
+        cat "$scratch/openssl.log" >&2; fail '無法建立 HTTPS 測試憑證。'
+    }
+    sudo install -m 0600 "$scratch/key.pem" "$key"
+    sudo install -m 0644 "$scratch/cert.pem" "$cert"
+fi
+sudo test -s "$cert" && sudo test -s "$key" || fail '請在 /etc/ssl/aslung 放入配對的 fullchain.pem 與 privkey.pem。'
+sudo openssl verify -partial_chain -trusted "$cert" -purpose sslserver "$identity_check" "$site" "$cert" >/dev/null ||
+    fail "目前憑證無法用於 $site。請先安裝涵蓋該網域或 IP 的有效憑證。網站網址設定尚未修改。"
+
 if [[ ! -e .env.ubuntu ]]; then install -m 0600 .env.ubuntu.example .env.ubuntu; fi
 chmod 0600 .env.ubuntu
 if grep -q '^APP_ORIGIN=' .env.ubuntu; then
@@ -73,25 +102,6 @@ mapfile -t paths <<< "$mount_paths"
 sudo mkdir -p -- "${paths[@]}"
 sudo "$(command -v gnuchown || command -v chown)" +1001:+1001 -- "${paths[@]}"
 sudo chmod 0700 -- "${paths[@]}"
-
-scratch=$(mktemp -d)
-trap 'rm -rf -- "$scratch"' EXIT
-cert_dir=/etc/ssl/aslung
-cert=$cert_dir/fullchain.pem
-key=$cert_dir/privkey.pem
-sudo install -d -m 0700 "$cert_dir"
-if ! sudo test -e "$cert" && ! sudo test -e "$key"; then
-    san=DNS:$site
-    if [[ $site =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then san=IP:$site; fi
-    openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 30 \
-        -subj "/CN=$site" -addext "subjectAltName=$san" \
-        -keyout "$scratch/key.pem" -out "$scratch/cert.pem" 2>"$scratch/openssl.log" || {
-        cat "$scratch/openssl.log" >&2; fail '無法建立 HTTPS 測試憑證。'
-    }
-    sudo install -m 0600 "$scratch/key.pem" "$key"
-    sudo install -m 0644 "$scratch/cert.pem" "$cert"
-fi
-sudo test -s "$cert" && sudo test -s "$key" || fail '請在 /etc/ssl/aslung 放入配對的 fullchain.pem 與 privkey.pem。'
 
 site_config=/etc/nginx/sites-available/aslung-ubuntu
 enabled=/etc/nginx/sites-enabled/aslung-ubuntu
@@ -117,8 +127,8 @@ fi
 sudo systemctl enable --now nginx
 sudo systemctl reload nginx
 
-printf '開始建置網站、WAF 與 Garmin worker。首次建置可能需要幾分鐘。\n'
-"${compose[@]}" up -d --build --wait --wait-timeout 180
+printf '開始啟動網站、WAF 與 Garmin worker。首次建置可能需要幾分鐘。\n'
+"${compose[@]}" up -d "$build_mode" --wait --wait-timeout 180
 "${compose[@]}" ps -a
 
 probe=(curl --fail --silent --show-error --max-time 15 --dump-header "$scratch/headers"
@@ -143,17 +153,6 @@ status=$(sudo docker inspect --format '{{.State.Status}}' "$worker")
 [[ $status == running ]] || fail "Garmin worker 狀態為 $status，請查看校正 worker 日誌。"
 
 printf '驗證通過：HTTPS、WAF On、Garmin worker 運行。\n網站：https://%s/login\n' "$site"
-admin=$("${compose[@]}" exec -T app node --input-type=module -e '
-import {getConnection} from "./lib/store.mjs";
-const db = getConnection();
-console.log(db.prepare("SELECT 1 FROM members WHERE role=? AND active=1 LIMIT 1").get("admin") ? "yes" : "no");
-db.close();
-')
-if [[ $admin == no ]]; then
-    if [[ -t 0 && -t 1 ]]; then
-        "${compose[@]}" exec app node scripts/create-admin.mjs
-    else
-        printf '建立首位管理員：sudo docker compose --env-file .env.ubuntu -f compose.yaml -f compose.ubuntu.yaml exec app node scripts/create-admin.mjs\n'
-    fi
-fi
+printf '全新資料庫可執行下列指令建立首位管理員：\n'
+printf 'sudo docker compose --env-file .env.ubuntu -f compose.yaml -f compose.ubuntu.yaml exec app node scripts/create-admin.mjs\n'
 printf '登入後可在 Garmin 手錶資料新增 Personal API Key，排程同步一天做驗收。\n'

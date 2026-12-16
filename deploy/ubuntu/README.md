@@ -16,7 +16,7 @@ bash scripts/deploy_ubuntu.sh
 
 腳本會安裝缺少的套件、準備本機資料目錄、建立本站的 HTTPS 設定、啟動容器，並驗證 HTTPS、WAF `On` 和 Garmin worker。有現成憑證時，請先將憑證鏈和私鑰放到 `/etc/ssl/aslung/fullchain.pem`、`/etc/ssl/aslung/privkey.pem`。兩個檔案均缺少時，腳本會建立 30 天的測試憑證。瀏覽器須信任使用的憑證或其 CA。若 VM 尚未信任內部 CA，可用 `ASLUNG_CA_CERT=/path/to/ca.pem bash scripts/deploy_ubuntu.sh aslung.example.com` 指定驗收用的 CA。
 
-若資料庫還沒有啟用中的管理員，腳本會在互動終端機提示建立帳號。登入後可加入自己的 Garmin Personal API Key，先同步一天。腳本沿用現有本機資料，不匯入 EC2 備份。
+部署通過後腳本會印出建立首位管理員的指令，讓你在需要時另行執行。登入後可加入自己的 Garmin Personal API Key，先同步一天。腳本沿用現有本機資料，不匯入 EC2 備份。已建置映像且只切換網站網域時，先安裝涵蓋新網域的憑證，再執行 `bash scripts/deploy_ubuntu.sh 新網域 --no-build`。
 
 ## 在 VMware VM 安裝 Ubuntu
 
