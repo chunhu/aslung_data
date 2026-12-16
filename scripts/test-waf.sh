@@ -95,6 +95,7 @@ for test_mode in DetectionOnly On; do
     spoof_id=$(printf '%s\n' "$spoof_headers" | tr -d '\r' | awk 'tolower($1)=="x-aslung-waf-request-id:"{print $2;found=1}END{if(!found)exit 1}')
     "${DOCKER[@]}" exec "$backend" node scripts/check-waf-ip.mjs "$spoof_id" untrusted_proxy '' 127.0.0.1
     "${DOCKER[@]}" exec "$backend" node scripts/check-waf-control.mjs "$test_mode"
+    "${DOCKER[@]}" exec "$backend" node scripts/check-waf-posts.mjs http://waf:8080
     health_baseline=$("${DOCKER[@]}" exec "$backend" node scripts/check-waf-health.mjs --baseline)
     for check in 1 2 3; do "${DOCKER[@]}" exec "$gateway" /usr/local/bin/waf-observer --healthcheck; done
     "${DOCKER[@]}" exec "$backend" node scripts/check-waf-health.mjs "$health_baseline"

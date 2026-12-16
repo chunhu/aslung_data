@@ -61,9 +61,9 @@ test('public homepage cards, listings and full articles select the requested lan
 });
 test('editor has separate language pages, retains drafts when switching and submits both together',async()=>{
  let index=0;const values=[true,'all','','',1,0,{rows:[],total:0,pages:0},false,false,'','',null,{...input,status:'draft'},false,false,'zh'];
- const Editor=()=>null,calls=[];
+ const Editor=()=>null,calls=[],headers=[];
  const view=compile('components/PostsView.tsx',{'react':{...React,useState:initial=>{const i=index++;if(!(i in values))values[i]=initial;return [values[i],v=>{values[i]=typeof v==='function'?v(values[i]):v;}];},useRef:v=>({current:v}),useEffect:()=>{}},'react/jsx-runtime':jsx,'next/dynamic':{default:()=>Editor},'@/components/RichPostBody':{default:()=>null},'@/lib/post-language.mjs':language,'date-fns-tz':{formatInTimeZone:()=>''},'@/components/ui/button':{Button:'button'},'@/components/ui/input':{Input:'input'},'@/components/ui/textarea':{Textarea:'textarea'},'lucide-react':Object.fromEntries(['BellRing','FileText','Pin','Plus','ArrowLeft','Search'].map(k=>[k,()=>null]))}).default;
- const render=()=>{index=0;return view({kind:'news',admin:true,timezone:'Asia/Taipei',api:async(url,init)=>{calls.push(JSON.parse(init.body));}});};
+ const render=()=>{index=0;return view({kind:'news',admin:true,timezone:'Asia/Taipei',api:async(url,init)=>{calls.push(JSON.parse(init.body));headers.push(new Request('http://test/api/posts',init).headers.get('content-type'));}});};
  function find(n,p){if(!React.isValidElement(n))return null;if(p(n))return n;for(const c of React.Children.toArray(n.props.children)){const r=find(c,p);if(r)return r;}return null;}
  let tree=render();find(tree,n=>n.type==='button'&&n.props.children==='English').props.onClick();tree=render();
  assert.match(renderToStaticMarkup(tree),/English version/);
@@ -71,7 +71,7 @@ test('editor has separate language pages, retains drafts when switching and subm
  const editor=find(render(),n=>n.type===Editor);assert.equal(editor.props.isEnglish,true);editor.props.onChange({body:'Edited body',body_json:JSON.stringify(documents.plainPostDocument('Edited body'))});
  tree=render();find(tree,n=>n.type==='button'&&n.props.children==='繁體中文').props.onClick();tree=render();assert.equal(find(tree,n=>n.props['aria-label']==='中文標題').props.value,'中文標題');
  find(tree,n=>n.type==='button'&&n.props.children==='儲存草稿').props.onClick();await new Promise(r=>setImmediate(r));
- assert.equal(calls[0].title_en,'Edited English');assert.equal(calls[0].body_en,'Edited body');assert.equal(calls[0].body,'中文內文');
+ assert.equal(calls[0].title_en,'Edited English');assert.equal(calls[0].body_en,'Edited body');assert.equal(calls[0].body,'中文內文');assert.equal(headers[0],'application/json');
 });
 
 

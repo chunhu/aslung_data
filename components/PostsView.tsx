@@ -44,7 +44,7 @@ export default function PostsView({api,kind,admin,timezone,isEnglish=false}:Prop
     if(!editor||busy||imageBusy)return;
     if(nextStatus==='archived'&&!window.confirm(t('下架後會員無法閱讀，日後可重新發布。確定下架？','Archive this post? Members will no longer see it. You can republish it later.')))return;
     setBusy(true);setError('');setNotice('');
-    try{await api('/api/posts',{method:'POST',body:JSON.stringify({...editor,status:nextStatus,pinned:!!editor.pinned})});setEditor(null);setDetail(null);setRefresh(value=>value+1);setNotice(nextStatus==='published'?(editor.visibility==='public'?t('已公開發布，訪客可在首頁閱讀。','Published publicly. Visitors can read it from the homepage.'):t('已發布，會員可立即閱讀。','Published. Members can read it now.')):nextStatus==='draft'?t('已儲存草稿，僅管理員可見。','Draft saved; visible only to administrators.'):t('已下架。','Archived.'));}
+    try{await api('/api/posts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...editor,status:nextStatus,pinned:!!editor.pinned})});setEditor(null);setDetail(null);setRefresh(value=>value+1);setNotice(nextStatus==='published'?(editor.visibility==='public'?t('已公開發布，訪客可在首頁閱讀。','Published publicly. Visitors can read it from the homepage.'):t('已發布，會員可立即閱讀。','Published. Members can read it now.')):nextStatus==='draft'?t('已儲存草稿，僅管理員可見。','Draft saved; visible only to administrators.'):t('已下架。','Archived.'));}
     catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
   const [imageBusy,setImageBusy]=useState(false);
