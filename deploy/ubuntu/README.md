@@ -2,6 +2,22 @@
 
 適用 Ubuntu Server、Docker Engine 28 以上、Docker Compose 2.24.4 以上與主機 Nginx。Docker Engine 28 起修正了同網段主機可存取 localhost 發佈埠的問題。從 Git 專案根目錄操作。Ubuntu 覆寫檔沿用網站、WAF 與 worker 的既有映像建置及健康檢查，會自動啟動 Garmin 所用的 worker。 [Docker 連接埠說明](https://docs.docker.com/engine/network/port-publishing/)
 
+## 一鍵部署
+
+若使用獨立資料碟，先把它掛載到 `/srv/aslung`，或在 `.env.ubuntu` 指定資料與備份路徑。然後從 Ubuntu VM 的 SSH 終端機執行：
+
+```bash
+cd ~/aslung-local-server
+git pull --ff-only origin local-server
+bash scripts/deploy_ubuntu.sh
+```
+
+腳本優先讀取 `.env.ubuntu` 已設定的 HTTPS 網址，首次部署則使用這次 SSH 連入的 VM IPv4。若要指定網域或 IP，將其加到腳本後方，例如 `bash scripts/deploy_ubuntu.sh aslung.example.com`。
+
+腳本會安裝缺少的套件、準備本機資料目錄、建立本站的 HTTPS 設定、啟動容器，並驗證 HTTPS、WAF `On` 和 Garmin worker。有現成憑證時，請先將憑證鏈和私鑰放到 `/etc/ssl/aslung/fullchain.pem`、`/etc/ssl/aslung/privkey.pem`。兩個檔案均缺少時，腳本會建立 30 天的測試憑證。瀏覽器須信任使用的憑證或其 CA。若 VM 尚未信任內部 CA，可用 `ASLUNG_CA_CERT=/path/to/ca.pem bash scripts/deploy_ubuntu.sh aslung.example.com` 指定驗收用的 CA。
+
+若資料庫還沒有啟用中的管理員，腳本會在互動終端機提示建立帳號。登入後可加入自己的 Garmin Personal API Key，先同步一天。腳本沿用現有本機資料，不匯入 EC2 備份。
+
 ## 在 VMware VM 安裝 Ubuntu
 
 1. 從 Ubuntu 官方網站下載 Ubuntu Server 24.04 LTS 的 amd64 ISO。將 ISO 上傳到 VMware datastore，在 VM 的 CD/DVD 光碟機選擇「Datastore ISO 檔案」並勾選開機時連線，然後從 VMware 主控台開機安裝。裝完後中斷光碟機連線，讓 VM 從虛擬硬碟開機。 [Ubuntu 下載](https://releases.ubuntu.com/24.04/) · [Ubuntu Server 安裝](https://ubuntu.com/server/docs/installation/)
