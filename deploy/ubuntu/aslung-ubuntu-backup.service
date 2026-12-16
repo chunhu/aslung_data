@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up ASLUNG SQLite and Garmin encryption key
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/aslung-ubuntu-backup
+ExecStart=/bin/bash /usr/local/libexec/aslung-ubuntu-backup
+TimeoutStartSec=30min

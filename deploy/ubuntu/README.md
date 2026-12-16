@@ -54,7 +54,7 @@ bash scripts/deploy_ubuntu.sh
 
 ## 設定 HTTPS 入口
 
-讓內網或 VPN 的用戶端能解析網站網域，並準備該名稱適用的伺服器憑證及私鑰。若使用內部 CA，須先讓用戶端信任該 CA。限制主機防火牆的 `443/tcp` 只允許預定的內網／VPN 來源。Nginx 範本僅監聽 HTTPS，不需要對外開放 `80` 或 `3000`。
+讓用戶端能解析網站網域，並準備該名稱適用的伺服器憑證及私鑰。若使用內部 CA，須先讓用戶端信任該 CA。Nginx 會將 HTTP 請求重導至 HTTPS，並保留 `/var/www/html` 下的 ACME HTTP-01 驗證路徑。HTTPS 送出 30 天的 HSTS，適用本站網域。`3000` 是主機 Nginx 的本機上游連接埠。
 
 專用的新 VM 若仍啟用 Ubuntu 的預設 Nginx 網站，可先用 `sudo unlink /etc/nginx/sites-enabled/default` 解除該預設站台的連結。
 
@@ -89,6 +89,22 @@ WAF 首次啟動預設為 `On`。對正常業務流量做驗收時，可在受�
 全新安裝可執行 `"${compose[@]}" exec app node scripts/create-admin.mjs` 建立首位管理員。登入後開啟「監測與資料 → Garmin 手錶資料」，新增 Personal API Key，先排程同步一個日期，確認工作完成且可查詢及下載，再視需要啟用自動同步。worker 需能透過 HTTPS 連到 Garmin 官方服務。詳見 [Garmin 使用與備份](../../docs/Garmin-Integration.md)。
 
 ## 備份與遷移範圍
+
+### 啟用每日 SQLite 備份
+
+從已部署的 Ubuntu 專案根目錄執行以下命令。排程每天臺灣時間 03:30 備份 SQLite 和配對的 Garmin 金鑰，驗證 SQLite 與 Garmin 憑證後，才將備份發佈到備份目錄的 `daily/` 子目錄。預設選擇 `aslung-ubuntu` Compose 專案；若更名，可在 `/etc/default/aslung-ubuntu-backup` 設定 `ASLUNG_COMPOSE_PROJECT`。
+
+```bash
+sudo install -D -m 0755 scripts/backup_ubuntu.sh /usr/local/libexec/aslung-ubuntu-backup
+sudo install -m 0644 deploy/ubuntu/aslung-ubuntu-backup.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl start aslung-ubuntu-backup.service
+sudo systemctl enable --now aslung-ubuntu-backup.timer
+sudo systemctl list-timers aslung-ubuntu-backup.timer
+sudo journalctl -u aslung-ubuntu-backup.service -n 10 --no-pager
+```
+
+若備份和資料目錄位於同一顆磁碟，另存到獨立儲存設備，才可在 VM 或磁碟故障時還原。定期做還原演練，並妥善保護包含 Garmin 金鑰的備份。
 
 ### 將 Windows 本機測試站的資料搬到 VMware VM
 
