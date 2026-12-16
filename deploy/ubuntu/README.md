@@ -26,8 +26,13 @@
 2. 掛載資料磁碟後建立目錄。將下例路徑與 `.env.ubuntu` 的 `ASLUNG_DATA_DIR`、`ASLUNG_BACKUP_DIR` 一併調整。容器內網站和 worker 使用 UID/GID `1001:1001`。若資料碟設為開機自動掛載，也要確認掛載完成後 Docker 才啟動服務。
 
    ```bash
-   sudo install -d -m 0700 -o 1001 -g 1001 /srv/aslung/data /srv/aslung/backups
+   sudo mkdir -p /srv/aslung/data /srv/aslung/backups
+   sudo "$(command -v gnuchown || command -v chown)" +1001:+1001 /srv/aslung/data /srv/aslung/backups
+   sudo chmod 0700 /srv/aslung/data /srv/aslung/backups
+   stat -c '%n %u:%g %a' /srv/aslung/data /srv/aslung/backups
    ```
+
+   兩個目錄的擁有者和權限應顯示 `1001:1001 700`。Ubuntu 26.04 的 `install` 可能無法接受主機上沒有對應帳號的數字 UID。上面的指令會優先使用 `gnuchown`，直接指定容器需要的數字 UID 和 GID。 [Ubuntu 26.04 系統工具說明](https://ubuntu.com/server/docs/reference/other-tools/sudo-rs/)
 
    `/app/data` 保存 SQLite、上傳附件、校正成果及 Garmin 加密金鑰。Garmin 匯入資料和本機 HOBO 觀測值保存在 SQLite。`/app/backups` 是 SQLite 備份目的地，備份還應保存在另一顆磁碟或另一台主機。WAF 事件及模式使用獨立的 Docker 本機卷。
 
