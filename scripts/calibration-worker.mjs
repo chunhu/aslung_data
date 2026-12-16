@@ -19,7 +19,10 @@ import {workerResourceOptions,workerLoop} from '../lib/worker-resources.mjs';
 // Reject invalid pacing before opening SQLite or creating a connection pool.
 const options=workerResourceOptions();
 storageConfiguration();hoboStorageConfiguration();
-const d=getConnection(),pool=processingPool(),shutdown=new AbortController();
+// Garmin and HOBO can run without the ASLUNG measurement source.
+const hasMysqlSettings=['MYSQL_HOST','MYSQL_USER','MYSQL_PASSWORD','MYSQL_DATABASE'].some(key=>process.env[key]);
+const pool=hasMysqlSettings?processingPool():null;
+const d=getConnection(),shutdown=new AbortController();
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>shutdown.abort());
 const once=process.argv.includes('--once');
 console.log('[Processing] worker ready; one job at a time.',JSON.stringify(options));
@@ -44,6 +47,7 @@ try{
       for(const source of sources){if(shutdown.signal.aborted)break;await syncCalibrationSource(d,source.id,'processing-worker',fetchCalibrationCsv);}
     },
     schedule:async()=>{
+      if(!pool)return;
       if(storageConfiguration().mode==='s3')await runArchiveAutomation(d,{observe:(device,start,end)=>observeProcessingDay(pool,device,start,end),arrivals:cursor=>discoverNewProcessingRows(pool,cursor)});
       else {scheduleProcessing(d);const {scheduleGlobalProcessing}=await import('../lib/global-processing.mjs');await scheduleGlobalProcessing(d,(devices,start,end,heartbeat)=>discoverProcessingData(pool,devices,start,end,heartbeat,{batchPauseMs:options.batchPauseMs}));}
       advanceHistoricalBatch(d);
@@ -53,6 +57,7 @@ try{
       if(uploaded)console.log('[Storage]',uploaded.jobId,uploaded.status,uploaded.error||'');
     },
     processNext:async()=>{
+      if(!pool)return false;
       const job=claimProcessing(d);if(!job)return false;
       console.log('[Processing] started',job.id,job.device,job.start,job.end);
       try{const count=await runProcessing(d,job,rawProcessingRows(pool,job,{batchSize:options.batchSize,batchPauseMs:options.batchPauseMs}));console.log('[Processing] completed',job.id,count);}
@@ -60,4 +65,4 @@ try{
       return true;
     },
   },options,{once,signal:shutdown.signal});
-}finally{try{await pool.end();}finally{d.close();}}
+}finally{try{await pool?.end();}finally{d.close();}}

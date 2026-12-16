@@ -1,0 +1,43 @@
+# Apply after compose.yaml. See deploy/ubuntu/README.md.
+name: aslung-ubuntu
+
+x-ubuntu-env: &ubuntu-env
+  DATABASE_PATH: /app/data/aslung.sqlite
+  BACKUP_PATH: /app/backups
+  CALIBRATION_RESULT_DIR: /app/data/calibration-results
+  CALIBRATION_STORAGE: local
+  HOBO_STORAGE: local
+  AWS_EC2_METADATA_DISABLED: 'true'
+
+x-ubuntu-data: &ubuntu-data
+  type: bind
+  source: ${ASLUNG_DATA_DIR:?Set ASLUNG_DATA_DIR in .env.ubuntu}
+  target: /app/data
+  bind:
+    create_host_path: false
+
+services:
+  app:
+    env_file: !override [.env.ubuntu]
+    environment: *ubuntu-env
+    volumes:
+      - *ubuntu-data
+      - type: bind
+        source: ${ASLUNG_BACKUP_DIR:?Set ASLUNG_BACKUP_DIR in .env.ubuntu}
+        target: /app/backups
+        bind:
+          create_host_path: false
+
+  waf:
+    environment:
+      MODSEC_RULE_ENGINE: ${WAF_MODE:-On}
+
+  calibration-worker:
+    profiles: !reset []
+    env_file: !override [.env.ubuntu]
+    environment: *ubuntu-env
+    depends_on:
+      app:
+        condition: service_healthy
+    volumes:
+      - *ubuntu-data

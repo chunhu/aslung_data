@@ -1,0 +1,74 @@
+# Ubuntu 本機部署
+
+適用 Ubuntu Server、Docker Engine 28 以上、Docker Compose 2.24.4 以上與主機 Nginx。Docker Engine 28 起修正了同網段主機可存取 localhost 發佈埠的問題。從 Git 專案根目錄操作。Ubuntu 覆寫檔沿用網站、WAF 與 worker 的既有映像建置及健康檢查，會自動啟動 Garmin 所用的 worker。 [Docker 連接埠說明](https://docs.docker.com/engine/network/port-publishing/)
+
+## 在 VMware VM 安裝 Ubuntu
+
+1. 從 Ubuntu 官方網站下載 Ubuntu Server 24.04 LTS 的 amd64 ISO。將 ISO 上傳到 VMware datastore，在 VM 的 CD/DVD 光碟機選擇「Datastore ISO 檔案」並勾選開機時連線，然後從 VMware 主控台開機安裝。裝完後中斷光碟機連線，讓 VM 從虛擬硬碟開機。 [Ubuntu 下載](https://releases.ubuntu.com/24.04/) · [Ubuntu Server 安裝](https://ubuntu.com/server/docs/installation/)
+2. 8 vCPU 和 16 GB RAM 可作為起始配置。建議將 60–100 GiB 系統碟與大型資料碟分開。也可以保留單顆 4 TB 虛擬硬碟，以 UEFI 開機並使用 GPT，把系統 `/` 與資料 `/srv/aslung` 配置為不同分割區或邏輯磁碟區。確認選取的是新 VM 的磁碟，再套用分割。資料掛載設定使用 UUID，重開機後以 `findmnt /srv/aslung` 核對。
+3. 將 VM 網卡接到可由管理端連入的內網，設定固定 IP 或 DHCP 保留位址。Ubuntu 安裝時啟用 OpenSSH，用管理端的 SSH 公鑰登入。安裝 Git、Nginx 及 Docker Engine 與 Compose 外掛。 [Docker 官方安裝步驟](https://docs.docker.com/engine/install/ubuntu/)
+4. 在 VM 下載 `local-server` 分支。這個分支包含 Ubuntu 部署設定和 Garmin worker 修正。接著在 VM 建立專用的 `.env.ubuntu` 和網站憑證。
+
+   ```bash
+   git clone --single-branch --branch local-server https://github.com/chunhu/aslung_data.git ~/aslung-local-server
+   cd ~/aslung-local-server
+   ```
+
+## 準備資料目錄與設定
+
+1. 首次部署時複製設定，將 `APP_ORIGIN` 改成使用者實際開啟的 HTTPS 網址，結尾不加 `/`。如需 ASLUNG 原始量測，填入 Ubuntu 可經私有網路連線的 MySQL 位址與唯讀帳號。只啟用 Garmin 時可將 MySQL 欄位留空。只有使用 HOBO／LI-COR 時才需填入 `LICOR_API_TOKEN`。
+
+   ```bash
+   install -m 0600 .env.ubuntu.example .env.ubuntu
+   nano .env.ubuntu
+   ```
+
+2. 掛載資料磁碟後建立目錄。將下例路徑與 `.env.ubuntu` 的 `ASLUNG_DATA_DIR`、`ASLUNG_BACKUP_DIR` 一併調整。容器內網站和 worker 使用 UID/GID `1001:1001`。若資料碟設為開機自動掛載，也要確認掛載完成後 Docker 才啟動服務。
+
+   ```bash
+   sudo install -d -m 0700 -o 1001 -g 1001 /srv/aslung/data /srv/aslung/backups
+   ```
+
+   `/app/data` 保存 SQLite、上傳附件、校正成果及 Garmin 加密金鑰。Garmin 匯入資料和本機 HOBO 觀測值保存在 SQLite。`/app/backups` 是 SQLite 備份目的地，備份還應保存在另一顆磁碟或另一台主機。WAF 事件及模式使用獨立的 Docker 本機卷。
+
+## 設定 HTTPS 入口
+
+讓內網或 VPN 的用戶端能解析網站網域，並準備該名稱適用的伺服器憑證及私鑰。若使用內部 CA，須先讓用戶端信任該 CA。限制主機防火牆的 `443/tcp` 只允許預定的內網／VPN 來源。Nginx 範本僅監聽 HTTPS，不需要對外開放 `80` 或 `3000`。
+
+專用的新 VM 若仍啟用 Ubuntu 的預設 Nginx 網站，可先用 `sudo unlink /etc/nginx/sites-enabled/default` 解除該預設站台的連結。
+
+```bash
+sudo install -m 0644 deploy/ubuntu/nginx.conf /etc/nginx/sites-available/aslung-ubuntu
+sudoedit /etc/nginx/sites-available/aslung-ubuntu
+sudo ln -s /etc/nginx/sites-available/aslung-ubuntu /etc/nginx/sites-enabled/aslung-ubuntu
+sudo nginx -t && sudo systemctl enable --now nginx && sudo systemctl reload nginx
+```
+
+編輯時替換 `server_name` 及兩條憑證路徑。流量由主機 Nginx 送往 `127.0.0.1:3000` 的 WAF，再由 WAF 轉給 Docker 網路內的網站。若需記錄真實來源 IP，先在 WAF 後台確認 Nginx 的實際代理 IP，再將該位址以 `/32` 或 `/128` 加入 `WAF_TRUSTED_PROXY_CIDRS`。確認入口只能經這個代理轉送且會覆寫來源標頭後，再設定 `TRUST_PROXY_HEADERS=1`，重新執行下方 `up` 指令。
+
+## 啟動與驗收
+
+在每個新的 Bash 工作階段，先設定以下指令陣列。以有本機 Docker 權限的帳號操作。
+
+```bash
+compose=(docker compose --env-file .env.ubuntu -f compose.yaml -f compose.ubuntu.yaml)
+"${compose[@]}" config --quiet
+"${compose[@]}" up -d --build --wait --wait-timeout 180
+"${compose[@]}" ps -a
+```
+
+確認 `app`、`waf` 為 healthy，`calibration-worker` 持續執行，初始化事件卷的 `waf-journal-init` 正常退出（0）。從另一台已信任憑證的電腦確認只有 HTTPS 入口可達，`3000/tcp` 無法直接連線，並驗證登入與實際附件上傳。也可使用下例檢查健康端點，將網域換成實際名稱。回應應成功並包含 `X-ASLUNG-WAF-Request-ID`，再到後台核對 WAF 的實際模式、心跳和稽核紀錄。
+
+```bash
+curl --fail --silent --show-error --dump-header - https://aslung.example.com/api/health
+```
+
+WAF 首次啟動預設為 `On`。對正常業務流量做驗收時，可在受限的測試網段使用 `DetectionOnly` 觀察，驗收後恢復阻擋。若管理員曾從後台保存模式，以保存值為準。相關行為見 [WAF 部署說明](../../docs/ModSecurity-WAF-Deployment.md)。
+
+全新安裝可執行 `"${compose[@]}" exec app node scripts/create-admin.mjs` 建立首位管理員。登入後開啟「監測與資料 → Garmin 手錶資料」，新增 Personal API Key，先排程同步一個日期，確認工作完成且可查詢及下載，再視需要啟用自動同步。worker 需能透過 HTTPS 連到 Garmin 官方服務。詳見 [Garmin 使用與備份](../../docs/Garmin-Integration.md)。
+
+## 備份與遷移範圍
+
+- 執行 `"${compose[@]}" exec -T app node scripts/backup.mjs` 產生 SQLite 備份和配對的 Garmin 金鑰備份（若已有金鑰）。完整還原還需要資料目錄內的附件與校正成果，以及相對應的部署設定。若要取得同一時間點的完整檔案副本，應在本機服務停止寫入後備份資料目錄。保護包含資料、金鑰與 `.env.ubuntu` 的備份。
+- 搬入既有資料時，在第一次啟動前還原 SQLite 和配對的 `garmin-encryption.key`，保留 `1001:1001` 擁有者及金鑰的 `0600` 權限。先在測試環境驗證外部同步、排程及通知設定，再啟用正式執行。
+- 此設定固定新資料使用本機儲存。舊 S3 校正成果與 HOBO 封存須獨立遷移，舊的索引仍可能引用 S3。ASLUNG 歷史批次和定期封存在現有版本仍依賴 S3，需另行開發本機支援。

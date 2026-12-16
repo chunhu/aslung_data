@@ -1,7 +1,26 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {workerResourceOptions,workerCycle,workerLoop,waitForWorker} from '../lib/worker-resources.mjs';
 import {rawProcessingRows,discoverProcessingData} from '../lib/processing-raw.mjs';
+
+test('the worker completes a cycle on a new local deployment without MySQL',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'aslung-worker-local-'));
+  try{
+    const script=fileURLToPath(new URL('../scripts/calibration-worker.mjs',import.meta.url));
+    const result=spawnSync(process.execPath,[script,'--once'],{
+      cwd:root,encoding:'utf8',timeout:15000,
+      env:{...process.env,DATABASE_PATH:join(root,'aslung.sqlite'),CALIBRATION_STORAGE:'local',HOBO_STORAGE:'local',MYSQL_HOST:'',MYSQL_USER:'',MYSQL_PASSWORD:'',MYSQL_DATABASE:'',LICOR_API_TOKEN:''},
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status,0,result.stderr);
+    assert.match(result.stdout,/worker ready/);
+  }finally{await rm(root,{recursive:true,force:true});}
+});
 
 function fixture(){
   const calls=[];
