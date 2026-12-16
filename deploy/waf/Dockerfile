@@ -8,11 +8,13 @@ RUN go test ./... && go build -trimpath -ldflags="-s -w" -o /waf-observer .
 FROM owasp/modsecurity-crs:4.31.0-nginx-202612100312@sha256:74164b165d1e9002dfd6e9aa690906757519f345410850b0cdc6b2294a49b904
 COPY --from=observer --chmod=0755 /waf-observer /usr/local/bin/waf-observer
 COPY --chmod=0644 default.conf.template /etc/nginx/templates/conf.d/default.conf.template
+COPY --chmod=0644 REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf /opt/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf
 USER root
 RUN mkdir -p /var/lib/aslung-waf /var/lib/aslung-waf-control && chown nginx:nginx /var/lib/aslung-waf /var/lib/aslung-waf-control && chmod 755 /var/lib/aslung-waf /var/lib/aslung-waf-control
 # Verify access as the actual runtime user, even when the build context uses 0600.
 USER nginx
 RUN test -r /etc/nginx/templates/conf.d/default.conf.template && test -x /usr/local/bin/waf-observer
+RUN test -r /opt/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf
 ENV MODSEC_RULE_ENGINE=DetectionOnly \
     WAF_EVENTS_DIR=/var/lib/aslung-waf \
     WAF_CONTROL_DIR=/var/lib/aslung-waf-control \

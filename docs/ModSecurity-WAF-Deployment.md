@@ -352,3 +352,20 @@ curl -fsS http://127.0.0.1:3000/api/health
 - [ModSecurity SecRuleEngine](https://github.com/owasp-modsecurity/ModSecurity/wiki/Reference-Manual-%28v3.x%29#secruleengine)
 
 - [固定 CRS 4.31.0 入站阻擋評估規則](https://github.com/coreruleset/coreruleset/blob/v4.31.0/rules/REQUEST-949-BLOCKING-EVALUATION.conf)
+
+## 公開文章 JavaScript 的 932130 誤判
+
+公開文章的 HTML 可能回應 200，但 Next.js 動態頁面資源
+`/_next/static/chunks/app/articles/%5Bid%5D/page-<hash>.js` 遭 CRS 932130
+（Unix shell expression）與 949110 阻擋，造成頁面無法完成載入。
+
+映像內的 `REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf` 在 CRS 前載入，
+僅針對 GET／HEAD、上述文章路徑及帶雜湊的 `.js` 檔名，排除
+`932130` 的 `REQUEST_FILENAME` 檢查。查詢參數、Cookie 及其他規則照常檢查。
+不要全站停用 932130／949110 或關閉 WAF。
+
+此修正需要重新建置及部署 WAF 映像，僅重新啟動容器不會加入新規則。
+正常部署的 `scripts/test-waf.sh` 會在隔離網路中驗證觀察／阻擋兩種模式：
+原始與 URL 編碼路徑可載入，HEAD 可通過；附帶命令注入參數／Cookie 的
+資源請求及一般 API 攻擊請求，在阻擋模式仍須回應 403。
+部署後以瀏覽器開發者工具確認上述文章 `.js` 回應 200，再測試公開頁。

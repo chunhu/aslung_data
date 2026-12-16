@@ -96,6 +96,7 @@ for test_mode in DetectionOnly On; do
     "${DOCKER[@]}" exec "$backend" node scripts/check-waf-ip.mjs "$spoof_id" untrusted_proxy '' 127.0.0.1
     "${DOCKER[@]}" exec "$backend" node scripts/check-waf-control.mjs "$test_mode"
     "${DOCKER[@]}" exec "$backend" node scripts/check-waf-posts.mjs http://waf:8080
+    "${DOCKER[@]}" exec "$backend" node scripts/check-waf-article-assets.mjs http://waf:8080 "$test_mode"
     health_baseline=$("${DOCKER[@]}" exec "$backend" node scripts/check-waf-health.mjs --baseline)
     for check in 1 2 3; do "${DOCKER[@]}" exec "$gateway" /usr/local/bin/waf-observer --healthcheck; done
     "${DOCKER[@]}" exec "$backend" node scripts/check-waf-health.mjs "$health_baseline"
