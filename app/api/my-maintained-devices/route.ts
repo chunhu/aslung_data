@@ -2,6 +2,7 @@ import {grantOnlyRealtime,currentRealtimeGrants,canReadRealtime} from "@/lib/rea
 import {identity,fail} from '@/lib/server';
 import {getConnection} from '@/lib/store.mjs';
 import {getPool} from '@/lib/data';
+import {mysqlConfigured} from '@/lib/mysql-options.mjs';
 import {MaintainerLinkError,myMaintainedDevices,connectionStatus} from '@/lib/maintainer-links.mjs';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 export async function GET(req:Request){try{
@@ -12,8 +13,10 @@ export async function GET(req:Request){try{
   if(grants)owned.devices=owned.devices.filter(device=>grants.has(device.id));
   const setting=d.prepare('SELECT offline_threshold_mins FROM alert_settings WHERE id=1').get();
   const threshold=Math.max(5,Number(setting?.offline_threshold_mins)||60),devices:any[]=[];
+  const sourceConfigured=mysqlConfigured();
   for(let offset=0;offset<owned.devices.length;offset+=8){
     const rows=await Promise.all(owned.devices.slice(offset,offset+8).map(async device=>{
+      if(!sourceConfigured)return {...device,status:'UNKNOWN',last_seen:null,offline_mins:null,email_exclusion:'量測資料來源尚未設定，無法確認連線狀態'};
       try{
         const [records]=await getPool().query({sql:'SELECT time FROM rawdata WHERE uid=? ORDER BY time DESC,id DESC LIMIT 1',values:[device.id],timeout:20000});
         const last=(records as any[])[0]?.time;

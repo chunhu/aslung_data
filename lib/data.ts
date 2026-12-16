@@ -1,9 +1,10 @@
 import { AppError } from "./server";
 import mysql from "mysql2/promise";
 
-import {sharedMysqlPool} from './mysql-options.mjs';
+import {mysqlConfigured,sharedMysqlPool} from './mysql-options.mjs';
 
 export function getPool():mysql.Pool {
+  if (!mysqlConfigured()) throw new AppError(503, 'ASLUNG 量測資料來源尚未設定。請聯絡管理員。');
   return sharedMysqlPool((options:mysql.PoolOptions)=>mysql.createPool(options));
 }
 

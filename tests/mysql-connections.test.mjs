@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
-import {mysqlOptions,sharedMysqlPool} from '../lib/mysql-options.mjs';
+import {mysqlConfigured,mysqlOptions,sharedMysqlPool} from '../lib/mysql-options.mjs';
 import {checkCalibrationMysql} from '../scripts/check-calibration-mysql.mjs';
 const env={MYSQL_HOST:'fixture.invalid',MYSQL_USER:'fixture',MYSQL_DATABASE:'fixture'};
 
@@ -23,7 +23,10 @@ test('route module copies share one lazy app pool per process registry',()=>{
   const source=readFileSync(new URL('../lib/data.ts',import.meta.url),'utf8');
   const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
   const registryForRoutes={};let creates=0;
-  function load(){const module={exports:{}};const deps={'./server':{AppError:Error},'mysql2/promise':{default:{createPool:()=>({id:++creates})}},'./mysql-options.mjs':{sharedMysqlPool:factory=>sharedMysqlPool(factory,env,registryForRoutes)}};new Function('require','module','exports',code)(name=>deps[name],module,module.exports);return module.exports;}
+  class AppError extends Error {constructor(status,message){super(message);this.status=status;}}
+  function load(settings=env){const module={exports:{}};const deps={'./server':{AppError},'mysql2/promise':{default:{createPool:()=>({id:++creates})}},'./mysql-options.mjs':{mysqlConfigured:()=>mysqlConfigured(settings),sharedMysqlPool:factory=>sharedMysqlPool(factory,settings,registryForRoutes)}};new Function('require','module','exports',code)(name=>deps[name],module,module.exports);return module.exports;}
+  assert.throws(()=>load({}).getPool(), {status:503,message:/量測資料來源尚未設定/});
+  assert.equal(creates,0);
   assert.equal(load().getPool(),load().getPool());assert.equal(creates,1);
 });
 
