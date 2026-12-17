@@ -12,7 +12,7 @@ export const NAVIGATION_GROUPS=[
   {id:'calibration',zh:'校正與異常通知',en:'Calibration and notifications',sections:['calibration','archives','alerts']},
   {id:'members',zh:'會員與權限',en:'Members and access',sections:['members','permissions','activity']},
   {id:'website',zh:'網站管理',en:'Website management',sections:['homepage','feature-access','waf']},
-  {id:'integration',zh:'資料串接',en:'Data integration',sections:['connection','candidate-sync']},
+  {id:'integration',zh:'資料串接',en:'Data integration',sections:['connection','candidate-sync','nas-backup']},
 ];
 const DEFAULT_GROUPS=Object.fromEntries(NAVIGATION_GROUPS.map(group=>[group.id,group.id==='resources'||group.id==='data']));
 function groupPreference(value:unknown){const source=value&&typeof value==='object'?value as Record<string,unknown>:{};return Object.fromEntries(NAVIGATION_GROUPS.map(group=>[group.id,typeof source[group.id]==='boolean'?source[group.id] as boolean:DEFAULT_GROUPS[group.id]]));}
