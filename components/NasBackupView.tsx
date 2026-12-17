@@ -100,7 +100,7 @@ export default function NasBackupView({api,isEnglish:en,formatTime}:Props){
     </div>
 
     <div className="grid gap-3 md:grid-cols-3">
-     <label className="text-sm block">
+     <label className="text-sm block md:col-span-2">
       {en?'Backup Mode':'備份模式'}
       <select className="mt-1 block h-10 w-full rounded border bg-white px-2 text-sm" value={settings.mode} onChange={e=>set('mode',e.target.value)}>
        <option value="local_staging">{en?'Local staging (QNAP HBS 3 pulls via SSH)':'整理至本機暫存目錄（由 QNAP HBS 3 主動拉取，最安全）'}</option>
@@ -108,12 +108,8 @@ export default function NasBackupView({api,isEnglish:en,formatTime}:Props){
       </select>
      </label>
      <label className="text-sm block">
-      {en?'Schedule Hour (Taipei 0-23)':'每日執行小時（臺灣時間 0-23）'}
-      <Input className="mt-1" type="number" min={0} max={23} value={settings.schedule_hour} onChange={e=>set('schedule_hour',Number(e.target.value))}/>
-     </label>
-     <label className="text-sm block">
-      {en?'Schedule Minute (0-59)':'每日執行分鐘（0-59）'}
-      <Input className="mt-1" type="number" min={0} max={59} value={settings.schedule_minute} onChange={e=>set('schedule_minute',Number(e.target.value))}/>
+      {en?'Daily Run Time (Taipei)':'每日執行時間（臺灣時間）'}
+      <Input className="mt-1 font-mono" type="time" value={`${String(settings.schedule_hour??3).padStart(2,'0')}:${String(settings.schedule_minute??30).padStart(2,'0')}`} onChange={e=>{const [h,m]=e.target.value.split(':').map(Number);if(Number.isInteger(h)&&Number.isInteger(m)){setSettings((old:any)=>({...old,schedule_hour:h,schedule_minute:m}));}}}/>
      </label>
      <label className="text-sm block md:col-span-2">
       {en?'VMware Local Backup Staging Directory':'VMware 本機備份暫存目錄'}
