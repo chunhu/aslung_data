@@ -13,7 +13,7 @@ if (( EUID != 0 )) && ! docker info >/dev/null 2>&1; then
     if ! sudo -n true 2>/dev/null; then
         sudo -v
     fi
-    docker=(sudo --preserve-env=ASLUNG_MYSQL_CANDIDATE_STATE,ASLUNG_SYNC_IMAGE docker)
+    docker=(sudo --preserve-env=ASLUNG_MYSQL_CANDIDATE_STATE,ASLUNG_SYNC_IMAGE,ASLUNG_SYNC_STATUS_DIR docker)
 fi
 
 cand_compose=("${docker[@]}" compose -f "$repo/deploy/mysql-candidate/compose.yaml")
@@ -36,6 +36,20 @@ candidate=$("${docker[@]}" ps -q --filter label=com.docker.compose.project=aslun
 }
 
 export ASLUNG_SYNC_IMAGE=$("${docker[@]}" inspect --format '{{.Image}}' "$app")
+data_dir=
+if [[ -f $repo/.env.ubuntu ]]; then
+    data_dir=$(sed -n 's|^ASLUNG_DATA_DIR=||p' "$repo/.env.ubuntu" | tail -n 1)
+fi
+if [[ -n $data_dir && -d $data_dir ]]; then
+    export ASLUNG_SYNC_STATUS_DIR="$data_dir/candidate-sync"
+else
+    export ASLUNG_SYNC_STATUS_DIR="$state/sync-status"
+fi
+if (( EUID == 0 )); then
+    install -d -m 0755 -o 1001 -g 1001 -- "$ASLUNG_SYNC_STATUS_DIR"
+else
+    sudo install -d -m 0755 -o 1001 -g 1001 -- "$ASLUNG_SYNC_STATUS_DIR"
+fi
 if [[ ! -s $state/sync-password ]]; then
     openssl rand -hex 32 >"$state/sync-password"
 fi

@@ -67,3 +67,28 @@ test('null profile IDs never become an account identity, and stored null identit
  f.d.prepare("UPDATE garmin_sources SET subject_hash=?,verified_revision=1,last_error='\u6b64\u91d1\u9470\u5c0d\u61c9\u4e0d\u540c Garmin \u5e33\u865f\uff0c\u8acb\u65b0\u589e\u7368\u7acb\u9023\u7dda\u3002'").run(createHash('sha256').update('null').digest('hex'));
  repairGarminSubjects(f.d);assert.deepEqual({...f.d.prepare('SELECT subject_hash,verified_revision,last_error FROM garmin_sources').get()},{subject_hash:'',verified_revision:0,last_error:''});
 }finally{f.close()}});
+test('long ranges split automatically by calendar month and records/jobs can be deleted',async()=>{const f=fixture();try{
+ const {splitMonthlyRanges,deleteGarminRecord,deleteGarminRecords,clearGarminJobs,garminRecordsExport}=await import('../lib/garmin.mjs');
+ const {buildGarminCsv}=await import('../lib/garmin-csv.mjs');
+ assert.deepEqual(splitMonthlyRanges('2025-01-15','2025-03-10'),[
+  {from:'2025-01-15',to:'2025-01-31'},
+  {from:'2025-02-01',to:'2025-02-28'},
+  {from:'2025-03-01',to:'2025-03-10'}
+ ]);
+ const id=connect(f.d,alice,{label:'Lab Watch',watch_id:'WATCH-99'});
+ const queued=queueGarmin(f.d,alice,{source_id:id,from:'2025-01-15',to:'2025-03-10',endpoint:'22'});
+ assert.equal(queued.months,3);assert.equal(queued.queued,3);
+ assert.throws(()=>deleteGarminRecords(f.d,bob,{source_id:id}),{status:403});
+ const jobRow=f.d.prepare('SELECT id FROM garmin_jobs LIMIT 1').get();
+ assert.deepEqual(manageGarminJob(f.d,alice,{action:'deleteJob',id:jobRow.id}),{ok:true});
+ assert.equal(clearGarminJobs(f.d,alice,{source_id:id,scope:'all'}).deleted,2);
+ f.d.prepare("INSERT INTO garmin_records(source_id,endpoint,params,start_day,end_day,format,payload,bytes,synced_at) VALUES(?,'27','{\"date\":\"2025-01-15\"}','2025-01-15','2025-01-15','json',?,10,'2025-01-16T00:00:00Z')").run(id,gzipSync(JSON.stringify({calendarDate:'2025-01-15',restingHeartRate:62,heartRateValues:[[1736899200000,71],[1736899260000,74]]})));
+ const exp=garminRecordsExport(f.d,alice,{source_id:id,from:'2025-01-01',to:'2025-01-31'});
+ const csv=buildGarminCsv(exp.entries);
+ assert.ok(csv.startsWith('\uFEFFconnection_name,watch_id,source_id,'));
+ assert.ok(csv.includes('Lab Watch,WATCH-99,'));
+ assert.ok(csv.includes('71'));assert.ok(csv.includes('74'));
+ const rec=f.d.prepare('SELECT id FROM garmin_records LIMIT 1').get();
+ assert.equal(deleteGarminRecord(f.d,alice,{id:rec.id}).deleted,1);
+ assert.equal(f.d.prepare('SELECT COUNT(*) n FROM garmin_records').get().n,0);
+}finally{f.close()}});

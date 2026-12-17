@@ -32,6 +32,9 @@ services:
         source: ${ASLUNG_MYSQL_CANDIDATE_STATE}/server-tls/ca.pem
         target: /run/aslung-candidate-ca.pem
         read_only: true
+      - type: bind
+        source: ${ASLUNG_SYNC_STATUS_DIR:?Run scripts/mysql_candidate_sync.sh}
+        target: /run/aslung-sync-status
     networks:
       - default
       - candidate-private

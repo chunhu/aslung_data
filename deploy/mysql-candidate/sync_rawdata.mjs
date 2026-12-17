@@ -1,4 +1,4 @@
-import {readFileSync} from 'node:fs';
+import {existsSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import mysql from 'mysql2/promise';
 
 const {escape, escapeId} = mysql;
@@ -9,6 +9,8 @@ const INSERT_CHUNK = 1000;
 const OVERLAP_IDS = BigInt(Math.max(0, Number(process.env.SYNC_OVERLAP_IDS || 5000)));
 const INTERVAL_MS = Math.max(5000, Number(process.env.SYNC_INTERVAL_MS || 30000));
 const ONCE = process.argv.includes('--once');
+const STATUS_DIR = '/run/aslung-sync-status';
+const STATUS_FILE = `${STATUS_DIR}/status.json`;
 
 const sourceOpts = JSON.parse(readFileSync('/run/aslung-source.json', 'utf8'));
 const sourceCa = readFileSync('/run/aslung-source-ca.pem');
@@ -123,6 +125,47 @@ function lagSeconds(sourceMaxTime, candMaxTime) {
   const c = Date.parse(candMaxTime.replace(' ', 'T') + 'Z');
   if (!Number.isFinite(s) || !Number.isFinite(c)) return null;
   return Math.max(0, Math.round((s - c) / 1000));
+}
+
+async function publishStatus(cand, extra = {}) {
+  if (!existsSync(STATUS_DIR)) return;
+  try {
+    let state = null;
+    let runs = [];
+    if (cand) {
+      const [stateRows] = await cand.query({
+        sql: `SELECT CAST(watermark_id AS CHAR) AS watermark_id, CAST(last_source_high_id AS CHAR) AS last_source_high_id,
+              last_source_max_time, last_cand_max_time, DATE_FORMAT(last_synced_at, '%Y-%m-%dT%H:%i:%sZ') AS last_synced_at,
+              last_rows_fetched, last_rows_upserted, last_lag_seconds, last_error
+              FROM aslung_sync_state WHERE id=1`,
+        timeout: 10000,
+      });
+      state = stateRows[0] || null;
+      const [runRows] = await cand.query({
+        sql: `SELECT id, DATE_FORMAT(started_at, '%Y-%m-%dT%H:%i:%sZ') AS started_at,
+              DATE_FORMAT(finished_at, '%Y-%m-%dT%H:%i:%sZ') AS finished_at,
+              CAST(from_id AS CHAR) AS from_id, CAST(to_id AS CHAR) AS to_id,
+              rows_fetched, rows_upserted, source_max_time, cand_max_time, lag_seconds, status, error
+              FROM aslung_sync_runs ORDER BY id DESC LIMIT 20`,
+        timeout: 10000,
+      });
+      runs = runRows;
+    }
+    const payload = {
+      configured: true,
+      updated_at: new Date().toISOString(),
+      interval_ms: INTERVAL_MS,
+      overlap_ids: OVERLAP_IDS.toString(),
+      state,
+      recent_runs: runs,
+      ...extra,
+    };
+    const tmp = `${STATUS_FILE}.tmp`;
+    writeFileSync(tmp, JSON.stringify(payload) + '\n', {mode: 0o644});
+    renameSync(tmp, STATUS_FILE);
+  } catch (err) {
+    console.error(JSON.stringify({stage: 'status_publish_error', message: String(err?.message || err).slice(0, 200)}));
+  }
 }
 
 async function runOnce(source, cand) {
@@ -249,6 +292,7 @@ async function runOnce(source, cand) {
       lag_seconds: lag,
     }),
   );
+  await publishStatus(cand, {status: 'running', cand_max_id: candHead?.max_id || '0'});
   return {caughtUp: watermark >= sourceHigh};
 }
 
@@ -272,7 +316,10 @@ async function main() {
       if (cand) {
         try {
           await cand.query('UPDATE aslung_sync_state SET last_error=? WHERE id=1', [`${code}: ${msg}`]);
+          await publishStatus(cand, {status: 'error', error: `${code}: ${msg}`});
         } catch {}
+      } else {
+        await publishStatus(null, {status: 'error', error: `${code}: ${msg}`});
       }
       try { await source?.end(); } catch {}
       try { await cand?.end(); } catch {}
