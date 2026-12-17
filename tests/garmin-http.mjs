@@ -43,6 +43,12 @@ try{
  assert.equal((await post('alice',{action:'save'},{Origin:'https://evil.invalid'})).status,403);
  assert.equal((await post('alice',{action:'save'},{'X-API-Key':'fake'})).status,403);
  assert.equal((await post('alice',{action:'sync',source_id:id,from:'2026-12-01',to:'2026-12-01',endpoint:'21'})).status,202);
+ const batchRange={action:'syncBatch',from:'2026-12-01',to:'2026-12-01'};
+ assert.equal((await post('bob',{...batchRange,source_ids:[id]})).status,403);
+ assert.equal((await post('alice',{...batchRange,all:true},{Origin:'https://evil.invalid'})).status,403);
+ r=await post('alice',{...batchRange,all:true});assert.equal(r.status,202);
+ const batch=await r.json();assert.equal(batch.accounts,1);assert.ok(batch.queued>0);
+ r=await post('alice',{...batchRange,source_ids:[id]});assert.equal(r.status,202);assert.equal((await r.json()).queued,0);
  assert.equal((await post('alice',{action:'revokeKey',source_id:id,revision:1})).status,200);
  assert.equal((await (await get('/api/garmin')).json()).sources[0].hasKey,false);
  console.log('PASS: production Garmin HTTP routes, workspace scope, member isolation, write-only keys, date grants, live revocation, CSRF and job queue.');

@@ -5,7 +5,7 @@ import {mkdtempSync,rmSync,readFileSync,statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {gzipSync} from 'node:zlib';
-import {ensureGarminSchema,saveGarminSource,garminState,grantGarmin,queueGarmin,garminRecords,garminRecord,runGarminSync,manageGarminJob,revokeGarminKey} from '../lib/garmin.mjs';
+import {ensureGarminSchema,saveGarminSource,garminState,grantGarmin,queueGarmin,queueGarminBatch,garminRecords,garminRecord,runGarminSync,manageGarminJob,revokeGarminKey} from '../lib/garmin.mjs';
 import {fetchGarmin,garminRequestSpec} from '../lib/garmin-client.mjs';
 import {GARMIN_ENDPOINTS} from '../lib/garmin-catalog.mjs';
 import {encryptGarminSecret,decryptGarminSecret,garminMasterKey,backupGarminKey} from '../lib/garmin-secrets.mjs';
@@ -13,6 +13,39 @@ const admin={email:'admin@test'},alice={email:'alice@test'},bob={email:'bob@test
 function fixture(){const root=mkdtempSync(join(tmpdir(),'garmin-test-'));process.env.DATABASE_PATH=join(root,'test.sqlite');const d=new DatabaseSync(process.env.DATABASE_PATH);d.exec("PRAGMA foreign_keys=ON;CREATE TABLE members(email TEXT PRIMARY KEY,role TEXT,active INTEGER,name TEXT);INSERT INTO members VALUES('admin@test','admin',1,'Admin'),('alice@test','member',1,'Alice'),('bob@test','member',1,'Bob'),('basic@test','basic',1,'Basic');");ensureGarminSchema(d);return {d,root,close(){d.close();rmSync(root,{recursive:true,force:true})}}}
 const connect=(d,me=alice,extra={})=>saveGarminSource(d,me,{label:'Watch A',watch_id:'RESEARCH-01',api_key:secret,...extra}).id;
 const jwt=()=>['eyJhbGciOiJIUzI1NiJ9',Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+86400})).toString('base64url'),'testsignature'].join('.');
+test('manual batch selection and select-all queue eligible accounts once and reject stale or unauthorized selections atomically',()=>{
+ const f=fixture();
+ try{
+  const d=f.d;
+  const from='2026-12-01',to='2026-12-02';
+  const first=connect(d,alice);
+  const second=connect(d,alice,{api_key:secret+'SECOND'});
+  const other=connect(d,bob,{api_key:secret+'OTHER'});
+  const disabled=connect(d,alice,{api_key:secret+'DISABLED',enabled:false});
+  const revoked=connect(d,alice,{api_key:secret+'REVOKED'});
+  revokeGarminKey(d,alice,{source_id:revoked,revision:1});
+  grantGarmin(d,admin,{source_id:other,email:alice.email,from,to});
+  const count=()=>d.prepare('SELECT COUNT(*) AS count FROM garmin_jobs').get().count;
+  assert.throws(()=>queueGarminBatch(d,alice,{from,to,source_ids:[first,other]}),{status:403});
+  assert.throws(()=>queueGarminBatch(d,alice,{from,to,source_ids:[first,disabled]}),{status:409});
+  assert.throws(()=>queueGarminBatch(d,alice,{from,to,source_ids:[]}),{status:400});
+  assert.throws(()=>queueGarminBatch(d,alice,{from,to:'2026-11-30',all:true}),{status:400});
+  assert.equal(count(),0);
+  const selected=queueGarminBatch(d,alice,{from,to,source_ids:[first,first]});
+  assert.deepEqual(selected.results.map(r=>r.source_id),[first]);
+  assert.ok(selected.queued>0);
+  const allOwned=queueGarminBatch(d,alice,{from,to,all:true});
+  assert.equal(allOwned.accounts,2);
+  assert.equal(allOwned.results.find(r=>r.source_id===first).queued,0);
+  assert.equal(allOwned.results.find(r=>r.source_id===second).queued,selected.queued);
+  const allManaged=queueGarminBatch(d,admin,{from,to,all:true});
+  assert.equal(allManaged.accounts,3);
+  assert.equal(allManaged.results.find(r=>r.source_id===other).queued,selected.queued);
+  assert.equal(count(),selected.queued*3);
+  assert.equal(queueGarminBatch(d,admin,{from,to,all:true}).queued,0);
+  assert.deepEqual(d.prepare("SELECT DISTINCT start_day,end_day FROM garmin_jobs WHERE endpoint='04'").all().map(r=>[r.start_day,r.end_day]),[[from,to]]);
+ }finally{f.close()}
+});
 function mock(data={totalSteps:10,userProfileId:123},calls=[]){return async(url,o)=>{calls.push({url,authorization:o.headers.Authorization});if(url.includes('/personal-api-key/token'))return new Response(jwt());return new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}})}}
 test('API keys use account-bound authenticated encryption, private key files and companion backups',()=>{const f=fixture();try{const key=garminMasterKey(),value=encryptGarminSecret(secret,'one',key);assert.ok(!value.includes(secret));assert.equal(decryptGarminSecret(value,'one',key),secret);assert.throws(()=>decryptGarminSecret(value,'other',key));assert.equal(statSync(join(f.root,'garmin-encryption.key')).mode&0o777,0o600);const path=backupGarminKey(join(f.root,'backup.sqlite'));assert.deepEqual(readFileSync(path),key);assert.equal(statSync(path).mode&0o777,0o600)}finally{f.close()}});
 test('members add only their own connections; admins manage others; no response exposes credentials',()=>{const f=fixture();try{const id=connect(f.d,alice,{owner_email:bob.email});assert.equal(garminState(f.d,alice).sources[0].owner_email,alice.email);assert.equal(garminState(f.d,bob).sources.length,0);assert.ok(!JSON.stringify(garminState(f.d,admin)).includes(secret));assert.ok(!f.d.prepare('SELECT secret FROM garmin_sources').get().secret.includes(secret));assert.throws(()=>saveGarminSource(f.d,bob,{id,label:'Hacked',revision:1}),e=>e.status===403);assert.throws(()=>connect(f.d,{email:'basic@test'}),e=>e.status===403);assert.throws(()=>connect(f.d,bob),e=>e.status===409);f.d.prepare("UPDATE members SET role='member' WHERE email='admin@test'").run();assert.throws(()=>saveGarminSource(f.d,admin,{id,label:'No',revision:1}),e=>e.status===403)}finally{f.close()}});

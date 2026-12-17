@@ -3,7 +3,7 @@ import {getConnection} from '@/lib/store.mjs';
 import {auditOperation,setActivityAction} from '@/lib/activity-server';
 import {limitedJson,HttpSecurityError} from '@/lib/http-security.mjs';
 import {limitActivity,ActivityError} from '@/lib/activity.mjs';
-import {GarminError,revokeGarminKey,garminState,saveGarminSource,grantGarmin,queueGarmin,garminJobs,garminRecords,garminRecord,manageGarminJob} from '@/lib/garmin.mjs';
+import {GarminError,revokeGarminKey,garminState,saveGarminSource,grantGarmin,queueGarmin,queueGarminBatch,garminJobs,garminRecords,garminRecord,manageGarminJob} from '@/lib/garmin.mjs';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const headers={'Cache-Control':'private, no-store','Vary':'Cookie, Authorization, X-API-Key'};
 function failure(e:unknown){return fail(e instanceof GarminError||e instanceof HttpSecurityError||e instanceof ActivityError?new AppError(e.status,e.message):e)}
@@ -28,6 +28,7 @@ export async function POST(request:Request){return auditOperation(request,async(
  if(p.action==='revokeKey')return Response.json(revokeGarminKey(d,me,p),{headers});
  if(p.action==='grant')return Response.json(grantGarmin(d,me,p),{headers});
  if(p.action==='sync')return Response.json(queueGarmin(d,me,p),{status:202,headers});
+ if(p.action==='syncBatch')return Response.json(queueGarminBatch(d,me,p),{status:202,headers});
  if(['retry','cancel'].includes(p.action))return Response.json(manageGarminJob(d,me,p),{headers});
  throw new AppError(400,'不支援的 Garmin 操作。');
  }catch(e){return failure(e)}})}
