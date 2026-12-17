@@ -71,14 +71,17 @@ python3 "$repo/deploy/mysql-candidate/source_ca.py" 35.160.61.178 3306 \
 chmod 0444 "$sync_dir/source-ca.pem.tmp"
 mv -f -- "$sync_dir/source-ca.pem.tmp" "$sync_dir/source-ca.pem"
 
-"${docker[@]}" exec "$app" node --input-type=module -e '
-    const e=process.env;
-    const port=Number(e.MYSQL_PORT||3306);
-    if(e.MYSQL_HOST!=="35.160.61.178"||port!==3306||e.MYSQL_DATABASE!=="rcec_lung"||!e.MYSQL_USER) process.exit(1);
-    process.stdout.write(JSON.stringify({host:e.MYSQL_HOST,port,user:e.MYSQL_USER,password:e.MYSQL_PASSWORD,database:e.MYSQL_DATABASE}));
-' >"$sync_dir/source.json.tmp"
-chmod 0444 "$sync_dir/source.json.tmp"
-mv -f -- "$sync_dir/source.json.tmp" "$sync_dir/source.json"
+app_host=$("${docker[@]}" exec "$app" node --input-type=module -e 'process.stdout.write(process.env.MYSQL_HOST||"")')
+if [[ $app_host == "35.160.61.178" || ! -s $sync_dir/source.json ]]; then
+    "${docker[@]}" exec "$app" node --input-type=module -e '
+        const e=process.env;
+        const port=Number(e.MYSQL_PORT||3306);
+        if(e.MYSQL_HOST!=="35.160.61.178"||port!==3306||e.MYSQL_DATABASE!=="rcec_lung"||!e.MYSQL_USER) process.exit(1);
+        process.stdout.write(JSON.stringify({host:e.MYSQL_HOST,port,user:e.MYSQL_USER,password:e.MYSQL_PASSWORD,database:e.MYSQL_DATABASE}));
+    ' >"$sync_dir/source.json.tmp"
+    chmod 0444 "$sync_dir/source.json.tmp"
+    mv -f -- "$sync_dir/source.json.tmp" "$sync_dir/source.json"
+fi
 
 python3 -c '
 import json, sys

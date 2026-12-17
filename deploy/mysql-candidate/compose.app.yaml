@@ -1,0 +1,25 @@
+services:
+  app:
+    volumes:
+      - type: bind
+        source: ${ASLUNG_MYSQL_CANDIDATE_STATE:?Run scripts/mysql_candidate.sh}/server-tls/ca.pem
+        target: /run/aslung-mysql-ca.pem
+        read_only: true
+    networks:
+      - default
+      - candidate-private
+
+  calibration-worker:
+    volumes:
+      - type: bind
+        source: ${ASLUNG_MYSQL_CANDIDATE_STATE:?Run scripts/mysql_candidate.sh}/server-tls/ca.pem
+        target: /run/aslung-mysql-ca.pem
+        read_only: true
+    networks:
+      - default
+      - candidate-private
+
+networks:
+  candidate-private:
+    external: true
+    name: aslung-mysql-candidate-private

@@ -89,6 +89,11 @@ else
 fi
 
 compose=(sudo docker compose --env-file .env.ubuntu -f compose.yaml -f compose.ubuntu.yaml)
+if grep -q '^MYSQL_HOST=aslung-mysql-candidate$' .env.ubuntu &&
+   [[ -s $HOME/.local/state/aslung-mysql-candidate/server-tls/ca.pem ]]; then
+    export ASLUNG_MYSQL_CANDIDATE_STATE="$HOME/.local/state/aslung-mysql-candidate"
+    compose=(sudo --preserve-env=ASLUNG_MYSQL_CANDIDATE_STATE docker compose --env-file .env.ubuntu -f compose.yaml -f compose.ubuntu.yaml -f deploy/mysql-candidate/compose.app.yaml)
+fi
 mount_paths=$("${compose[@]}" config --format json | python3 -c '
 import json, sys
 volumes = json.load(sys.stdin)["services"]["app"]["volumes"]
