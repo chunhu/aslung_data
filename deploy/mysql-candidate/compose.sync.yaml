@@ -1,0 +1,47 @@
+name: aslung-mysql-candidate-sync
+
+services:
+  sync:
+    image: ${ASLUNG_SYNC_IMAGE:?Run scripts/mysql_candidate_sync.sh}
+    restart: unless-stopped
+    init: true
+    mem_limit: 512m
+    entrypoint: ["node", "/app/aslung-sync.mjs"]
+    environment:
+      SYNC_INTERVAL_MS: ${SYNC_INTERVAL_MS:-30000}
+      SYNC_PAGE_SIZE: ${SYNC_PAGE_SIZE:-5000}
+      SYNC_OVERLAP_IDS: ${SYNC_OVERLAP_IDS:-5000}
+    volumes:
+      - type: bind
+        source: ./sync_rawdata.mjs
+        target: /app/aslung-sync.mjs
+        read_only: true
+      - type: bind
+        source: ${ASLUNG_MYSQL_CANDIDATE_STATE:?Run scripts/mysql_candidate_sync.sh}/sync/source.json
+        target: /run/aslung-source.json
+        read_only: true
+      - type: bind
+        source: ${ASLUNG_MYSQL_CANDIDATE_STATE}/sync/source-ca.pem
+        target: /run/aslung-source-ca.pem
+        read_only: true
+      - type: bind
+        source: ${ASLUNG_MYSQL_CANDIDATE_STATE}/sync/candidate.json
+        target: /run/aslung-candidate.json
+        read_only: true
+      - type: bind
+        source: ${ASLUNG_MYSQL_CANDIDATE_STATE}/server-tls/ca.pem
+        target: /run/aslung-candidate-ca.pem
+        read_only: true
+    networks:
+      - default
+      - candidate-private
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  candidate-private:
+    external: true
+    name: aslung-mysql-candidate-private

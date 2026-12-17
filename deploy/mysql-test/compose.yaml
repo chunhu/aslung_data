@@ -1,0 +1,32 @@
+name: aslung-mysql-test
+
+services:
+  mysql:
+    image: mysql:8.4.13
+    restart: unless-stopped
+    network_mode: none
+    mem_limit: 2g
+    command: [--skip-networking, --local-infile=OFF, --default-time-zone=+00:00, --innodb-buffer-pool-size=512M]
+    environment:
+      MYSQL_DATABASE: aslung_test
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_test_password
+    secrets:
+      - mysql_test_password
+      - mysql_test_client
+    volumes:
+      - mysql-test-data:/var/lib/mysql
+    healthcheck:
+      test: [CMD, mysql, --defaults-extra-file=/run/secrets/mysql_test_client, --protocol=socket, aslung_test, -e, 'SELECT 1']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+secrets:
+  mysql_test_password:
+    file: ${ASLUNG_MYSQL_TEST_STATE:?Run scripts/mysql_test.sh}/root-password
+  mysql_test_client:
+    file: ${ASLUNG_MYSQL_TEST_STATE:?Run scripts/mysql_test.sh}/root-client.cnf
+
+volumes:
+  mysql-test-data:
