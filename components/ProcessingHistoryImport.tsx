@@ -5,7 +5,8 @@ import {Input} from '@/components/ui/input';
 import HistoricalBatchProgress from '@/components/HistoricalBatchProgress';
 import AslungDeviceSelector from '@/components/AslungDeviceSelector';
 type Props={api:(url:string,init?:RequestInit)=>Promise<any>;isEnglish:boolean;s3:boolean;devices:string[];batches?:any[];onChange:(kind:string)=>void};
-export default function ProcessingHistoryImport({api,isEnglish:en,s3,devices:available,batches=[],onChange}:Props){
+ export default function ProcessingHistoryImport({api,isEnglish:en,s3,devices:available,batches=[],onChange}:Props){
+  if(!s3)return null;
  const [devices,setDevices]=useState<string[]>([]),[from,setFrom]=useState(''),[to,setTo]=useState(''),[kind,setKind]=useState('both'),[limit,setLimit]=useState('3'),[refresh,setRefresh]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState<any>(null);
  const t=(zh:string,english:string)=>en?english:zh;
  const ids=devices;
