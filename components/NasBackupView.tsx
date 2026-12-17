@@ -12,7 +12,7 @@ export default function NasBackupView({api,isEnglish:en,formatTime}:Props){
   if(!silent)setError('');
   try{
    const res=await api('/api/nas-backup');
-   setSettings(old=>old&&silent?old:res.settings);
+   setSettings((old:any)=>old&&silent?old:res.settings);
    setStatus(res.status);
   }catch(e){
    if(!silent)setError((e as Error).message);
