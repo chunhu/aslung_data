@@ -117,17 +117,17 @@ async function request(url: string, init?: RequestInit) {
     if (typeof window !== "undefined") {
       window.location.href = "/login";
     }
-    throw new Error("?餃?挾撌脤???隢??啁?乓?);
+    throw new Error("登入階段已過期，請重新登入。");
   }
   const text = await r.text();
   let p: any = null;
   try {
     p = text ? JSON.parse(text) : {};
   } catch {
-    if (!r.ok) throw new Error(`隡箸??典??隤?(${r.status} ${r.statusText || ""})`.trim());
-    throw new Error("隡箸??典??撘隤?);
+    if (!r.ok) throw new Error(`伺服器回應錯誤 (${r.status} ${r.statusText || ""})`.trim());
+    throw new Error("伺服器回應格式錯誤");
   }
-  if (!r.ok) throw Object.assign(new Error(p.error ?? `??憭望? (${r.status})嚗?蝔??岫?),{status:r.status});
+  if (!r.ok) throw Object.assign(new Error(p.error ?? `操作失敗 (${r.status})，請稍後重試。`),{status:r.status});
   return p;
 }
 
@@ -175,11 +175,11 @@ function SidebarResizer() {
 }
 
 const formatRealtimeInterval = (s: number) => {
-  if (!s || s <= 0) return "?怠??湔";
-  if (s < 60) return `${s} 蝘;
+  if (!s || s <= 0) return "暫停更新";
+  if (s < 60) return `${s} 秒`;
   const m = Math.floor(s / 60);
   const rem = s % 60;
-  return rem ? `${m} ??${rem} 蝘 : `${m} ??`;
+  return rem ? `${m} 分 ${rem} 秒` : `${m} 分鐘`;
 };
 
 export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInUrl:string}){
@@ -359,7 +359,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
           ctx.fillStyle = "#0f766e";
           ctx.font = "bold 14px sans-serif";
           ctx.textAlign = "center";
-          ctx.fillText("ASLUNG ??葫閮剖?", canvas.width / 2, 28);
+          ctx.fillText("ASLUNG 監測設備", canvas.width / 2, 28);
           ctx.drawImage(img, 20, 36, 240, 240);
           ctx.fillStyle = "#f8fafc";
           ctx.fillRect(12, 280, canvas.width - 24, 66);
@@ -432,9 +432,9 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
    value: device.selection_id!,
    deviceId: device.id,
    disabled: device.invalid_range,
-   description: `${localTime(device.deployment_start || device.start || "")} 嚚?${device.deployment_end ? localTime(device.deployment_end) : (isEn ? "Present" : "?喃?")}`,
-   label: (device.invalid_range ? (isEn ? "[Invalid dates] " : "??撣詻?) : "") + ((device.grant_lab_id || device.location) ? `${device.grant_lab_id || device.location}嚗?{device.id}` : device.id)
-     + ((device.is_active_at_lab ?? (device.status === "DEPLOYED")) ? (isEn ? " (Operating)" : "嚗?雿葉嚗?) : "")
+   description: `${localTime(device.deployment_start || device.start || "")} ～ ${device.deployment_end ? localTime(device.deployment_end) : (isEn ? "Present" : "至今")}`,
+   label: (device.invalid_range ? (isEn ? "[Invalid dates] " : "【日期異常】") : "") + ((device.grant_lab_id || device.location) ? `${device.grant_lab_id || device.location}：${device.id}` : device.id)
+     + ((device.is_active_at_lab ?? (device.status === "DEPLOYED")) ? (isEn ? " (Operating)" : "（運作中）") : "")
  }));
  function selectDownloadDevices(values: string[]) {
    setSelectedDownloadIds(values);
@@ -478,9 +478,9 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
    } else if (state?.me.email) {
      try {
        localStorage.setItem(`aslung_realtime_interval:${state.me.email.toLowerCase()}`, String(newSecs));
-       toast.success(newSecs === 0 ? "撌脫?迨撣唾??冽?汗?函??芸??湔" : `甇文董???湔?餌?撌脰身?箸? ${formatRealtimeInterval(newSecs)}`);
+       toast.success(newSecs === 0 ? "已暫停此帳號在本瀏覽器的自動更新" : `此帳號的更新頻率已設為每 ${formatRealtimeInterval(newSecs)}`);
      } catch {
-       toast.error("?湔?餌?撌脣??剁?雿瘜?雿身摰???渡?敺??Ｗ儔?身?潦?);
+       toast.error("更新頻率已套用，但無法記住設定；重新整理後會恢復預設值。");
      }
    }
  }
@@ -496,7 +496,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
    const promise=(async()=>{try{
      const data=await request('/api/realtime?'+params);
      if(sequence!==realtimeSequence.current)return;
-     setRealtimeData(data);setRealtimeRefreshedAt(new Date());if(isManual)toast.success('撌脫?啣????);
+     setRealtimeData(data);setRealtimeRefreshedAt(new Date());if(isManual)toast.success('已更新即時狀態');
    }catch(e){if(isManual&&sequence===realtimeSequence.current)toast.error((e as Error).message);}
    finally{if(sequence===realtimeSequence.current){realtimeFlight.current=null;setRealtimeLoading(false);}}})();
    realtimeFlight.current={key:extras,promise};return promise;
@@ -555,26 +555,26 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       setEnd(localEnd);
     }
   }, [id, downloadDevices, tz]);
-  async function mutate(p:any){setBusy(true);try{const result=await request("/api/manage",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)});if(result.notice)toast.warning(result.notice);await load();setModal("");setConfirmation(null);if(p?.action==="deviceDeleteBulk")setSelectedDevices(new Set());if(p?.action==="deviceDelete")setSelectedDevices(prev=>{const s=new Set(prev);s.delete(p.id);return s;});if(p?.action==="locationDeleteBulk")setSelectedLocations(new Set());if(p?.action==="locationDelete")setSelectedLocations(prev=>{const s=new Set(prev);s.delete(Number(p.id));return s;});if(p?.action==="labDeleteBulk")setSelectedLabs(new Set());if(p?.action==="labDelete")setSelectedLabs(prev=>{const s=new Set(prev);s.delete(p.id);return s;});if(p?.action==="maintainerDeleteBulk")setSelectedMaintainers(new Set());if(p?.action==="maintainerDelete")setSelectedMaintainers(prev=>{const s=new Set(prev);s.delete(p.name);return s;});if(p?.action==="alertLogDeleteBulk"||p?.action==="alertLogClearAll")setSelectedAlertLogs(new Set());if(p?.action==="alertLogDelete")setSelectedAlertLogs(prev=>{const s=new Set(prev);s.delete(Number(p.id));return s;});if(p?.action==="alertCheckDeleteBulk"||p?.action==="alertCheckClearAll")setSelectedAlertChecks(new Set());if(p?.action==="alertCheckDelete")setSelectedAlertChecks(prev=>{const s=new Set(prev);s.delete(Number(p.id));return s;});if(p?.action==="memberDeleteBulk")setSelectedMembers(new Set());if(p?.action==="memberDelete")setSelectedMembers(prev=>{const s=new Set(prev);s.delete(p.email);return s;});toast.success(p?.action==="revokeBulk"?`撌脫??${result.revoked} 蝑?甈:p?.action==="grantBulk"?`撌脫憓?${result.created} 蝑?甈??仿? ${result.skipped} 蝑??甈:"撌脣摮???);return true;}catch(e){toast.error((e as Error).message);return false;}finally{setBusy(false)}}
+  async function mutate(p:any){setBusy(true);try{const result=await request("/api/manage",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)});if(result.notice)toast.warning(result.notice);await load();setModal("");setConfirmation(null);if(p?.action==="deviceDeleteBulk")setSelectedDevices(new Set());if(p?.action==="deviceDelete")setSelectedDevices(prev=>{const s=new Set(prev);s.delete(p.id);return s;});if(p?.action==="locationDeleteBulk")setSelectedLocations(new Set());if(p?.action==="locationDelete")setSelectedLocations(prev=>{const s=new Set(prev);s.delete(Number(p.id));return s;});if(p?.action==="labDeleteBulk")setSelectedLabs(new Set());if(p?.action==="labDelete")setSelectedLabs(prev=>{const s=new Set(prev);s.delete(p.id);return s;});if(p?.action==="maintainerDeleteBulk")setSelectedMaintainers(new Set());if(p?.action==="maintainerDelete")setSelectedMaintainers(prev=>{const s=new Set(prev);s.delete(p.name);return s;});if(p?.action==="alertLogDeleteBulk"||p?.action==="alertLogClearAll")setSelectedAlertLogs(new Set());if(p?.action==="alertLogDelete")setSelectedAlertLogs(prev=>{const s=new Set(prev);s.delete(Number(p.id));return s;});if(p?.action==="alertCheckDeleteBulk"||p?.action==="alertCheckClearAll")setSelectedAlertChecks(new Set());if(p?.action==="alertCheckDelete")setSelectedAlertChecks(prev=>{const s=new Set(prev);s.delete(Number(p.id));return s;});if(p?.action==="memberDeleteBulk")setSelectedMembers(new Set());if(p?.action==="memberDelete")setSelectedMembers(prev=>{const s=new Set(prev);s.delete(p.email);return s;});toast.success(p?.action==="revokeBulk"?`已撤銷 ${result.revoked} 筆授權`:p?.action==="grantBulk"?`已新增 ${result.created} 筆授權，略過 ${result.skipped} 筆相同授權。`:"已儲存變更");return true;}catch(e){toast.error((e as Error).message);return false;}finally{setBusy(false)}}
  function reportQueryError(message:string){setQueryFeedback({kind:"error",message});toast.error(message);}
  async function query(params:{id:string;start:string;end:string;segment_id?:string;calibration?:string;calibration_snapshot?:string},cursor=""){
    setBusy(true);
-   setQueryFeedback({kind:"loading",message:isEn?"Querying data??Completed results may need to be read from S3.":"甇??亥岷鞈??血歇?⊥迤???航?閬? S3 霈??隢???});
+   setQueryFeedback({kind:"loading",message:isEn?"Querying data… Completed results may need to be read from S3.":"正在查詢資料…已校正成果可能需要從 S3 讀取，請稍候。"});
    try{
      const q=new URLSearchParams({aslung_id:params.id,start:params.start,end:params.end,cursor,...(params.segment_id ? {segment_id:params.segment_id} : {})});
      q.set("calibration",params.calibration||calibrationMode);
      if(params.calibration_snapshot)q.set("calibration_snapshot",params.calibration_snapshot);
      const p=await request("/api/data?"+q,{signal:AbortSignal.timeout(120000)});
      setPage(p);setQueried({...params,calibration:p.calibration,calibration_snapshot:p.calibration_snapshot});
-     setQueryFeedback({kind:"success",message:isEn?`Query complete: ${p.data.length} rows on this page. See the results below.`:`?亥岷摰?嚗??${p.data.length} 蝑?{p.has_more?"嚗???銝??:""}嚗??亦?銝?葫鞈??});
+     setQueryFeedback({kind:"success",message:isEn?`Query complete: ${p.data.length} rows on this page. See the results below.`:`查詢完成：本頁 ${p.data.length} 筆${p.has_more?"，尚有下一頁":""}，請查看下方量測資料。`});
      return {count:p.data.length,has_more:p.has_more};
    }catch(e){
      setPage(null);setQueried(null);
-     reportQueryError((e as Error).name==="TimeoutError"?(isEn?"Query timed out after 2 minutes. Shorten the date range and retry.":"?亥岷頞? 2 ??嚗?蝮桃?交?蝭?敺?閰佗??交?蝥??隢炎?乩撩???S3 ?????):(e as Error).message);
+     reportQueryError((e as Error).name==="TimeoutError"?(isEn?"Query timed out after 2 minutes. Shorten the date range and retry.":"查詢超過 2 分鐘，請縮短日期範圍後重試；若持續發生，請檢查伺服器與 S3 連線。"):(e as Error).message);
      throw e;
    }finally{setBusy(false)}
  }
- function parameters(){if(!id||!start||!end)throw new Error("隢??ASLUNG ID ???湔閰Ｘ???);const s=zoned(start),e=zoned(end);if(s>e)throw new Error("蝯???敹????????);const selected=downloadDevices.find(d=>d.selection_id===id);if(!selected)throw new Error("隢?摮??蕭頩文?畾萸?);return {id:selected.id,segment_id:selected.segment_id,start:s,end:e};}
+ function parameters(){if(!id||!start||!end)throw new Error("請選擇 ASLUNG ID 和完整查詢期間。");const s=zoned(start),e=zoned(end);if(s>e)throw new Error("結束時間必須晚於開始時間。");const selected=downloadDevices.find(d=>d.selection_id===id);if(!selected)throw new Error("請選擇可存取的追蹤區段。");return {id:selected.id,segment_id:selected.segment_id,start:s,end:e};}
    const checkDeviceRange = useCallback((dev: Device, qStartStr: string, qEndStr: string) => {
     if (dev?.invalid_range) return {status: "OUT_OF_RANGE" as const};
     if (!dev || !dev.tracking_ranges || dev.tracking_ranges.length === 0) {
@@ -630,7 +630,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       addCalibrationQuery(q);
       const r = await fetch("/api/data?" + q);
       if (!r.ok) {
-        let errMsg = `銝?憭望? (${r.status})`;
+        let errMsg = `下載失敗 (${r.status})`;
         try {
           const text = await r.text();
           const j = text ? JSON.parse(text) : {};
@@ -644,7 +644,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       a.download = exportName(deviceId,sIso,eIso)+".zip";
       a.click();
       setTimeout(() => URL.revokeObjectURL(href), 1000);
-      toast.success("銝?摰?");
+      toast.success("下載完成");
     } catch (e: any) {
       toast.error(e.message);
     } finally {
@@ -663,7 +663,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       if (chosen) {
         const check = checkDeviceRange(chosen, start, end);
         if (check.status === "OUT_OF_RANGE") {
-          reportQueryError(`閮剖? ${chosen.id} ?冽??豢???箸?潸府蝡?????豢??函????);
+          reportQueryError(`設備 ${chosen.id} 在您所選期間未擺放於該站點。請重新選擇在站期間。`);
           return;
         }
         if (check.status === "PARTIAL") {
@@ -694,7 +694,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       if (chosen) {
         const check = checkDeviceRange(chosen, start, end);
         if (check.status === "OUT_OF_RANGE") {
-          toast.error(`閮剖? ${chosen.id} ?冽??豢???箸?潸府蝡?????豢??函????);
+          toast.error(`設備 ${chosen.id} 在您所選期間未擺放於該站點。請重新選擇在站期間。`);
           return;
         }
         if (check.status === "PARTIAL") {
@@ -720,21 +720,21 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
     if (batchRunning) return;
     const targets = downloadDevices.filter(device => selectedDeviceIds.includes(device.selection_id!));
     if (!start || !end) {
-      toast.error("隢???湧?憪???蝯?????);
+      toast.error("請選擇完整開始時間與結束時間。");
       return;
     }
     const sIso = zoned(start);
     const eIso = zoned(end);
     if (sIso > eIso) {
-      toast.error("蝯???敹????????);
+      toast.error("結束時間必須晚於開始時間。");
       return;
     }
     if (!admin && new Date(eIso).getTime() - new Date(sIso).getTime() > 31 * 86400000) {
-      toast.error("?箇雁???踝?銝?祆??⊥甈∩?頛????航???31 憭押?蝮桃?交?蝭???);
+      toast.error("為維持效能，一般會員批次下載區間不可超過 31 天。請縮短日期範圍。");
       return;
     }
     if (!targets.length) {
-      toast.error("隢撠?訾??啣摮??身??);
+      toast.error("請至少勾選一台可存取的設備。");
       return;
     }
 
@@ -745,7 +745,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
     setBatchZipFilename("");
 
     const initialLogs = targets.map(d => ({
-      id: `${d.grant_lab_id || ""}嚗?{d.id} #${d.segment_id}`,
+      id: `${d.grant_lab_id || ""}：${d.id} #${d.segment_id}`,
       status: "waiting" as const,
       message: d.description || d.name || ""
     }));
@@ -753,15 +753,15 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
 
     const zip = new JSZip();
     let manifestText = "==================================================\r\n";
-    manifestText += "  ASLUNG 閮剖?鞈??寞活?臬皜?勗? / Batch Export Manifest\r\n";
+    manifestText += "  ASLUNG 設備資料批次匯出清單報告 / Batch Export Manifest\r\n";
     manifestText += "==================================================\r\n";
-    manifestText += `?臬?? / Exported at: ${localTime(new Date().toISOString())}\r\n`;
-    manifestText += `憿舐內?? / Display timezone: ${tz}\r\n`;
-    manifestText += `雿輻?董??/ User: ${state?.me.email} (${state?.me.name})\r\n`;
-    manifestText += `??豢閰Ｗ???/ Selected query period: ${start} 嚚?${end}\r\n`;
-    manifestText += `?臬?澆? / Format: ${format.toUpperCase()}\r\n`;
-    manifestText += `鞈?璅∪? / Data mode: ${calibrationMode}\r\n\r\n`;
-    manifestText += "閮剖??臬?敦 / Export details:\r\n";
+    manifestText += `匯出時間 / Exported at: ${localTime(new Date().toISOString())}\r\n`;
+    manifestText += `顯示時區 / Display timezone: ${tz}\r\n`;
+    manifestText += `使用者帳號 / User: ${state?.me.email} (${state?.me.name})\r\n`;
+    manifestText += `所選查詢區間 / Selected query period: ${start} ～ ${end}\r\n`;
+    manifestText += `匯出格式 / Format: ${format.toUpperCase()}\r\n`;
+    manifestText += `資料模式 / Data mode: ${calibrationMode}\r\n\r\n`;
+    manifestText += "設備匯出明細 / Export details:\r\n";
 
     let successCount = 0;
     let skippedCount = 0;
@@ -773,32 +773,32 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       const check = checkDeviceRange(dev, start, end);
       if (check.status === "OUT_OF_RANGE") {
         skippedCount++;
-        const msg = dev.tracking_ranges && dev.tracking_ranges.length > 0 ? "??豢???箸?潸府蝡?" : "?⊥???甈???;
+        const msg = dev.tracking_ranges && dev.tracking_ranges.length > 0 ? "所選期間未擺放於該站點" : "無有效授權紀錄";
         const englishReason=dev.tracking_ranges&&dev.tracking_ranges.length>0?'Device was not deployed at this site during the selected period':'No valid authorization record';
-        manifestText += `${i + 1}. ${dev.id} [${dev.grant_lab_id || "-"} / segment ${dev.segment_id}]: ?仿? / SKIPPED (${msg} / ${englishReason})\r\n`;
+        manifestText += `${i + 1}. ${dev.id} [${dev.grant_lab_id || "-"} / segment ${dev.segment_id}]: 略過 / SKIPPED (${msg} / ${englishReason})\r\n`;
         setBatchLogs(prev => prev.map((l, idx) => idx === i ? { ...l, status: "skipped", message: msg } : l));
       } else {
         const devStart = check.status === "PARTIAL" ? check.clippedStart : sIso;
         const devEnd = check.status === "PARTIAL" ? check.clippedEnd : eIso;
         const rangeDescription = (check.ranges || [{start:devStart,end:devEnd}])
-          .map(range => `${localTime(range.start)} ~ ${localTime(range.end)}`).join("嚗?);
+          .map(range => `${localTime(range.start)} ~ ${localTime(range.end)}`).join("；");
         try {
           const q = new URLSearchParams({ aslung_id: dev.id, segment_id: dev.segment_id!, start: devStart, end: devEnd, format: (format === "csv" || format === "csvzip") ? "csvzip" : "jsonzip", download: "1" });
           addCalibrationQuery(q);
           const res = await fetch("/api/data?" + q);
           if (!res.ok) {
-            let errMsg = `銝?憭望? (${res.status})`;
+            let errMsg = `下載失敗 (${res.status})`;
             try {
               const text = await res.text();
               const j = text ? JSON.parse(text) : {};
               if (j.error) errMsg = j.error;
             } catch {
-              errMsg = `${res.status} ${res.statusText || "隡箸??券隤?}`.trim();
+              errMsg = `${res.status} ${res.statusText || "伺服器錯誤"}`.trim();
             }
             if (res.status === 401) {
               setBatchRunning(false);
-              toast.error("?餃撌脤???憭望?嚗???餃蝟餌絞??);
-              throw new Error("?餃撌脤???);
+              toast.error("登入已過期或失效，請重新登入系統。");
+              throw new Error("登入已過期");
             }
             throw new Error(errMsg);
           }
@@ -807,27 +807,27 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
             const archive = await JSZip.loadAsync(await res.arrayBuffer());
             const entryExtension = (format === "csv" || format === "csvzip") ? ".csv" : ".json";
             const csvFile = Object.values(archive.files).find(file => !file.dir && file.name.endsWith(entryExtension));
-            if (!csvFile) throw new Error("隡箸??典?蝮格?蝻箏?鞈?瑼???);
+            if (!csvFile) throw new Error("伺服器壓縮檔缺少資料檔案。");
             content = await csvFile.async("string");
           } else content = await res.text();
           const lines = content.trim().split("\n");
           const recordCount = (format === "csv" || format === "csvzip") ? Math.max(0, lines.length - 1) : (JSON.parse(content).data?.length || 0);
           if (recordCount === 0 && (format === "csv" || format === "csvzip")) {
             skippedCount++;
-            manifestText += `${i + 1}. ${dev.id} [${dev.grant_lab_id || "-"} / segment ${dev.segment_id}]: ?仿? / SKIPPED (?????抒??豢? / No measurements in authorized intervals)\r\n`;
-            setBatchLogs(prev => prev.map((l, idx) => idx === i ? { ...l, status: "skipped", message: "甇斗???豢?" } : l));
+            manifestText += `${i + 1}. ${dev.id} [${dev.grant_lab_id || "-"} / segment ${dev.segment_id}]: 略過 / SKIPPED (有效期間內無回報數據 / No measurements in authorized intervals)\r\n`;
+            setBatchLogs(prev => prev.map((l, idx) => idx === i ? { ...l, status: "skipped", message: "此期間無數據" } : l));
           } else {
             successCount++;
             const fName = `${exportName(dev.id,devStart,devEnd,{segmentId:dev.segment_id})}.${(format === "csv" || format === "csvzip") ? "csv" : "json"}`;
             zip.file(fName, content);
-            manifestText += `${i + 1}. ${dev.id} [${dev.grant_lab_id || "-"} / segment ${dev.segment_id}]: ?? / SUCCESS (?臬蝑 / Rows: ${recordCount}; ???????/ Authorized intervals: ${rangeDescription}; 瑼? / File: ${fName})\r\n`;
+            manifestText += `${i + 1}. ${dev.id} [${dev.grant_lab_id || "-"} / segment ${dev.segment_id}]: 成功 / SUCCESS (匯出筆數 / Rows: ${recordCount}; 有效授權區間 / Authorized intervals: ${rangeDescription}; 檔案 / File: ${fName})\r\n`;
             setBatchLogs(prev => prev.map((l, idx) => idx === i ? { ...l, status: "success", count: recordCount, validRange: rangeDescription } : l));
           }
         } catch (e: any) {
           skippedCount++;
-          manifestText += `${i + 1}. ${dev.id} [${dev.grant_lab_id || "-"} / segment ${dev.segment_id}]: ?航炊 / ERROR (隡箸??刻???/ Server message: ${e.message})\r\n`;
+          manifestText += `${i + 1}. ${dev.id} [${dev.grant_lab_id || "-"} / segment ${dev.segment_id}]: 錯誤 / ERROR (伺服器訊息 / Server message: ${e.message})\r\n`;
           setBatchLogs(prev => prev.map((l, idx) => idx === i ? { ...l, status: "error", message: e.message } : l));
-          if (e.message.includes("?餃撌脤???)) {
+          if (e.message.includes("登入已過期")) {
             break;
           }
         }
@@ -835,20 +835,20 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       setBatchProgress(Math.round(((i + 1) / targets.length) * 100));
     }
 
-    manifestText += `\r\n蝮質? / Summary: ${successCount} ??畾菜???/ successful segments; ${skippedCount} ??畾萇??憭望? / skipped or failed segments.\r\n==================================================\r\n`;
-    manifestText += "\r\n鞈?璅∪??甇???牧??/ Data modes and calibration status\r\n";
-    manifestText += "raw嚗?憪潘?銝銵甇??/ Raw measurements; no calibration applied.\r\n";
-    manifestText += "both嚗?憪潘??單?閮?靽嚗??瑁??剝?皜?閬???/ Raw values plus coefficient-only calculation; six-rule cleaning is not applied.\r\n";
-    manifestText += "processed嚗??歇摰???????⊥迤??嚗M ???虜雿輻 *_final??/ Completed six-rule results; usually use *_final for PM analysis.\r\n\r\n";
-    manifestText += "NO_FACTOR嚗府閮剖?????皜祆??銝?拍?甇???賂??⊥?閮?閰脤??甇?潦隞??航隞?靽??/ No applicable calibration coefficient was found for this device, channel and measurement time. That channel cannot be calibrated; other channels may still have coefficients.\r\n";
-    manifestText += "?航??嚗?皞?臬?歇??府??瘝?靽??皜祆????其??賊?冽???蝞∠??⊥炎?乩?皞????/ Possible causes: source not imported or disabled, missing channel coefficients, or measurement time outside the coefficient period. Ask an administrator to check the source, channel and dates.\r\n";
-    manifestText += "???潔???瘝?靽?甇?潛?蝛綽?銝雿?0嚗?銝誑???澆??甇?潦?/ Raw values are preserved. Unavailable calibrated values remain blank, not zero, and are not replaced by raw values.\r\n";
-    manifestText += "CALIBRATED嚗蝝??貉?蝞???/ Coefficient calculation succeeded.\r\n";
-    manifestText += "INVALID_RAW嚗?憪潛撩瞍瘜圾??銝???詨潦?/ Raw input is missing, unparseable or non-finite.\r\n";
-    manifestText += "CONFLICT嚗??蝞?嚗ACTOR_CONFLICT嚗????嚗?蝑??詨???剁??芸??冽甇??/ Multiple coefficients match; calibration was not applied.\r\n";
-    manifestText += "INVALID_RESULT嚗??蝞?嚗NVALID_CALIBRATED嚗????嚗?蝞????舀???潦?/ Calculation produced a non-finite result.\r\n";
-    manifestText += "?剝?閬?????? _quality嚗?甈????賭???/ Six-rule processing reasons are recorded per channel in _quality.\r\n";
-    manifestText += "?臬???芾”蝷箸?獢????銝誨銵冽?蝑?瘥??????⊥迤?潦SV 蝛箇?SON null ??Ｕ?隞?” 0??/ Export success means a file was produced, not that every row or channel has valid calibrated data. Blank CSV cells, JSON null and displayed dashes do not mean zero.\r\n";
+    manifestText += `\r\n總計 / Summary: ${successCount} 個區段成功 / successful segments; ${skippedCount} 個區段略過或失敗 / skipped or failed segments.\r\n==================================================\r\n`;
+    manifestText += "\r\n資料模式與校正狀態說明 / Data modes and calibration status\r\n";
+    manifestText += "raw：原始值，不執行校正。 / Raw measurements; no calibration applied.\r\n";
+    manifestText += "both：原始值＋即時計算係數，不執行六項清理規則。 / Raw values plus coefficient-only calculation; six-rule cleaning is not applied.\r\n";
+    manifestText += "processed：讀取已完成的六項清理與校正成果，PM 分析通常使用 *_final。 / Completed six-rule results; usually use *_final for PM analysis.\r\n\r\n";
+    manifestText += "NO_FACTOR：該設備、通道與量測時間找不到適用的校正係數，無法計算該通道的校正值。其他通道可能仍有係數。 / No applicable calibration coefficient was found for this device, channel and measurement time. That channel cannot be calibrated; other channels may still have coefficients.\r\n";
+    manifestText += "可能原因：來源未匯入或已停用、該通道沒有係數、量測時間不在係數適用期間。請管理員檢查來源、通道及日期。 / Possible causes: source not imported or disabled, missing channel coefficients, or measurement time outside the coefficient period. Ask an administrator to check the source, channel and dates.\r\n";
+    manifestText += "原始值保留；沒有係數的校正值留空，不當作 0，也不以原始值冒充校正值。 / Raw values are preserved. Unavailable calibrated values remain blank, not zero, and are not replaced by raw values.\r\n";
+    manifestText += "CALIBRATED：單純係數計算成功。 / Coefficient calculation succeeded.\r\n";
+    manifestText += "INVALID_RAW：原始值缺漏、無法解析或不是有限數值。 / Raw input is missing, unparseable or non-finite.\r\n";
+    manifestText += "CONFLICT（即時計算）／FACTOR_CONFLICT（六項規則）：多筆係數同時適用，未套用校正。 / Multiple coefficients match; calibration was not applied.\r\n";
+    manifestText += "INVALID_RESULT（即時計算）／INVALID_CALIBRATED（六項規則）：計算結果不是有限數值。 / Calculation produced a non-finite result.\r\n";
+    manifestText += "六項規則的原因記錄在 _quality；各欄位狀態可能不同。 / Six-rule processing reasons are recorded per channel in _quality.\r\n";
+    manifestText += "匯出成功只表示檔案成功產生，不代表每筆或每個通道均有有效校正值。CSV 空白、JSON null 及畫面「—」不代表 0。 / Export success means a file was produced, not that every row or channel has valid calibrated data. Blank CSV cells, JSON null and displayed dashes do not mean zero.\r\n";
     zip.file("download_manifest.txt", manifestText);
 
     try {
@@ -864,13 +864,13 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
         a.href = blobUrl;
         a.download = zipName;
         a.click();
-        toast.success(`?寞活??摰?嚗歇銝? ${successCount} ?啗身???);
+        toast.success(`批次打包完成！已下載 ${successCount} 台設備資料。`);
       } else {
-        toast.warning("??詨??閮剖??⊿?皜砍??望??撌脩?箸??桀??);
+        toast.warning("所選區間內設備無量測回報數據，已產出清單報告。");
       }
     } catch (e: any) {
       setBatchRunning(false);
-      toast.error("ZIP 撠?憭望?嚗? + e.message);
+      toast.error("ZIP 封裝失敗：" + e.message);
     }
   }
 
@@ -882,7 +882,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       addCalibrationQuery(q);
       const r = await fetch("/api/data?" + q);
       if (!r.ok) {
-        let errMsg = `銝?憭望? (${r.status})`;
+        let errMsg = `下載失敗 (${r.status})`;
         try {
           const text = await r.text();
           const j = text ? JSON.parse(text) : {};
@@ -896,41 +896,41 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       a.download = exportName(p.id,p.start,p.end)+".zip";
       a.click();
       setTimeout(() => URL.revokeObjectURL(href), 1000);
-      toast.success("銝?摰?");
+      toast.success("下載完成");
     } catch (e: any) {
       toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
- useEffect(()=>{if(resourceOnly(state?.me))return;const context=(document as any).modelContext;if(!context?.registerTool)return;const lifecycle=new AbortController();void Promise.resolve(context.registerTool({name:"query_aslung_data",title:"?亥岷 ASLUNG ?葫鞈?",description:"靘?甈身?? UTC ???亥岷銝??皜祈???銝行?圈??Ｙ???,inputSchema:{type:"object",properties:{aslung_id:{type:"string"},start:{type:"string"},end:{type:"string"}},required:["aslung_id","start","end"],additionalProperties:false},annotations:{readOnlyHint:true,untrustedContentHint:true},execute:async(input:any)=>{if(!input||typeof input.aslung_id!=="string"||!Number.isFinite(Date.parse(input.start))||!Number.isFinite(Date.parse(input.end))||Date.parse(input.start)>Date.parse(input.end))throw new Error("?⊥??亥岷?");if(!devices.some(d=>d.id===input.aslung_id))throw new Error("?芣?甈?閮剖?");setSection("data");setId(input.aslung_id);const local=(v:string)=>formatInTimeZone(new Date(v), tz, "yyyy-MM-dd'T'HH:mm");setStart(local(input.start));setEnd(local(input.end));return query({id:input.aslung_id,start:new Date(input.start).toISOString(),end:new Date(input.end).toISOString()});}},{signal:lifecycle.signal})).catch(()=>{});return()=>lifecycle.abort();},[devices,state?.me.role]);
+ useEffect(()=>{if(resourceOnly(state?.me))return;const context=(document as any).modelContext;if(!context?.registerTool)return;const lifecycle=new AbortController();void Promise.resolve(context.registerTool({name:"query_aslung_data",title:"查詢 ASLUNG 量測資料",description:"依授權設備與 UTC 期間查詢一頁量測資料，並更新頁面結果。",inputSchema:{type:"object",properties:{aslung_id:{type:"string"},start:{type:"string"},end:{type:"string"}},required:["aslung_id","start","end"],additionalProperties:false},annotations:{readOnlyHint:true,untrustedContentHint:true},execute:async(input:any)=>{if(!input||typeof input.aslung_id!=="string"||!Number.isFinite(Date.parse(input.start))||!Number.isFinite(Date.parse(input.end))||Date.parse(input.start)>Date.parse(input.end))throw new Error("無效查詢參數");if(!devices.some(d=>d.id===input.aslung_id))throw new Error("未授權的設備");setSection("data");setId(input.aslung_id);const local=(v:string)=>formatInTimeZone(new Date(v), tz, "yyyy-MM-dd'T'HH:mm");setStart(local(input.start));setEnd(local(input.end));return query({id:input.aslung_id,start:new Date(input.start).toISOString(),end:new Date(input.end).toISOString()});}},{signal:lifecycle.signal})).catch(()=>{});return()=>lifecycle.abort();},[devices,state?.me.role]);
  const labels: Record<string, string> = {
-  "feature-access":isEn?"Feature access":"?摮?閮剖?","access-denied":isEn?"No available features":"撠?舐?",
-  realtime: isEn ? "Realtime Status" : "?單?蝺????,
-  data: isEn ? "Data Query" : "鞈??亥岷",
-  devices: isEn ? "Devices" : "ASLUNG ID 蝞∠?",
-  archives:isEn?"Archived data management":"撠?鞈?蝞∠?",
-  "candidate-sync":isEn?"EC2 Sync Status":"EC2 ?郊???,
-  homepage:isEn?"Homepage settings":"擐?閮剖?",
-  activity:isEn?"Usage records":"雿輻蝝??,
-  waf:isEn?"WAF detection records":"WAF ?菜葫蝝??,
-  members: isEn ? "Members" : "?蝞∠?",
-  permissions: isEn ? "Permissions" : "鞈???",
-  locations: isEn ? "Device Tracking" : "閮剖?餈質馱",
-  labs: isEn ? "Sites & Labs" : "?圈?摨?(Lab ID)",
-  maintainers: isEn ? "Maintainers" : "蝬剛風鈭箏?",
-  alerts: isEn ? "Device disconnection notifications" : "閮剖??瑞??",
+  "feature-access":isEn?"Feature access":"功能存取設定","access-denied":isEn?"No available features":"尚無可用功能",
+  realtime: isEn ? "Realtime Status" : "即時線上狀態",
+  data: isEn ? "Data Query" : "資料查詢",
+  devices: isEn ? "Devices" : "ASLUNG ID 管理",
+  archives:isEn?"Archived data management":"封存資料管理",
+  "candidate-sync":isEn?"EC2 Sync Status":"EC2 同步狀態",
+  homepage:isEn?"Homepage settings":"首頁設定",
+  activity:isEn?"Usage records":"使用紀錄",
+  waf:isEn?"WAF detection records":"WAF 偵測紀錄",
+  members: isEn ? "Members" : "會員管理",
+  permissions: isEn ? "Permissions" : "資料授權",
+  locations: isEn ? "Device Tracking" : "設備追蹤",
+  labs: isEn ? "Sites & Labs" : "地點庫 (Lab ID)",
+  maintainers: isEn ? "Maintainers" : "維護人員名單",
+  alerts: isEn ? "Device disconnection notifications" : "設備斷線通知",
   hobo: "LI-COR / HOBO",
-  garmin:isEn?"Garmin watch data":"Garmin ?鞈?",
-  personal:isEn?"My devices and calibration":"??閮剖??甇?,
-  calibration: isEn ? "Calibration" : "?⊥迤蝞∠?",
-  maintenance: isEn ? "Maintenance" : "蝬凋耨靽?",
-  files: isEn ? "Files" : "瑼?撠?",
-  news: isEn ? "Latest news" : "??唳???,
-  articles: isEn ? "Articles" : "??撠?",
-  connection: isEn ? "Data Integration" : "鞈?銝脫"
+  garmin:isEn?"Garmin watch data":"Garmin 手錶資料",
+  personal:isEn?"My devices and calibration":"我的設備與校正",
+  calibration: isEn ? "Calibration" : "校正管理",
+  maintenance: isEn ? "Maintenance" : "維修保養",
+  files: isEn ? "Files" : "檔案專區",
+  news: isEn ? "Latest news" : "最新消息",
+  articles: isEn ? "Articles" : "文章專區",
+  connection: isEn ? "Data Integration" : "資料串接"
  };
- const nav=[{id:"waf",name:labels.waf,icon:ShieldCheck},{id:"archives",name:labels.archives,icon:Database},{id:"candidate-sync",name:labels["candidate-sync"],icon:RefreshCw},{id:"feature-access",name:labels["feature-access"],icon:ShieldCheck},{id:"homepage",name:labels.homepage,icon:ShieldCheck},{id:"personal",name:isEn?"My devices and calibration":"??閮剖??甇?,icon:UserCheck},{id:"news",name:isEn?"Latest news":"??唳???,icon:BellRing},{id:"articles",name:isEn?"Articles":"??撠?",icon:FileText},{id:"realtime",name:labels.realtime,icon:RadioTower},{id:"data",name:labels.data,icon:Activity},{id:"devices",name:labels.devices,icon:Database},{id:"maintenance",name:labels.maintenance,icon:Wrench},{id:"calibration",name:labels.calibration,icon:FileSpreadsheet},{id:"garmin",name:labels.garmin,icon:Activity},{id:"hobo",name:"LI-COR / HOBO",icon:CloudDownload},{id:"activity",name:labels.activity,icon:FileText},{id:"members",name:labels.members,icon:Users},{id:"permissions",name:labels.permissions,icon:ShieldCheck},{id:"locations",name:labels.locations,icon:MapPin},{id:"labs",name:labels.labs,icon:Building2},{id:"maintainers",name:labels.maintainers,icon:UserCheck},{id:"alerts",name:labels.alerts,icon:BellRing},{id:"files",name:labels.files,icon:FolderDown},{id:"connection",name:labels.connection,icon:Code2}];
+ const nav=[{id:"waf",name:labels.waf,icon:ShieldCheck},{id:"archives",name:labels.archives,icon:Database},{id:"candidate-sync",name:labels["candidate-sync"],icon:RefreshCw},{id:"feature-access",name:labels["feature-access"],icon:ShieldCheck},{id:"homepage",name:labels.homepage,icon:ShieldCheck},{id:"personal",name:isEn?"My devices and calibration":"我的設備與校正",icon:UserCheck},{id:"news",name:isEn?"Latest news":"最新消息",icon:BellRing},{id:"articles",name:isEn?"Articles":"文章專區",icon:FileText},{id:"realtime",name:labels.realtime,icon:RadioTower},{id:"data",name:labels.data,icon:Activity},{id:"devices",name:labels.devices,icon:Database},{id:"maintenance",name:labels.maintenance,icon:Wrench},{id:"calibration",name:labels.calibration,icon:FileSpreadsheet},{id:"garmin",name:labels.garmin,icon:Activity},{id:"hobo",name:"LI-COR / HOBO",icon:CloudDownload},{id:"activity",name:labels.activity,icon:FileText},{id:"members",name:labels.members,icon:Users},{id:"permissions",name:labels.permissions,icon:ShieldCheck},{id:"locations",name:labels.locations,icon:MapPin},{id:"labs",name:labels.labs,icon:Building2},{id:"maintainers",name:labels.maintainers,icon:UserCheck},{id:"alerts",name:labels.alerts,icon:BellRing},{id:"files",name:labels.files,icon:FolderDown},{id:"connection",name:labels.connection,icon:Code2}];
  const chosen=downloadDevices.find(d=>d.selection_id===id); let columns=Array.from(new Set((page?.data??[]).flatMap(Object.keys)));if(columns.includes("timestamp"))columns=["timestamp",...columns.filter(c=>c!=="timestamp")];
  
  const parseAndImportCsv = async (text: string) => {
@@ -951,11 +951,11 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       }
     }
     if (!devicesToImport.length) {
-      toast.error("?曆??唳???閮剖?鞈?");
+      toast.error("找不到有效的設備資料");
     } else {
-      if (confirm(`蝣箏?閬??${devicesToImport.length} 蝑身??嚗)) {
+      if (confirm(`確定要匯入 ${devicesToImport.length} 筆設備嗎？`)) {
         await mutate({ action: "deviceImport", devices: devicesToImport });
-        toast.success(`???臬 ${devicesToImport.length} 蝑身?);
+        toast.success(`成功匯入 ${devicesToImport.length} 筆設備`);
         setModal("");
       }
     }
@@ -972,7 +972,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
           let targetId = text.trim(); try { if (targetId.startsWith("http://") || targetId.startsWith("https://")) { const u = new URL(targetId); const pId = u.searchParams.get("id") || u.searchParams.get("device") || u.searchParams.get("aslung_id"); if (pId) targetId = pId; } } catch {} setSearch(targetId); setId(targetId);
           setSection("devices");
           setModal("");
-          toast.success("????嚗? + text);
+          toast.success("掃描成功：" + text);
         }, () => {});
       });
       return () => {
@@ -988,7 +988,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
     const text = await file.text();
     await parseAndImportCsv(text);
   } catch (err) {
-    toast.error("霈??獢仃??);
+    toast.error("讀取檔案失敗");
   } finally {
     e.target.value = "";
   }
@@ -1006,7 +1006,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       const text = await file.text();
       await parseAndImportLocationCsv(text, true);
     } catch (err: any) {
-      toast.error("霈??獢仃??" + err.message);
+      toast.error("讀取檔案失敗：" + err.message);
     } finally {
       e.target.value = "";
     }
@@ -1014,19 +1014,19 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
 
 
  return <MaintainerNamesProvider maintainers={maintainers} isEnglish={isEn}><WorkspaceSidebarProvider account={state?.me.email}><Toaster richColors position="top-center"/>
- {signedIn && <Sidebar className="nav-rail"><SidebarResizer /><SidebarHeader className="brand workspace-brand"><div className="brand-mark"><Activity size={24}/></div><div className="site-brand-title"><strong>{isEn?"Environmental Observation":"?啣?閫皜砍像??}</strong><span>{isEn?"DATA HUB":"Environmental Observation Data Hub"}</span></div></SidebarHeader><SidebarContent id="workspace-navigation"><WorkspaceNavigation items={nav.filter(n=>state && state.featureAccess?.[n.id]!==false && (resourceOnly(state.me)?RESOURCE_SECTIONS.includes(n.id):(admin || (n.id==="devices"&&state.me.role==="device_manager") || (n.id==="calibration"&&canManageCalibration(state.me)) || (n.id==="personal"&&state.me.role==="member") || ["news","articles","realtime","data","files","connection","garmin"].includes(n.id) || ((n.id==="alerts" && isMaintainer)||(n.id==="maintenance" && maintenanceAccess && canWriteMaintenance(state.me))))))} section={section} account={state?.me.email} isEnglish={isEn} onSelect={id=>{setSection(id);setSearch("");}}/><div className="px-4 py-2 lg:hidden"><div className="text-[11px] text-slate-400 mb-1.5 flex items-center gap-1"><Clock size={12}/> ??閮剖? (Timezone)</div><Select value={tz} onValueChange={v => { setTz(v); localStorage.setItem("aslung_tz", v); }}><SelectTrigger className="w-full h-8 text-xs bg-slate-800 text-slate-200 border-slate-700"><SelectValue/></SelectTrigger><SelectContent>{allTimeZones.map(t => <SelectItem key={t.tz} value={t.tz}>{t.label}</SelectItem>)}</SelectContent></Select></div><div className="rail-note"><LockKeyhole size={18}/><strong>靘??⊥?甈???/strong><p>閮剖??????蝞∠??⊥?摰?/p></div></SidebarContent><SidebarFooter className="rail-footer"><div className="avatar">{state?.me.name?.slice(0,1)??"A"}</div><div className="identity"><strong>{state?.me.name??"?啣?閫皜砍像??}</strong><span>{state?roleLabel(state.me.role,isEn):"隢?亙?雿輻"}</span>{signedIn&&<button className="block text-xs underline mt-1" onClick={()=>setModal("password")}>霈撖Ⅳ</button>}{signedIn&&<button className="block text-xs underline mt-1" onClick={()=>setModal("profile")}>{isEn?"My collaboration profile":"????鞈?"}</button>}{signedIn&&!resourceOnly(state?.me)&&<button className="block text-xs underline mt-1" onClick={()=>setModal("alertEmailPreference")}>{isEn?"Disconnection notification settings":"?瑞???嗡縑閮剖?"}</button>}</div>{signedIn&&<Button variant="ghost" size="icon" aria-label="?餃" onClick={async()=>{try{await request("/api/auth/logout",{method:"POST"});window.location.assign("/login")}catch(e){toast.error((e as Error).message)}}}><LogOut size={17}/></Button>}</SidebarFooter></Sidebar>}
- <main className="workspace">{signedIn && <header className="topbar"><div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1"><SidebarVisibilityButton isEnglish={isEn}/><span className="breadcrumb min-w-0 truncate whitespace-nowrap"><span className="hidden sm:inline">撌乩?蝛粹? <span>/</span> </span><strong>{labels[section]}</strong></span></div><div className="top-meta flex items-center gap-2 sm:gap-3 shrink-0"><div className="hidden sm:flex"><FontSizeAdjuster /></div><LanguageSwitcher /><div className="hidden lg:flex timezone"><Select value={tz} onValueChange={v => { setTz(v); localStorage.setItem("aslung_tz", v); }}><SelectTrigger className="w-56 h-8 text-xs bg-white/50 border-slate-200"><SelectValue/></SelectTrigger><SelectContent>{allTimeZones.map(t => <SelectItem key={t.tz} value={t.tz}>{t.label}</SelectItem>)}</SelectContent></Select></div></div></header>}
-  <div className="main-inner"><div className="page-heading"><div><p className="eyebrow">{isEn?"Environmental Observation Data Hub":"?啣?閫皜祈??像??}</p><h1>{labels[section]}</h1><p className="subheading">{{garmin:isEn?"Connect Garmin accounts, manage keys and query imported health and activity data.":"??啣??芸楛??Garmin ???嚗????郊?閰Ｚ?銝??亙熒?暑????,waf:isEn?"Review WAF protection modes, blocked requests and sanitized detection events.":"蝣箄? WAF ?脰風璅∪?嚗閰ａ????撌脤?瞈曄??菜葫????,archives:isEn?"Find archives by device and date, reconcile monthly data, backfill and clean up.":"靘身???交?蝞∠?撠?????朣??喳皜砍??桀嚗???扎?,"candidate-sync":isEn?"Monitor live EC2 to VMware MySQL incremental sync progress and lag.":"?單?閫??AWS EC2 ??VMware ?鞈?摨怎?憓??郊?脣漲?偌雿?撱園???,homepage:isEn?"Edit public homepage content, section names and visibility.":"蝺刻摩?祇?擐???憛?蝔晞葉?望??批捆?＊蝷箇???,activity:isEn?"Review sign-ins, visits and important operations.":"?亥岷?餃?汗??閬?雿???,news:isEn?"Website announcements and updates.":"蝬脩??砍????啣???,articles:isEn?"Articles and shared knowledge.":"?弦???霅?鈭怒?,realtime:"瑼Ｚ????甈身???敺??梁????詨潦?,data:"?豢?閮剖??????亥岷銝虫?頛?????葫鞈???,personal:isEn?"Bind your own devices and manage private calibration parameters.":"?唾??犖閮剖?蝬??恣??撅祆甇??皞?甇瑕???,devices:"?葉?閮剖???蝵脰?鞎痊鈭綽????寞活???風蝔蕭頩斗撣貊??,members:"蝞∠??舐?亙極雿征???撣唾???,maintenance:"餈質馱瘥閮剖??雁靽柴?擗甇????甇瑞???,calibration:"蝞∠?憭?Google ?⊥迤銵典靘????亙?甇乓?冽???????,hobo:"?臬 HOBO ?葫?券?皜祈?????甇伐?銝虫?閮剖???閰Ｘ?銝???,permissions:"??瘥???臬???閮剖???????,locations:"餈質馱閮剖????喳?撖阡?摰斗?????曆?蝵格風?脩???,labs:"蝞∠?撖阡?摰扎?憭?暺??皜砍暺??箸鞈??漣璅?,maintainers:"蝞∠???刻?鞎砌犖?雁霅瑚犖?∟蝯∩縑蝞梧??舀 Google 閰衣?銵典?甇乓?,alerts:admin?"?芾?摰?瑼Ｘ閮剖?????嗉身?蝺???瑼餅??芸??潮靽∠策蝬剛風??:"瑼Ｚ?鋡急?甈??冽??恣閮剖??????????瑞???亥???,files:isEn?"Organize folders and member groups with separate permissions and validity periods.":"??鞈?憭整??∠黎蝯?????嚗??亦恣?炎閬?頛恣????甈???,connection:isEn ? "Connect to AWS EC2 data source, query JSON API, and view complete documentation." : "?? JSON 鈭斗?鞈?嚗? AWS EC2 ?葫鞈?靘????渡? API 雿輻????}[section]}</p></div>{signedIn&&state&&<Button variant="outline" disabled={loading} onClick={()=>void load()}><RefreshCw size={15} className={loading?"animate-spin":""}/>??渡?</Button>}</div>
- {!signedIn?<section className="panel welcome"><div className="welcome-icon"><ShieldCheck size={38}/></div><p className="eyebrow">摰鞈?摮?</p><h2>?餃?函? ASLUNG 撌乩?蝛粹?</h2><p>雿輻 Email ??蝣潛?伐??亦??函?閮剖?????甈?br/>蝞∠??∪撱箇? ASLUNG ID?????∟???鞈?????/p><Button asChild size="lg"><a href={signInUrl} target="_top">雿輻 Email ?餃</a></Button><div className="welcome-foot"><LockKeyhole size={14}/>撣唾??梁恣?撱箇?嚗?雿輻?函? Email ??蝣潛?乓?/div></section>:error?<section className="panel"><Blank title="?⊥???撌乩?蝛粹?" description={error} icon={LockKeyhole}/><div className="text-center pb-8"><Button onClick={()=>void load()}>?岫</Button></div></section>:(!state||state.scope!==dataScope)?<div className="panel p-8 space-y-5"><Skeleton className="h-9 w-48"/><Skeleton className="h-32 w-full"/></div>:section==="access-denied"||state.featureAccess?.[section]===false?<section className="panel"><Blank title="撠?舐?" description="甇文董?????脣???踝?隢蝯∠恣?閮剖?摮?甈??? icon={LockKeyhole}/></section>:<>
- {!["waf","archives","candidate-sync","feature-access","news","articles","files","devices","maintenance","calibration","hobo","connection","activity","homepage"].includes(section)&&<div className="stats"><div><span>{admin?"?臬??身??:"?臬????恣閮剖?"}</span><strong>{(admin?(state?.summary?.devices??devices.length):devices.length).toString().padStart(2,"0")}</strong><Database/></div><div><span>{admin?"???":"撣唾?甈?"}</span><strong>{admin?(state?.summary?.members??members.filter(m=>m.active&&m.role==="member").length).toString().padStart(2,"0"):"?"}</strong><Users/></div><div><span>{admin?"鞈???":"????"}</span><strong>{admin?(state?.summary?.grants??grants.length).toString().padStart(2,"0"):"靘身?身摰?}</strong><ShieldCheck/></div><div><span>蝬脩??赤甈⊥</span><strong className="source-stat" title={`蝝航??赤嚗?{state?.siteStats?.totalVisits ?? 0} 甈∴?隞嚗?{state?.siteStats?.todayVisits ?? 0} 甈︶}>{(state?.siteStats?.totalVisits ?? 0).toLocaleString()} <span className="text-xs font-normal text-slate-500">甈?/span></strong><span className="status ok" title="隞?赤鈭箸活">隞 {state?.siteStats?.todayVisits ?? 0} 甈?/span></div></div>
+ {signedIn && <Sidebar className="nav-rail"><SidebarResizer /><SidebarHeader className="brand workspace-brand"><div className="brand-mark"><Activity size={24}/></div><div className="site-brand-title"><strong>{isEn?"Environmental Observation":"環境觀測平台"}</strong><span>{isEn?"DATA HUB":"Environmental Observation Data Hub"}</span></div></SidebarHeader><SidebarContent id="workspace-navigation"><WorkspaceNavigation items={nav.filter(n=>state && state.featureAccess?.[n.id]!==false && (resourceOnly(state.me)?RESOURCE_SECTIONS.includes(n.id):(admin || (n.id==="devices"&&state.me.role==="device_manager") || (n.id==="calibration"&&canManageCalibration(state.me)) || (n.id==="personal"&&state.me.role==="member") || ["news","articles","realtime","data","files","connection","garmin"].includes(n.id) || ((n.id==="alerts" && isMaintainer)||(n.id==="maintenance" && maintenanceAccess && canWriteMaintenance(state.me))))))} section={section} account={state?.me.email} isEnglish={isEn} onSelect={id=>{setSection(id);setSearch("");}}/><div className="px-4 py-2 lg:hidden"><div className="text-[11px] text-slate-400 mb-1.5 flex items-center gap-1"><Clock size={12}/> 時區設定 (Timezone)</div><Select value={tz} onValueChange={v => { setTz(v); localStorage.setItem("aslung_tz", v); }}><SelectTrigger className="w-full h-8 text-xs bg-slate-800 text-slate-200 border-slate-700"><SelectValue/></SelectTrigger><SelectContent>{allTimeZones.map(t => <SelectItem key={t.tz} value={t.tz}>{t.label}</SelectItem>)}</SelectContent></Select></div><div className="rail-note"><LockKeyhole size={18}/><strong>依會員授權存取</strong><p>設備與資料期間由管理員指定。</p></div></SidebarContent><SidebarFooter className="rail-footer"><div className="avatar">{state?.me.name?.slice(0,1)??"A"}</div><div className="identity"><strong>{state?.me.name??"環境觀測平台"}</strong><span>{state?roleLabel(state.me.role,isEn):"請登入後使用"}</span>{signedIn&&<button className="block text-xs underline mt-1" onClick={()=>setModal("password")}>變更密碼</button>}{signedIn&&<button className="block text-xs underline mt-1" onClick={()=>setModal("profile")}>{isEn?"My collaboration profile":"我的合作資料"}</button>}{signedIn&&!resourceOnly(state?.me)&&<button className="block text-xs underline mt-1" onClick={()=>setModal("alertEmailPreference")}>{isEn?"Disconnection notification settings":"斷線通知收信設定"}</button>}</div>{signedIn&&<Button variant="ghost" size="icon" aria-label="登出" onClick={async()=>{try{await request("/api/auth/logout",{method:"POST"});window.location.assign("/login")}catch(e){toast.error((e as Error).message)}}}><LogOut size={17}/></Button>}</SidebarFooter></Sidebar>}
+ <main className="workspace">{signedIn && <header className="topbar"><div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1"><SidebarVisibilityButton isEnglish={isEn}/><span className="breadcrumb min-w-0 truncate whitespace-nowrap"><span className="hidden sm:inline">工作空間 <span>/</span> </span><strong>{labels[section]}</strong></span></div><div className="top-meta flex items-center gap-2 sm:gap-3 shrink-0"><div className="hidden sm:flex"><FontSizeAdjuster /></div><LanguageSwitcher /><div className="hidden lg:flex timezone"><Select value={tz} onValueChange={v => { setTz(v); localStorage.setItem("aslung_tz", v); }}><SelectTrigger className="w-56 h-8 text-xs bg-white/50 border-slate-200"><SelectValue/></SelectTrigger><SelectContent>{allTimeZones.map(t => <SelectItem key={t.tz} value={t.tz}>{t.label}</SelectItem>)}</SelectContent></Select></div></div></header>}
+  <div className="main-inner"><div className="page-heading"><div><p className="eyebrow">{isEn?"Environmental Observation Data Hub":"環境觀測資料平台"}</p><h1>{labels[section]}</h1><p className="subheading">{{garmin:isEn?"Connect Garmin accounts, manage keys and query imported health and activity data.":"會員新增自己的 Garmin 連線，依授權同步、查詢與下載健康及活動資料。",waf:isEn?"Review WAF protection modes, blocked requests and sanitized detection events.":"確認 WAF 防護模式，查詢阻擋結果與已過濾的偵測摘要。",archives:isEn?"Find archives by device and date, reconcile monthly data, backfill and clean up.":"依設備與日期管理封存、每月補齊、補傳偵測及單台／批量清除。","candidate-sync":isEn?"Monitor live EC2 to VMware MySQL incremental sync progress and lag.":"即時觀看 AWS EC2 至 VMware 候選資料庫的增量同步進度、水位與延遲狀態。",homepage:isEn?"Edit public homepage content, section names and visibility.":"編輯公開首頁的區塊名稱、中英文內容與顯示狀態。",activity:isEn?"Review sign-ins, visits and important operations.":"查詢登入、瀏覽與重要操作紀錄。",news:isEn?"Website announcements and updates.":"網站公告與最新動態。",articles:isEn?"Articles and shared knowledge.":"研究文章與知識分享。",realtime:"檢視所有授權設備的最後回報狀態與數值。",data:"選擇設備與期間，查詢並下載您有權限的量測資料。",personal:isEn?"Bind your own devices and manage private calibration parameters.":"申請個人設備綁定、管理專屬校正來源與歷史版本。",devices:"集中掌握設備狀態、部署與負責人，透過批次操作與歷程追蹤日常異動。",members:"管理可登入工作空間的會員帳號。",maintenance:"追蹤每台設備的維修、保養、校正與處理歷程。",calibration:"管理多個 Google 校正表單來源、每日同步、適用期間與參數版本。",hobo:"匯入 HOBO 感測器量測資料、定期同步，並依設備與日期查詢或下載。",permissions:"指定每位會員可存取的設備與資料期間。",locations:"追蹤設備分配至各實驗室或國外的擺放位置歷史紀錄。",labs:"管理實驗室、國外站點與各監測地點的基本資料與座標。",maintainers:"管理儀器負責人與維護人員聯絡信箱，支援 Google 試算表同步。",alerts:admin?"自訂定時檢查設備狀態，當設備斷線超過門檻時自動發送通知信給維護者。":"檢視被授權及您所列管設備的連線監控狀態與斷線通知日誌。",files:isEn?"Organize folders and member groups with separate permissions and validity periods.":"透過資料夾、會員群組與有效期間，分別管理檢視、下載、管理及授權權限。",connection:isEn ? "Connect to AWS EC2 data source, query JSON API, and view complete documentation." : "透過 JSON 交換資料，連接 AWS EC2 量測資料來源與完整的 API 使用指南。"}[section]}</p></div>{signedIn&&state&&<Button variant="outline" disabled={loading} onClick={()=>void load()}><RefreshCw size={15} className={loading?"animate-spin":""}/>重新整理</Button>}</div>
+ {!signedIn?<section className="panel welcome"><div className="welcome-icon"><ShieldCheck size={38}/></div><p className="eyebrow">安全資料存取</p><h2>登入您的 ASLUNG 工作空間</h2><p>使用 Email 與密碼登入，查看您的設備與資料授權。<br/>管理員可建立 ASLUNG ID、開通會員與指定資料期間。</p><Button asChild size="lg"><a href={signInUrl} target="_top">使用 Email 登入</a></Button><div className="welcome-foot"><LockKeyhole size={14}/>帳號由管理員建立；請使用您的 Email 與密碼登入。</div></section>:error?<section className="panel"><Blank title="無法開啟工作空間" description={error} icon={LockKeyhole}/><div className="text-center pb-8"><Button onClick={()=>void load()}>重試</Button></div></section>:(!state||state.scope!==dataScope)?<div className="panel p-8 space-y-5"><Skeleton className="h-9 w-48"/><Skeleton className="h-32 w-full"/></div>:section==="access-denied"||state.featureAccess?.[section]===false?<section className="panel"><Blank title="尚無可用功能" description="此帳號目前沒有可進入的功能，請聯絡管理員設定存取權限。" icon={LockKeyhole}/></section>:<>
+ {!["waf","archives","candidate-sync","feature-access","news","articles","files","devices","maintenance","calibration","hobo","connection","activity","homepage"].includes(section)&&<div className="stats"><div><span>{admin?"可存取設備":"可存取與列管設備"}</span><strong>{(admin?(state?.summary?.devices??devices.length):devices.length).toString().padStart(2,"0")}</strong><Database/></div><div><span>{admin?"有效會員":"帳號權限"}</span><strong>{admin?(state?.summary?.members??members.filter(m=>m.active&&m.role==="member").length).toString().padStart(2,"0"):"會員"}</strong><Users/></div><div><span>{admin?"資料授權":"授權期間"}</span><strong>{admin?(state?.summary?.grants??grants.length).toString().padStart(2,"0"):"依設備設定"}</strong><ShieldCheck/></div><div><span>網站造訪次數</span><strong className="source-stat" title={`累計造訪：${state?.siteStats?.totalVisits ?? 0} 次，今日：${state?.siteStats?.todayVisits ?? 0} 次`}>{(state?.siteStats?.totalVisits ?? 0).toLocaleString()} <span className="text-xs font-normal text-slate-500">次</span></strong><span className="status ok" title="今日造訪人次">今日 {state?.siteStats?.todayVisits ?? 0} 次</span></div></div>
 }
  {(["news","articles"].includes(section))&&<PostsView key={section} api={request} kind={section==="news"?"news":"article"} admin={admin} timezone={tz} isEnglish={isEn}/>}
- {section==="realtime"&&<>{admin&&<RealtimeCacheSettings seconds={alertSettings?.realtime_cache_secs??120} busy={busy} onSave={seconds=>mutate({action:"realtimeCacheUpdate",seconds})}/>}<MyMaintainedDevices key={state?.me.email} api={request} isEnglish={isEn} formatTime={localTime} onConfigure={admin?()=>setSection("members"):undefined}/>{admin&&<RealtimeDiscovery api={request} formatTime={localTime} registeredIds={devices.map(d=>d.id)} onRegister={id=>{setEditDevice(null);setLiveQrId(id);setModal("device");}} onResults={rows=>{setRealtimeSearch("");discoveredDeviceIds.current=rows.map(r=>String(r.aslung_id));const knownIds=new Set(devices.map(d=>d.id));setRealtimeData(previous=>previous?previous.filter(r=>knownIds.has(r.aslung_id)):null);setDiscoveredRealtime(rows);}}/>}<p className="mb-3 text-xs text-slate-500">?＊蝷箇??亦??身???芷蝵脖?頞?銝撟湔??身??憿舐內?combinedRealtime.length>visibleRealtime.length?` ?祆活撌脤??${combinedRealtime.length-visibleRealtime.length} ?啜:""}</p><section className="panel results">{calibrationMode==="both"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Raw values are preserved. *_calibrated columns contain calibrated values; status and version columns show how each value was processed. NO_FACTOR means no applicable coefficient. Exactly at the breakpoint uses segment 2. Negative results are preserved.":"???潔???霈?*_calibrated ?箸甇?潘??阡??????O_FACTOR 銵函內瘝??拍靽嚗??澆?畾菟??∠洵鈭挾???潔???銝?飛?嗚?}</p>}<div className="results-heading"><div><h2>閮剖??單?蝺????/h2><p className="flex items-center gap-2"><span>憿舐內??閮剖????唬?蝑?皜祉???{realtimeInterval > 0 ? `瘥?${formatRealtimeInterval(realtimeInterval)}?芸??湔` : "撌脫????}嚗?/span>{realtimeRefreshedAt && <span className="text-[11px] text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded font-mono">?敺?堆?{formatInTimeZone(realtimeRefreshedAt, tz, "HH:mm:ss")}</span>}</p></div><div className="flex gap-2 items-center flex-wrap"><Input placeholder="?? ID ??蝵? className="w-44 bg-white h-9 text-xs" value={realtimeSearch} onChange={e=>setRealtimeSearch(e.target.value)} /><div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-2.5 h-9 rounded-md text-xs text-slate-600"><Clock size={13} className="text-slate-500 shrink-0" /><span className="whitespace-nowrap">{admin ? "?身?湔??嚗? : "?湔?餌?嚗?}</span><select value={realtimeInterval} className="bg-transparent font-medium text-slate-800 outline-none cursor-pointer pr-1" aria-label={admin ? "?身?湔??" : "?犖?湔?餌?"} title={admin ? "靽格?函??身?湔??" : "?芸蔣?踵迨撣唾??冽?汗?函??恍"} disabled={busy || !state} onChange={e => { void updateRealtimeInterval(Number(e.target.value)); }}>{(admin ? ADMIN_REALTIME_INTERVALS : MEMBER_REALTIME_INTERVALS).map(seconds => <option key={seconds} value={seconds}>瘥?{formatRealtimeInterval(seconds)}</option>)}<option value="0">?怠??芸??湔</option></select></div><Button variant="outline" size="sm" className="h-9" disabled={realtimeLoading} onClick={() => { void fetchRealtime(true); }}><RefreshCw size={14} className={realtimeLoading ? "animate-spin" : ""} />{realtimeLoading ? "?湔銝凌? : "?湔"}</Button></div></div>{!realtimeData&&!discoveredRealtime.length?<div className="p-8"><Skeleton className="h-32 w-full"/></div>:visibleRealtime.length===0?<Blank title="撠?舫＊蝷箇??單?鞈?" description={admin?"?航撠?葫蝝????函蔡閮剖?撌脰???撟湔??恣??舀?撠撱箸?閮剖???:"?桀?瘝??????身???身??????批??∪霈??皜祉???}/>:(()=>{const filtered=visibleRealtime.filter(r=>{if(!admin){if(["member","viewer"].includes(state.me.role)&&!state.realtimeDeviceIds?.includes(r.aslung_id))return false;const dev=devices.find(d=>d.id===r.aslung_id);if(!dev)return false;if(!["member","viewer"].includes(state.me.role)&&dev.grant_source==="lab"&&!dev.is_active_at_lab&&!dev.is_maintained)return false;}if(!realtimeSearch)return true;const s=realtimeSearch.toLowerCase();const loc=currentDeployments.get(r.aslung_id)?.lab_id||"";return String(r.aslung_id).toLowerCase().includes(s)||loc.toLowerCase().includes(s);});return <div className="table-scroll"><Table><TableHeader><TableRow><TableHead className="w-12 text-center font-semibold">摨?</TableHead><TableHead>???/TableHead><TableHead>?桀?雿蔭</TableHead><TableHead>timestamp</TableHead><TableHead>aslung_id</TableHead><TableHead>PM1_G3</TableHead><TableHead>PM2.5_G3</TableHead><TableHead>PM10_G3</TableHead><TableHead>temperature</TableHead><TableHead>rh</TableHead><TableHead>co2</TableHead><TableHead>{isEn?"Battery":"?餅?"} (battery)</TableHead><TableHead>PM1_GSA</TableHead><TableHead>PM2.5_GSA</TableHead><TableHead>PM10_GSA</TableHead></TableRow></TableHeader><TableBody>{filtered.length===0?<TableRow><TableCell colSpan={15} className="text-center py-8 text-slate-500">瘝?蝚血???璇辣?身??/TableCell></TableRow>:filtered.map((r,i)=>{const isOffline=Date.now()-new Date(r.timestamp).getTime()>3600000;const dev=devices.find(d=>d.id===r.aslung_id);const loc=currentDeployments.get(r.aslung_id)?.lab_id||<span className="text-slate-400">{dev?"?芷蝵?:"?芸遣瑼?}</span>;return <TableRow key={i}><TableCell className="text-center font-mono text-xs text-slate-500">{i+1}</TableCell><TableCell><span className={isOffline?"status pending":"status ok"}>{isOffline?"撌脫蝺?:"???銝?}</span></TableCell><TableCell>{loc}</TableCell><TableCell className="mono font-medium">{localTime(String(r.timestamp))}</TableCell><TableCell className="mono font-medium"><div className="flex items-center gap-1.5"><span>{String(r.aslung_id)}</span>{admin&&!dev&&<><span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-sans text-[10px] text-amber-800">?芸遣瑼?/span><Button size="xs" variant="outline" onClick={()=>{setEditDevice(null);setLiveQrId(String(r.aslung_id));setModal("device");}}>鋆閮剖?</Button></>}{!admin&&dev?.is_maintained&&<span className="text-[10px] px-1.5 py-0.5 rounded font-sans font-medium bg-amber-50 text-amber-800 border border-amber-200">?恣</span>}{!admin&&dev?.is_granted&&<span className="text-[10px] px-1.5 py-0.5 rounded font-sans font-medium bg-blue-50 text-blue-800 border border-blue-200">??</span>}</div></TableCell><TableCell>{String(r.PM1_G3??"??)}</TableCell><TableCell>{String(r["PM2.5_G3"]??"??)}</TableCell><TableCell>{String(r.PM10_G3??"??)}</TableCell><TableCell>{String(r.temperature??"??)}</TableCell><TableCell>{String(r.rh??"??)}</TableCell><TableCell>{String(r.co2??"??)}</TableCell><TableCell>{String(r.battery??"??)}</TableCell><TableCell>{String(r.PM1_GSA??"??)}</TableCell><TableCell>{String(r["PM2.5_GSA"]??"??)}</TableCell><TableCell>{String(r.PM10_GSA??"??)}</TableCell></TableRow>})}</TableBody></Table></div>})()}</section></>}
- {section==="data"&&<><section className="panel query-panel"><div className="panel-title flex flex-wrap items-center justify-between gap-3"><div><span><Search size={18}/> ?亥岷璇辣</span><small className="ml-2">??隞交??豢?? ({tz}) 閮?</small></div><div className="flex flex-wrap items-center gap-2"><DataFieldGuideLink isEnglish={isEn}/>{!admin&&<Button type="button" variant="outline" size="sm" className="h-8 gap-1 text-teal-700 border-teal-300 hover:bg-teal-50" onClick={()=>{setRequestType("lab");setRequestAslungId("");setRequestLabId("");setRequestReason("");setModal("requestGrant")}}><KeyRound size={14}/>{isEn ? "Request Data Access" : "?唾?鞈???"}{grantRequests.filter(r=>r.status==="PENDING").length>0&&<span className="ml-1 px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">{grantRequests.filter(r=>r.status==="PENDING").length}</span>}</Button>}</div></div><form onSubmit={e=>{e.preventDefault();handleExecuteQuery();}} className="query-form"><div><Label>ASLUNG ID</Label><p className="mb-1 text-xs text-slate-500">{isEn ? `${new Set(downloadDevices.map(d=>d.id)).size} devices / ${downloadDevices.length} tracking segments` : `${new Set(downloadDevices.map(d=>d.id)).size} ?啗身??${downloadDevices.length} ?蕭頩文?畾琛}</p><DeviceMultiSelect options={deviceDownloadOptions} value={selectedDeviceIds} onValueChange={selectDownloadDevices} disabled={busy || batchRunning} isEnglish={isEn}/></div><div><Label htmlFor="start">????</Label><Input id="start" type="datetime-local" required value={start} onChange={e=>setStart(e.target.value)}/></div><div><Label htmlFor="end">蝯???</Label><Input id="end" type="datetime-local" required value={end} onChange={e=>setEnd(e.target.value)}/></div><div><Label htmlFor="data-calibration">{isEn?"Calibration":"鞈??⊥迤"}</Label><select id="data-calibration" className="h-11 w-full rounded-md border bg-white px-3 text-sm" disabled={busy||batchRunning} value={calibrationMode} onChange={e=>{setCalibrationMode(e.target.value as "raw"|"both"|"processed"|"personal"|"archived");setPage(null);setQueried(null);}}><option value="raw">{isEn?"Original values":"????}</option><option value="both">{isEn?"Original + coefficient calculation":"???潘??單?閮?靽"}</option>{state&&["admin","member"].includes(state.me.role)&&<option value="personal">{isEn?"My calibration parameters":"???潘????⊥迤?"}</option>}<option value="archived">{isEn?"Archived original measurements (local / S3)":"甇瑕??撠?嚗璈?S3嚗?}</option><option value="processed">{isEn?"Completed cleaning + calibration":"撌脣??????⊥迤嚗????"}</option></select></div><Button key={batchSelection ? "batch-submit" : "single-submit"} disabled={busy||batchRunning||!id||(batchSelection&&!canExportData(state?.me))} type="submit" className="h-11"><Search size={16}/>{busy?"??銝凌?:batchSelection?"??銝? CSV (ZIP)":"?亥岷鞈?"}</Button></form>{!batchSelection&&queryFeedback&&<div role={queryFeedback.kind==="error"?"alert":"status"} aria-live={queryFeedback.kind==="error"?"assertive":"polite"} className={cn("mt-4 rounded-lg border px-4 py-3 text-sm leading-6 whitespace-pre-wrap break-words",queryFeedback.kind==="error"?"border-red-200 bg-red-50 text-red-900":"border-teal-200 bg-teal-50 text-teal-900")}><p className="font-semibold">{queryFeedback.kind==="error"?(isEn?"Query failed":"?亥岷?芸???):queryFeedback.kind==="loading"?(isEn?"Querying??:"?亥岷銝凌?):(isEn?"Query complete":"?亥岷摰?")}</p><p>{queryFeedback.message}</p></div>}<p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">{isEn?"Automatic scheduling covers the last three completed days. For older historical data that has not been calibrated, ask an administrator to manually create a job for the required period under Archived data management ??Manual backfill / recalculate. Once complete, select Completed cleaning + calibration to query or download the results.":"?芸???????餈????湔???拐?撠?⊥迤?風?脰???隢蝞∠??∟??摮??恣??????鋆?摮??閮???撱箇??????極雿?摰?敺???歇摰?皜??甇???剝?閬?嚗閰Ｘ?銝???}</p>{batchSelection ? (
+ {section==="realtime"&&<>{admin&&<RealtimeCacheSettings seconds={alertSettings?.realtime_cache_secs??120} busy={busy} onSave={seconds=>mutate({action:"realtimeCacheUpdate",seconds})}/>}<MyMaintainedDevices key={state?.me.email} api={request} isEnglish={isEn} formatTime={localTime} onConfigure={admin?()=>setSection("members"):undefined}/>{admin&&<RealtimeDiscovery api={request} formatTime={localTime} registeredIds={devices.map(d=>d.id)} onRegister={id=>{setEditDevice(null);setLiveQrId(id);setModal("device");}} onResults={rows=>{setRealtimeSearch("");discoveredDeviceIds.current=rows.map(r=>String(r.aslung_id));const knownIds=new Set(devices.map(d=>d.id));setRealtimeData(previous=>previous?previous.filter(r=>knownIds.has(r.aslung_id)):null);setDiscoveredRealtime(rows);}}/>}<p className="mb-3 text-xs text-slate-500">僅顯示目前可查看的設備；未部署且超過一年未回報的設備不顯示。{combinedRealtime.length>visibleRealtime.length?` 本次已隱藏 ${combinedRealtime.length-visibleRealtime.length} 台。`:""}</p><section className="panel results">{calibrationMode==="both"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Raw values are preserved. *_calibrated columns contain calibrated values; status and version columns show how each value was processed. NO_FACTOR means no applicable coefficient. Exactly at the breakpoint uses segment 2. Negative results are preserved.":"原始值保留不變；*_calibrated 為校正值，另附狀態與版本。NO_FACTOR 表示沒有適用係數；等於分段點採第二段。負值保留，不自動歸零。"}</p>}<div className="results-heading"><div><h2>設備即時線上狀態</h2><p className="flex items-center gap-2"><span>顯示授權設備的最新一筆量測紀錄（{realtimeInterval > 0 ? `每 ${formatRealtimeInterval(realtimeInterval)}自動更新` : "已暫停自動更新"}）。</span>{realtimeRefreshedAt && <span className="text-[11px] text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded font-mono">最後更新：{formatInTimeZone(realtimeRefreshedAt, tz, "HH:mm:ss")}</span>}</p></div><div className="flex gap-2 items-center flex-wrap"><Input placeholder="搜尋 ID 或位置" className="w-44 bg-white h-9 text-xs" value={realtimeSearch} onChange={e=>setRealtimeSearch(e.target.value)} /><div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-2.5 h-9 rounded-md text-xs text-slate-600"><Clock size={13} className="text-slate-500 shrink-0" /><span className="whitespace-nowrap">{admin ? "預設更新時間：" : "更新頻率："}</span><select value={realtimeInterval} className="bg-transparent font-medium text-slate-800 outline-none cursor-pointer pr-1" aria-label={admin ? "預設更新時間" : "個人更新頻率"} title={admin ? "修改全站預設更新時間" : "只影響此帳號在本瀏覽器的畫面"} disabled={busy || !state} onChange={e => { void updateRealtimeInterval(Number(e.target.value)); }}>{(admin ? ADMIN_REALTIME_INTERVALS : MEMBER_REALTIME_INTERVALS).map(seconds => <option key={seconds} value={seconds}>每 {formatRealtimeInterval(seconds)}</option>)}<option value="0">暫停自動更新</option></select></div><Button variant="outline" size="sm" className="h-9" disabled={realtimeLoading} onClick={() => { void fetchRealtime(true); }}><RefreshCw size={14} className={realtimeLoading ? "animate-spin" : ""} />{realtimeLoading ? "更新中…" : "更新"}</Button></div></div>{!realtimeData&&!discoveredRealtime.length?<div className="p-8"><Skeleton className="h-32 w-full"/></div>:visibleRealtime.length===0?<Blank title="尚無可顯示的即時資料" description={admin?"可能尚無量測紀錄，或未部署設備已超過一年未回報。管理員可搜尋未建檔設備。":"目前沒有有效授權的設備，或設備在授權期間內尚無可讀的量測紀錄。"}/>:(()=>{const filtered=visibleRealtime.filter(r=>{if(!admin){if(["member","viewer"].includes(state.me.role)&&!state.realtimeDeviceIds?.includes(r.aslung_id))return false;const dev=devices.find(d=>d.id===r.aslung_id);if(!dev)return false;if(!["member","viewer"].includes(state.me.role)&&dev.grant_source==="lab"&&!dev.is_active_at_lab&&!dev.is_maintained)return false;}if(!realtimeSearch)return true;const s=realtimeSearch.toLowerCase();const loc=currentDeployments.get(r.aslung_id)?.lab_id||"";return String(r.aslung_id).toLowerCase().includes(s)||loc.toLowerCase().includes(s);});return <div className="table-scroll"><Table><TableHeader><TableRow><TableHead className="w-12 text-center font-semibold">序號</TableHead><TableHead>狀態</TableHead><TableHead>目前位置</TableHead><TableHead>timestamp</TableHead><TableHead>aslung_id</TableHead><TableHead>PM1_G3</TableHead><TableHead>PM2.5_G3</TableHead><TableHead>PM10_G3</TableHead><TableHead>temperature</TableHead><TableHead>rh</TableHead><TableHead>co2</TableHead><TableHead>{isEn?"Battery":"電池"} (battery)</TableHead><TableHead>PM1_GSA</TableHead><TableHead>PM2.5_GSA</TableHead><TableHead>PM10_GSA</TableHead></TableRow></TableHeader><TableBody>{filtered.length===0?<TableRow><TableCell colSpan={15} className="text-center py-8 text-slate-500">沒有符合搜尋條件的設備</TableCell></TableRow>:filtered.map((r,i)=>{const isOffline=Date.now()-new Date(r.timestamp).getTime()>3600000;const dev=devices.find(d=>d.id===r.aslung_id);const loc=currentDeployments.get(r.aslung_id)?.lab_id||<span className="text-slate-400">{dev?"未部署":"未建檔"}</span>;return <TableRow key={i}><TableCell className="text-center font-mono text-xs text-slate-500">{i+1}</TableCell><TableCell><span className={isOffline?"status pending":"status ok"}>{isOffline?"已斷線":"連線中"}</span></TableCell><TableCell>{loc}</TableCell><TableCell className="mono font-medium">{localTime(String(r.timestamp))}</TableCell><TableCell className="mono font-medium"><div className="flex items-center gap-1.5"><span>{String(r.aslung_id)}</span>{admin&&!dev&&<><span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-sans text-[10px] text-amber-800">未建檔</span><Button size="xs" variant="outline" onClick={()=>{setEditDevice(null);setLiveQrId(String(r.aslung_id));setModal("device");}}>補登設備</Button></>}{!admin&&dev?.is_maintained&&<span className="text-[10px] px-1.5 py-0.5 rounded font-sans font-medium bg-amber-50 text-amber-800 border border-amber-200">列管</span>}{!admin&&dev?.is_granted&&<span className="text-[10px] px-1.5 py-0.5 rounded font-sans font-medium bg-blue-50 text-blue-800 border border-blue-200">授權</span>}</div></TableCell><TableCell>{String(r.PM1_G3??"—")}</TableCell><TableCell>{String(r["PM2.5_G3"]??"—")}</TableCell><TableCell>{String(r.PM10_G3??"—")}</TableCell><TableCell>{String(r.temperature??"—")}</TableCell><TableCell>{String(r.rh??"—")}</TableCell><TableCell>{String(r.co2??"—")}</TableCell><TableCell>{String(r.battery??"—")}</TableCell><TableCell>{String(r.PM1_GSA??"—")}</TableCell><TableCell>{String(r["PM2.5_GSA"]??"—")}</TableCell><TableCell>{String(r.PM10_GSA??"—")}</TableCell></TableRow>})}</TableBody></Table></div>})()}</section></>}
+ {section==="data"&&<><section className="panel query-panel"><div className="panel-title flex flex-wrap items-center justify-between gap-3"><div><span><Search size={18}/> 查詢條件</span><small className="ml-2">時間以所選時區 ({tz}) 計算</small></div><div className="flex flex-wrap items-center gap-2"><DataFieldGuideLink isEnglish={isEn}/>{!admin&&<Button type="button" variant="outline" size="sm" className="h-8 gap-1 text-teal-700 border-teal-300 hover:bg-teal-50" onClick={()=>{setRequestType("lab");setRequestAslungId("");setRequestLabId("");setRequestReason("");setModal("requestGrant")}}><KeyRound size={14}/>{isEn ? "Request Data Access" : "申請資料授權"}{grantRequests.filter(r=>r.status==="PENDING").length>0&&<span className="ml-1 px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">{grantRequests.filter(r=>r.status==="PENDING").length}</span>}</Button>}</div></div><form onSubmit={e=>{e.preventDefault();handleExecuteQuery();}} className="query-form"><div><Label>ASLUNG ID</Label><p className="mb-1 text-xs text-slate-500">{isEn ? `${new Set(downloadDevices.map(d=>d.id)).size} devices / ${downloadDevices.length} tracking segments` : `${new Set(downloadDevices.map(d=>d.id)).size} 台設備／${downloadDevices.length} 個追蹤區段`}</p><DeviceMultiSelect options={deviceDownloadOptions} value={selectedDeviceIds} onValueChange={selectDownloadDevices} disabled={busy || batchRunning} isEnglish={isEn}/></div><div><Label htmlFor="start">開始時間</Label><Input id="start" type="datetime-local" required value={start} onChange={e=>setStart(e.target.value)}/></div><div><Label htmlFor="end">結束時間</Label><Input id="end" type="datetime-local" required value={end} onChange={e=>setEnd(e.target.value)}/></div><div><Label htmlFor="data-calibration">{isEn?"Calibration":"資料校正"}</Label><select id="data-calibration" className="h-11 w-full rounded-md border bg-white px-3 text-sm" disabled={busy||batchRunning} value={calibrationMode} onChange={e=>{setCalibrationMode(e.target.value as "raw"|"both"|"processed"|"personal"|"archived");setPage(null);setQueried(null);}}><option value="raw">{isEn?"Original values":"原始值"}</option><option value="both">{isEn?"Original + coefficient calculation":"原始值＋即時計算係數"}</option>{state&&["admin","member"].includes(state.me.role)&&<option value="personal">{isEn?"My calibration parameters":"原始值＋我的校正參數"}</option>}<option value="archived">{isEn?"Archived original measurements (local / S3)":"歷史原始封存（本機／S3）"}</option><option value="processed">{isEn?"Completed cleaning + calibration":"已完成清理與校正（六項規則）"}</option></select></div><Button key={batchSelection ? "batch-submit" : "single-submit"} disabled={busy||batchRunning||!id||(batchSelection&&!canExportData(state?.me))} type="submit" className="h-11"><Search size={16}/>{busy?"處理中…":batchSelection?"打包下載 CSV (ZIP)":"查詢資料"}</Button></form>{!batchSelection&&queryFeedback&&<div role={queryFeedback.kind==="error"?"alert":"status"} aria-live={queryFeedback.kind==="error"?"assertive":"polite"} className={cn("mt-4 rounded-lg border px-4 py-3 text-sm leading-6 whitespace-pre-wrap break-words",queryFeedback.kind==="error"?"border-red-200 bg-red-50 text-red-900":"border-teal-200 bg-teal-50 text-teal-900")}><p className="font-semibold">{queryFeedback.kind==="error"?(isEn?"Query failed":"查詢未完成"):queryFeedback.kind==="loading"?(isEn?"Querying…":"查詢中…"):(isEn?"Query complete":"查詢完成")}</p><p>{queryFeedback.message}</p></div>}<p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">{isEn?"Automatic scheduling covers the last three completed days. For older historical data that has not been calibrated, ask an administrator to manually create a job for the required period under Archived data management → Manual backfill / recalculate. Once complete, select Completed cleaning + calibration to query or download the results.":"自動排程僅處理最近三個完整日。較早且尚未校正的歷史資料，請由管理員至「封存資料管理 → 手動補封存／重新計算」，建立指定期間的工作；完成後，再選擇「已完成清理與校正（六項規則）」查詢或下載。"}</p>{batchSelection ? (
   <div className="permission-note bg-teal-50/70 border border-teal-200 text-teal-900 p-3 rounded-lg text-xs space-y-1 mt-3">
     <div className="flex items-center gap-1.5 font-bold">
       <FolderDown size={15} className="text-teal-700" />
-      <span>撌脤??{id === "__ALL__" ? "銝????甈??? : "??閮剖???銝?"}嚗new Set(downloadDevices.filter(d=>selectedDeviceIds.includes(d.selection_id!)).map(d=>d.id)).size} ?啗身??{selectedDeviceIds.length} ?蕭頩文?畾蛛?</span>
+      <span>已選擇：{id === "__ALL__" ? "下載所有授權資料" : "指定設備打包下載"}（{new Set(downloadDevices.filter(d=>selectedDeviceIds.includes(d.selection_id!)).map(d=>d.id)).size} 台設備／{selectedDeviceIds.length} 個追蹤區段）</span>
     </div>
   </div>
 ) : chosen ? (
@@ -1034,41 +1034,41 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
     <div className="flex items-center gap-2 flex-wrap">
       <ShieldCheck size={15} className="text-teal-600 shrink-0" />
       <span className="font-semibold text-slate-800">
-        {chosen.grant_source === "lab" ? `??靘?嚗暺?甈?{chosen.grant_lab_id || ""}${chosen.grant_lab_name ? " " + chosen.grant_lab_name : ""}? : `餈質馱?畾蛛?${chosen.grant_lab_id || ""}嚗?{chosen.id} #${chosen.segment_id}`}
+        {chosen.grant_source === "lab" ? `授權來源：地點授權【${chosen.grant_lab_id || ""}${chosen.grant_lab_name ? " " + chosen.grant_lab_name : ""}】` : `追蹤區段：${chosen.grant_lab_id || ""}：${chosen.id} #${chosen.segment_id}`}
       </span>
       {chosen.is_active_at_lab ? (
-        <span className="text-[10px] px-1.5 py-0.2 rounded font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">?曉蝴??銝?/span>
+        <span className="text-[10px] px-1.5 py-0.2 rounded font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">現役運作中</span>
       ) : (
-        <span className="text-[10px] px-1.5 py-0.2 rounded font-semibold bg-slate-200 text-slate-700">甇瑕隤踹漲閮剖?</span>
+        <span className="text-[10px] px-1.5 py-0.2 rounded font-semibold bg-slate-200 text-slate-700">歷史調度設備</span>
       )}
     </div>
     {chosen.tracking_ranges && chosen.tracking_ranges.length > 0 ? (
       <div className="text-slate-600 pl-5 leading-relaxed">
-        <span className="font-medium text-slate-700">?臭?頛?????</span>
+        <span className="font-medium text-slate-700">可下載資料期間：</span>
         {chosen.tracking_ranges.map((tr, idx) => (
           <span key={idx} className="inline-block max-w-full whitespace-normal break-words font-mono ml-1 text-slate-800 font-semibold bg-white px-1.5 py-0.5 rounded border border-slate-200">
-            {localTime(tr.start)} 嚚?{tr.end ? localTime(tr.end) : "?喃? (?⊥???"}
-            {idx < (chosen.tracking_ranges?.length || 0) - 1 ? "?? : ""}
+            {localTime(tr.start)} ～ {tr.end ? localTime(tr.end) : "至今 (無期限)"}
+            {idx < (chosen.tracking_ranges?.length || 0) - 1 ? "、" : ""}
           </span>
         ))}
       </div>
     ) : chosen.start ? (
       <div className="text-slate-600 pl-5">
-        ??鞈???嚗?span className="font-mono font-medium">{localTime(chosen.start)} 嚚?{chosen.end ? localTime(chosen.end) : "?⊿???}</span>
+        授權資料期間：<span className="font-mono font-medium">{localTime(chosen.start)} ～ {chosen.end ? localTime(chosen.end) : "無限制"}</span>
       </div>
     ) : null}
   </div>
 ) : null}</section>
-  <section className="panel results">{calibrationMode==="archived"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Reads original archived measurements from verified local/S3 files, without querying source MySQL or recalculating values. Missing periods are reported; overlapping revisions use the latest completed version. Query and download pin the same versions.":"霈?歇撠???憪?皜穿??祆?嚗3嚗?銝??靘? MySQL???閮??詨潦撩撠????Ⅱ?內嚗????砍?⊥??啣????穿??亥岷??頛摰蝙?典?銝隞賜??研?}</p>}{calibrationMode==="processed"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Read completed background results directly. *_final contains the six-rule result; raw values, quality flags and job IDs are retained. Missing periods are reported; no raw-value fallback. Query and download use the same pinned result versions.":"?湔霈???臬歇摰?????*_final ?箏??????蝯潘?靽????潦?????撌乩?????摰????箇撩瞍?銝誑???潸?朣??亥岷??頛蝙?典?銝隞賜????研?}</p>}<div className="results-heading"><div><h2>?葫鞈? <span>{page?.data.length??0} 蝑??祇?</span></h2><p>{queried?queried.id+" 繚 "+localTime(queried.start)+" 嚚?"+localTime(queried.end):"?亥岷敺＊蝷箸??豢????葫蝝??}</p></div><div className="flex gap-2">
+  <section className="panel results">{calibrationMode==="archived"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Reads original archived measurements from verified local/S3 files, without querying source MySQL or recalculating values. Missing periods are reported; overlapping revisions use the latest completed version. Query and download pin the same versions.":"讀取已封存的原始量測（本機／S3），不連線來源 MySQL、不重新計算數值。缺少期間會明確提示，重疊版本只採最新完成版本；查詢與下載固定使用同一份版本。"}</p>}{calibrationMode==="processed"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Read completed background results directly. *_final contains the six-rule result; raw values, quality flags and job IDs are retained. Missing periods are reported; no raw-value fallback. Query and download use the same pinned result versions.":"直接讀取背景已完成的結果；*_final 為六項規則後的最終值，保留原始值、清理原因與工作版本。區間未完成會列出缺漏，不以原始值補齊；查詢與下載使用同一份結果版本。"}</p>}<div className="results-heading"><div><h2>量測資料 <span>{page?.data.length??0} 筆／本頁</span></h2><p>{queried?queried.id+" · "+localTime(queried.start)+" ～ "+localTime(queried.end):"查詢後顯示所選期間的量測紀錄"}</p></div><div className="flex gap-2">
   <Button key={batchSelection ? "batch-csv" : "single-csv"} variant="outline" disabled={!canExportData(state?.me)||busy||batchRunning||(!batchSelection&&(!page||!queried))} onClick={()=>handleExecuteDownload("csvzip")}>
-    <Download size={15}/>{batchSelection ? "?寞活 CSV ZIP" : "CSV ZIP"}
+    <Download size={15}/>{batchSelection ? "批次 CSV ZIP" : "CSV ZIP"}
   </Button>
   <Button key={batchSelection ? "batch-json" : "single-json"} variant="outline" disabled={!canExportData(state?.me)||busy||batchRunning||(!batchSelection&&(!page||!queried))} onClick={()=>handleExecuteDownload("jsonzip")}>
-    <FileJson size={15}/>{batchSelection ? "?寞活 JSON ZIP" : "JSON ZIP"}
+    <FileJson size={15}/>{batchSelection ? "批次 JSON ZIP" : "JSON ZIP"}
   </Button>
 </div></div>
-  <Tabs defaultValue="table"><TabsList variant="line" className="mx-6"><TabsTrigger value="table">鞈?銵?/TabsTrigger><TabsTrigger value="json">JSON ?汗</TabsTrigger></TabsList><TabsContent value="table">{!page?<Blank title={devices.length?"撠?亥岷鞈?":"撠?臬??身??} description={devices.length?"?豢? ASLUNG ID ???????閰Ｚ???:admin?"? ASLUNG ID 蝞∠?撱箇?閮剖?嚗?閮剖?鞈?靘???:"?函???∪歇???身??臭誑暺??喃?閫隢身??甈撓??ASLUNG ID ?恣??唾?摮?甈???} icon={Search}/>:page.data.length===0?<Blank title="甇斗?????皜祈??? description="隢矽?湔??????亥岷??/>:<div className="table-scroll"><Table><TableHeader><TableRow>{columns.map(k=><TableHead key={k}>{k}</TableHead>)}</TableRow></TableHeader><TableBody>{page.data.map((r,i)=><TableRow key={i}>{columns.map(k=><TableCell key={k} className={k==="timestamp"?"mono":""}>{k==="timestamp"?localTime(String(r[k])):typeof r[k]==="object"?JSON.stringify(r[k]):String(r[k]??"??)}</TableCell>)}</TableRow>)}</TableBody></Table></div>}</TabsContent><TabsContent value="json"><pre className="json-box">{page?JSON.stringify({aslung_id:queried?.id,start:queried?.start,end:queried?.end,...page},null,2):"// ?亥岷摰?敺?撠甇日＊蝷箏祕??JSON 鞈???}</pre></TabsContent></Tabs>{page?.has_more&&queried&&<div className="table-footer"><span>撠??游?鞈?嚗?頛??芸??蔥?????/span><Button variant="outline" disabled={busy} onClick={()=>void query(queried,page.next_cursor!).catch(()=>{})}>銝???/Button></div>}</section>
- {admin && <div className="source-note"><Server size={18}/><div><strong>{state.connected?"EC2 MySQL 鞈?摨怠歇???":"AWS EC2 撠銝脫"}</strong><p>{state.connected?"?亥岷蝯??湔靘?Ｘ?鞈?靘?嚗???臬甇?虜撠?亥岷?Ⅱ隤?:"??身?????臭誑??閮剖?????API 銝脫敺??喳?亥岷??頛祕????}</p></div><Button variant="ghost" onClick={()=>setSection("connection")}>?亦?銝脫?孵?</Button></div>}</>}
+  <Tabs defaultValue="table"><TabsList variant="line" className="mx-6"><TabsTrigger value="table">資料表</TabsTrigger><TabsTrigger value="json">JSON 預覽</TabsTrigger></TabsList><TabsContent value="table">{!page?<Blank title={devices.length?"尚未查詢資料":"尚無可存取設備"} description={devices.length?"選擇 ASLUNG ID 與期間，按下「查詢資料」。":admin?"先在 ASLUNG ID 管理建立設備，再設定資料來源。":"您目前尚無已授權的設備。您可以點擊右上角「申請設備授權」輸入 ASLUNG ID 向管理員申請存取權限。"} icon={Search}/>:page.data.length===0?<Blank title="此期間沒有量測資料" description="請調整日期範圍後重新查詢。"/>:<div className="table-scroll"><Table><TableHeader><TableRow>{columns.map(k=><TableHead key={k}>{k}</TableHead>)}</TableRow></TableHeader><TableBody>{page.data.map((r,i)=><TableRow key={i}>{columns.map(k=><TableCell key={k} className={k==="timestamp"?"mono":""}>{k==="timestamp"?localTime(String(r[k])):typeof r[k]==="object"?JSON.stringify(r[k]):String(r[k]??"—")}</TableCell>)}</TableRow>)}</TableBody></Table></div>}</TabsContent><TabsContent value="json"><pre className="json-box">{page?JSON.stringify({aslung_id:queried?.id,start:queried?.start,end:queried?.end,...page},null,2):"// 查詢完成後，將在此顯示實際 JSON 資料。"}</pre></TabsContent></Tabs>{page?.has_more&&queried&&<div className="table-footer"><span>尚有更多資料；下載會自動合併所有分頁。</span><Button variant="outline" disabled={busy} onClick={()=>void query(queried,page.next_cursor!).catch(()=>{})}>下一頁</Button></div>}</section>
+ {admin && <div className="source-note"><Server size={18}/><div><strong>{state.connected?"EC2 MySQL 資料庫已連線":"AWS EC2 尚未串接"}</strong><p>{state.connected?"查詢結果直接來自既有資料來源；連線是否正常將於查詢時確認。":"會員、設備與授權可以先行設定。完成 API 串接後，即可查詢與下載實際資料。"}</p></div><Button variant="ghost" onClick={()=>setSection("connection")}>查看串接方式</Button></div>}</>}
   {section==="personal"&&state&&["admin","member"].includes(state.me.role)&&<PersonalDevices key={state.me.email} api={request} admin={admin} isEnglish={isEn} formatTime={localTime} onChanged={()=>void load()}/>}
   {section==="garmin"&&state&&!resourceOnly(state.me)&&<GarminView api={request} isEnglish={isEn}/> }
   {section==="hobo"&&admin&&<HoboView api={request} timezone={tz}/>}
@@ -1087,8 +1087,8 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
     onBulkTransfer={()=>{setTransferDevice(null);setModal("transferBulk");}}
     onGrant={id=>{setGrantType("device");setGrantId(null);setGrantEmail("");setGrantLab("");setGrantDevice(id);setModal("grant");}}
     onLegacyImport={()=>setModal("importCsv")}
-    onDelete={id=>setConfirmation({action:"deviceDelete",id,title:"?芷甇方身??",description:"撠?雿萄?斗迨閮剖?????甈?雿蔭餈質馱蝝???⊥?敺拙???})}
-    onBulkDelete={()=>setConfirmation({action:"deviceDeleteBulk",ids:Array.from(selectedDevices),title:`?芷???${selectedDevices.size} ?啗身??`,description:"撠?雿萄?斗??貉身??鞈?????蝵株蕭頩斤????⊥?敺拙???})}
+    onDelete={id=>setConfirmation({action:"deviceDelete",id,title:"刪除此設備？",description:"將一併刪除此設備的資料授權與位置追蹤紀錄，無法復原。"})}
+    onBulkDelete={()=>setConfirmation({action:"deviceDeleteBulk",ids:Array.from(selectedDevices),title:`刪除所選 ${selectedDevices.size} 台設備？`,description:"將一併刪除所選設備的資料授權與位置追蹤紀錄，無法復原。"})}
   />}
  {section==="feature-access"&&admin&&<FeatureAccessSettings api={request} onSaved={load} isEnglish={isEn}/>}
  {section==="archives"&&admin&&<ArchiveManagement api={request} isEnglish={isEn} formatTime={localTime}/>}
@@ -1096,8 +1096,8 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
  {section==="homepage"&&admin&&<HomepageSettings api={request} isEnglish={isEn} formatTime={localTime}/>}
  {section==="waf"&&admin&&<WafEventsView api={request} isEnglish={isEn} formatTime={localTime}/> }
  {section==="activity"&&admin&&<ActivityView api={request} isEnglish={isEn} formatTime={localTime}/>}
- {section==="members"&&admin&&<><RegistrationReviews members={members} mailConfigured={!!alertSettings?.smtp_host&&!!alertSettings?.smtp_from} onMailSettings={()=>setModal("alertSettings")} busy={busy} isEnglish={isEn} onReview={(email,decision,note)=>mutate({action:"memberReview",email,decision,note})} onGrant={email=>{setGrantEmail(email);setGrantType("lab");setGrantLab("");setGrantDevice("");setGrantId(null);setModal("grant");}}/><section className="panel"><div className="list-heading"><h2>?撣唾? <span className="count">{members.length}</span></h2><div className="flex gap-2">{selectedMembers.size > 0 && <Button variant="destructive" onClick={()=>{setConfirmation({action:"memberDeleteBulk",emails:Array.from(selectedMembers),title:`?芷???${selectedMembers.size} 雿??∴?`,description:`撠?雿萄?斗???${selectedMembers.size} 雿??∠?撣唾?鞈???交?霅?閮剖???蝝??銝瘜儔?Ⅱ隤?歹?`});}}><Trash2 size={16} className="mr-1"/>憭折??芷 ({selectedMembers.size})</Button>}<Button onClick={()=>{setEditMember(null);setModal("member")}}><Plus size={16}/>?啣??</Button></div></div><Table><TableHeader><TableRow><TableHead className="w-12 text-center font-semibold">摨?</TableHead><TableHead className="w-10"><input type="checkbox" checked={members.filter(m=>m.email!==state?.me.email).length>0 && selectedMembers.size===members.filter(m=>m.email!==state?.me.email).length} onChange={e=>{if(e.target.checked) setSelectedMembers(new Set(members.filter(m=>m.email!==state?.me.email).map(m=>m.email))); else setSelectedMembers(new Set());}} /></TableHead><TableHead>?憪?</TableHead><TableHead>撣唾? (?梁迂)</TableHead><TableHead>Email</TableHead><TableHead>閫</TableHead><TableHead>???/TableHead><TableHead>{isEn?"Alert emails":"?郎?嗡縑"}</TableHead><TableHead>?餃甈⊥</TableHead><TableHead>?敺?交???/TableHead><TableHead>??</TableHead></TableRow></TableHeader><TableBody>{members.map((m,idx)=>{const isMe=m.email===state?.me.email; return <TableRow key={m.email}><TableCell className="text-center font-mono text-xs text-slate-500">{idx+1}</TableCell><TableCell><input type="checkbox" disabled={isMe} checked={selectedMembers.has(m.email)} onChange={e=>{const s=new Set(selectedMembers); if(e.target.checked) s.add(m.email); else s.delete(m.email); setSelectedMembers(s);}} /></TableCell><TableCell className="font-semibold">{m.name}{isMe&&<span className="ml-1 text-[11px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-normal">??/span>}</TableCell><TableCell className="font-medium">{m.nickname || <span className="text-slate-400">-</span>}</TableCell><TableCell>{m.email.endsWith("@local.aslung")?<span className="text-slate-400">??/span>:m.email}</TableCell><TableCell>{roleLabel(m.role,isEn)}</TableCell><TableCell><span className={m.active?"status ok":"status pending"}>{m.registration_status==="pending_email"?"敺?霅?Email":m.registration_status==="pending_review"?"敺祟??:m.registration_status==="rejected"?"?芷?":m.active?"撌脤???:"撌脣???}</span></TableCell><TableCell><label className="inline-flex items-center gap-2 whitespace-nowrap text-xs"><input type="checkbox" aria-label={`${m.email} ${isEn?"alert emails":"?郎?嗡縑"}`} disabled={busy} checked={m.alert_email_enabled!==0} onChange={e=>void mutate({action:"alertEmailPreference",email:m.email,enabled:e.target.checked})}/>{m.alert_email_enabled!==0?(isEn?"Enabled":"?交"):(isEn?"Disabled":"銝??)}</label></TableCell><TableCell className="font-mono text-sm">{m.login_count || 0} 甈?/TableCell><TableCell className="text-xs text-slate-500">{m.last_login_at ? localTime(m.last_login_at) : <span className="text-slate-400">敺?餃</span>}</TableCell><TableCell><div className="flex gap-2 items-center"><Button variant="ghost" size="icon-xs" title="蝺刻摩" onClick={()=>{setEditMember(m); setModal("member")}}><Pencil size={15}/></Button>{(!m.registration_status||m.registration_status==="approved")&&<Button size="sm" variant="outline" onClick={()=>setLinkMember(m)}>{isEn?"Maintainer links":"蝬剛風頨怠??"}</Button>}{!isMe && (!m.registration_status||m.registration_status==="approved") && <Button variant="outline" size="sm" onClick={()=>setAccessMember(m)}>{isEn?"Role and access":"閫????}</Button>}{m.role!=="admin"&&(!m.registration_status||m.registration_status==="approved")&&<Button variant="outline" size="sm" onClick={()=>setConfirmation({action:"memberStatus",email:m.email,active:!m.active,title:m.active?"??嚗?:"?Ｗ儔?嚗?,description:m.active?"甇斗??∪??⊥??亥岷??頛????Ｘ???隞???:"甇斗??∪?雿輻撌脫?瘣曄?閮剖?????})}>{m.active?"?":"?Ｗ儔"}</Button>}{!isMe && <Button variant="ghost" size="icon-xs" title="?芷?" className="text-red-500 hover:text-red-600 hover:bg-red-50 ml-1" onClick={()=>setConfirmation({action:"memberDelete",email:m.email,title:`?芷???{m.name}??`,description:`蝣箏?閬?斗??～?{m.name}??${m.nickname||m.email})嚗迨??撠?雿萇宏?方府????身????甈??餃蝝??銝瘜儔?Ⅱ隤?歹?`})}><Trash2 size={15}/></Button>}</div></TableCell></TableRow>;})}</TableBody></Table><p className="panel-footnote">蝞∠??∪遣蝡董??嚗??芾?撠董?蝔梯???撖Ⅳ鈭斤策?嚗迨??銝?撖?隢縑???∪?潛?亙?霈撖Ⅳ??憛怠?雿??銵酉???唾?隢銝皜撖拇??/p></section></>}
-  {section==="locations"&&admin&&(()=>{const filteredLocations=locations.filter(l=>(l.aslung_id+" "+l.lab_id+" "+(l.maintainer||"")).toLowerCase().includes(search.toLowerCase()));return <section className="panel"><div className="list-heading"><div className="flex items-center gap-4"><h2>閮剖?餈質馱 <span className="count">{locations.length}</span></h2><Input className="w-64 h-9 bg-white" placeholder="?? ID?暺?鞎痊鈭?.." value={search} onChange={e=>setSearch(e.target.value)} /></div><div className="flex gap-2"><input id="loc-csv-upload" type="file" accept=".csv,.tsv,.txt" className="hidden" onChange={handleLocationCsvUpload} />{selectedLocations.size > 0 && <Button variant="destructive" onClick={()=>{setConfirmation({action:"locationDeleteBulk",ids:Array.from(selectedLocations),title:`?芷???${selectedLocations.size} 蝑蕭頩斤???`,description:`撠?雿萄?斗???${selectedLocations.size} 蝑身??曆?蝵格風?脩???銝瘜儔?Ⅱ隤?歹?`})}}><Trash2 size={16} className="mr-1"/>憭折??芷 ({selectedLocations.size})</Button>}<Button variant="secondary" onClick={()=>setModal("locationSync")}><CloudDownload size={16} className="mr-1"/>?郊 Google 閰衣?銵?/Button><Button variant="outline" onClick={()=>setModal("locationImport")}><FileSpreadsheet size={16} className="mr-1"/>鞎潔? / ?臬閰衣?銵?/Button><Button onClick={()=>{setEditLocation(null);setModal("location")}}><Plus size={16}/>?啣?蝝??/Button></div></div>{!filteredLocations.length?<Blank title={search?"瘝?蝚血??蕭頩斤???:"撠雿蔭餈質馱蝝??} description={search?"隢?閰血隞??萄???:"?啣?蝚砌?蝑身??曆?蝵柴?} icon={MapPin}/>:<Table><TableHeader><TableRow><TableHead className="w-12 text-center font-semibold">摨?</TableHead><TableHead><input type="checkbox" checked={selectedLocations.size === filteredLocations.length && filteredLocations.length > 0} onChange={e => { if(e.target.checked) setSelectedLocations(new Set(filteredLocations.map(l=>l.id))); else setSelectedLocations(new Set()); }} /></TableHead><TableHead>Lab ID (?圈?)</TableHead><TableHead>ASLUNG ID</TableHead><TableHead>鞎痊鈭?/ 蝬剛風??/TableHead><TableHead>????</TableHead><TableHead>蝯???</TableHead><TableHead>???/TableHead><TableHead>??</TableHead></TableRow></TableHeader><TableBody>{filteredLocations.map((l,idx)=><TableRow key={l.id}><TableCell className="text-center font-mono text-xs text-slate-500">{idx+1}</TableCell><TableCell><input type="checkbox" checked={selectedLocations.has(l.id)} onChange={e => { const s = new Set(selectedLocations); if(e.target.checked) s.add(l.id); else s.delete(l.id); setSelectedLocations(s); }} /></TableCell><TableCell className="font-semibold">{l.lab_id}</TableCell><TableCell className="mono">{l.aslung_id}</TableCell><TableCell>{(()=>{const m=maintainers.find(x=>x.name===l.maintainer);if(!l.maintainer)return <span className="text-slate-400">??/span>;if(!m)return <span className="font-medium text-slate-700"><MaintainerName name={l.maintainer}/></span>;return <div className="flex items-center gap-1.5"><span className="font-semibold text-slate-800"><MaintainerName name={m.name}/></span>{m.email&&<a href={`mailto:${m.email}`} title={`撖縑蝯?${m.name} (${m.email})`} className="text-teal-600 hover:text-teal-800 transition-colors inline-flex items-center"><Mail size={13}/></a>}</div>;})()}</TableCell><TableCell>{localTime(l.start_time)}</TableCell><TableCell>{l.end_time?localTime(l.end_time):"??}</TableCell><TableCell><span className={l.active?"status ok":"status pending"}>{l.active?"雿輻銝?:"撌脩宏??}</span></TableCell><TableCell><div className="flex gap-2"><Button size="sm" variant="outline" onClick={()=>{setEditLocation(l); setModal("location")}}>蝺刻摩</Button><Button size="sm" variant="outline" onClick={()=>{setConfirmation({action:"locationDelete",id:l.id,title:"?芷甇斤???",description:"蝣箄?敺??⊥?敺拙???})}}>?芷</Button></div></TableCell></TableRow>)}</TableBody></Table>}</section>})()}
+ {section==="members"&&admin&&<><RegistrationReviews members={members} mailConfigured={!!alertSettings?.smtp_host&&!!alertSettings?.smtp_from} onMailSettings={()=>setModal("alertSettings")} busy={busy} isEnglish={isEn} onReview={(email,decision,note)=>mutate({action:"memberReview",email,decision,note})} onGrant={email=>{setGrantEmail(email);setGrantType("lab");setGrantLab("");setGrantDevice("");setGrantId(null);setModal("grant");}}/><section className="panel"><div className="list-heading"><h2>會員帳號 <span className="count">{members.length}</span></h2><div className="flex gap-2">{selectedMembers.size > 0 && <Button variant="destructive" onClick={()=>{setConfirmation({action:"memberDeleteBulk",emails:Array.from(selectedMembers),title:`刪除所選 ${selectedMembers.size} 位會員？`,description:`將一併刪除所選 ${selectedMembers.size} 位會員的帳號資料、登入憑證與設備授權紀錄，且無法復原。確認刪除？`});}}><Trash2 size={16} className="mr-1"/>大量刪除 ({selectedMembers.size})</Button>}<Button onClick={()=>{setEditMember(null);setModal("member")}}><Plus size={16}/>新增會員</Button></div></div><Table><TableHeader><TableRow><TableHead className="w-12 text-center font-semibold">序號</TableHead><TableHead className="w-10"><input type="checkbox" checked={members.filter(m=>m.email!==state?.me.email).length>0 && selectedMembers.size===members.filter(m=>m.email!==state?.me.email).length} onChange={e=>{if(e.target.checked) setSelectedMembers(new Set(members.filter(m=>m.email!==state?.me.email).map(m=>m.email))); else setSelectedMembers(new Set());}} /></TableHead><TableHead>會員姓名</TableHead><TableHead>帳號 (暱稱)</TableHead><TableHead>Email</TableHead><TableHead>角色</TableHead><TableHead>狀態</TableHead><TableHead>{isEn?"Alert emails":"告警收信"}</TableHead><TableHead>登入次數</TableHead><TableHead>最後登入時間</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{members.map((m,idx)=>{const isMe=m.email===state?.me.email; return <TableRow key={m.email}><TableCell className="text-center font-mono text-xs text-slate-500">{idx+1}</TableCell><TableCell><input type="checkbox" disabled={isMe} checked={selectedMembers.has(m.email)} onChange={e=>{const s=new Set(selectedMembers); if(e.target.checked) s.add(m.email); else s.delete(m.email); setSelectedMembers(s);}} /></TableCell><TableCell className="font-semibold">{m.name}{isMe&&<span className="ml-1 text-[11px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-normal">您</span>}</TableCell><TableCell className="font-medium">{m.nickname || <span className="text-slate-400">-</span>}</TableCell><TableCell>{m.email.endsWith("@local.aslung")?<span className="text-slate-400">無</span>:m.email}</TableCell><TableCell>{roleLabel(m.role,isEn)}</TableCell><TableCell><span className={m.active?"status ok":"status pending"}>{m.registration_status==="pending_email"?"待驗證 Email":m.registration_status==="pending_review"?"待審核":m.registration_status==="rejected"?"未通過":m.active?"已開通":"已停用"}</span></TableCell><TableCell><label className="inline-flex items-center gap-2 whitespace-nowrap text-xs"><input type="checkbox" aria-label={`${m.email} ${isEn?"alert emails":"告警收信"}`} disabled={busy} checked={m.alert_email_enabled!==0} onChange={e=>void mutate({action:"alertEmailPreference",email:m.email,enabled:e.target.checked})}/>{m.alert_email_enabled!==0?(isEn?"Enabled":"接收"):(isEn?"Disabled":"不接收")}</label></TableCell><TableCell className="font-mono text-sm">{m.login_count || 0} 次</TableCell><TableCell className="text-xs text-slate-500">{m.last_login_at ? localTime(m.last_login_at) : <span className="text-slate-400">從未登入</span>}</TableCell><TableCell><div className="flex gap-2 items-center"><Button variant="ghost" size="icon-xs" title="編輯" onClick={()=>{setEditMember(m); setModal("member")}}><Pencil size={15}/></Button>{(!m.registration_status||m.registration_status==="approved")&&<Button size="sm" variant="outline" onClick={()=>setLinkMember(m)}>{isEn?"Maintainer links":"維護身分關聯"}</Button>}{!isMe && (!m.registration_status||m.registration_status==="approved") && <Button variant="outline" size="sm" onClick={()=>setAccessMember(m)}>{isEn?"Role and access":"角色與權限"}</Button>}{m.role!=="admin"&&(!m.registration_status||m.registration_status==="approved")&&<Button variant="outline" size="sm" onClick={()=>setConfirmation({action:"memberStatus",email:m.email,active:!m.active,title:m.active?"停用會員？":"恢復會員？",description:m.active?"此會員將無法查詢或下載資料，既有授權仍保留。":"此會員可重新使用已指派的設備授權。"})}>{m.active?"停用":"恢復"}</Button>}{!isMe && <Button variant="ghost" size="icon-xs" title="刪除會員" className="text-red-500 hover:text-red-600 hover:bg-red-50 ml-1" onClick={()=>setConfirmation({action:"memberDelete",email:m.email,title:`刪除會員「${m.name}」？`,description:`確定要刪除會員「${m.name}」(${m.nickname||m.email})？此操作將一併移除該會員的所有設備資料授權與登入紀錄，且無法復原。確認刪除？`})}><Trash2 size={15}/></Button>}</div></TableCell></TableRow>;})}</TableBody></Table><p className="panel-footnote">管理員建立帳號後，請自行將帳號暱稱與初始密碼交給會員；此操作不會寄送邀請信。會員可於登入後變更密碼及補填合作資料。自行註冊的申請請由上方清單審核。</p></section></>}
+  {section==="locations"&&admin&&(()=>{const filteredLocations=locations.filter(l=>(l.aslung_id+" "+l.lab_id+" "+(l.maintainer||"")).toLowerCase().includes(search.toLowerCase()));return <section className="panel"><div className="list-heading"><div className="flex items-center gap-4"><h2>設備追蹤 <span className="count">{locations.length}</span></h2><Input className="w-64 h-9 bg-white" placeholder="搜尋 ID、地點或負責人..." value={search} onChange={e=>setSearch(e.target.value)} /></div><div className="flex gap-2"><input id="loc-csv-upload" type="file" accept=".csv,.tsv,.txt" className="hidden" onChange={handleLocationCsvUpload} />{selectedLocations.size > 0 && <Button variant="destructive" onClick={()=>{setConfirmation({action:"locationDeleteBulk",ids:Array.from(selectedLocations),title:`刪除所選 ${selectedLocations.size} 筆追蹤紀錄？`,description:`將一併刪除所選 ${selectedLocations.size} 筆設備擺放位置歷史紀錄，且無法復原。確認刪除？`})}}><Trash2 size={16} className="mr-1"/>大量刪除 ({selectedLocations.size})</Button>}<Button variant="secondary" onClick={()=>setModal("locationSync")}><CloudDownload size={16} className="mr-1"/>同步 Google 試算表</Button><Button variant="outline" onClick={()=>setModal("locationImport")}><FileSpreadsheet size={16} className="mr-1"/>貼上 / 匯入試算表</Button><Button onClick={()=>{setEditLocation(null);setModal("location")}}><Plus size={16}/>新增紀錄</Button></div></div>{!filteredLocations.length?<Blank title={search?"沒有符合的追蹤紀錄":"尚無位置追蹤紀錄"} description={search?"請嘗試其他關鍵字。":"新增第一筆設備擺放位置。"} icon={MapPin}/>:<Table><TableHeader><TableRow><TableHead className="w-12 text-center font-semibold">序號</TableHead><TableHead><input type="checkbox" checked={selectedLocations.size === filteredLocations.length && filteredLocations.length > 0} onChange={e => { if(e.target.checked) setSelectedLocations(new Set(filteredLocations.map(l=>l.id))); else setSelectedLocations(new Set()); }} /></TableHead><TableHead>Lab ID (地點)</TableHead><TableHead>ASLUNG ID</TableHead><TableHead>負責人 / 維護者</TableHead><TableHead>開始時間</TableHead><TableHead>結束時間</TableHead><TableHead>狀態</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{filteredLocations.map((l,idx)=><TableRow key={l.id}><TableCell className="text-center font-mono text-xs text-slate-500">{idx+1}</TableCell><TableCell><input type="checkbox" checked={selectedLocations.has(l.id)} onChange={e => { const s = new Set(selectedLocations); if(e.target.checked) s.add(l.id); else s.delete(l.id); setSelectedLocations(s); }} /></TableCell><TableCell className="font-semibold">{l.lab_id}</TableCell><TableCell className="mono">{l.aslung_id}</TableCell><TableCell>{(()=>{const m=maintainers.find(x=>x.name===l.maintainer);if(!l.maintainer)return <span className="text-slate-400">—</span>;if(!m)return <span className="font-medium text-slate-700"><MaintainerName name={l.maintainer}/></span>;return <div className="flex items-center gap-1.5"><span className="font-semibold text-slate-800"><MaintainerName name={m.name}/></span>{m.email&&<a href={`mailto:${m.email}`} title={`寄信給 ${m.name} (${m.email})`} className="text-teal-600 hover:text-teal-800 transition-colors inline-flex items-center"><Mail size={13}/></a>}</div>;})()}</TableCell><TableCell>{localTime(l.start_time)}</TableCell><TableCell>{l.end_time?localTime(l.end_time):"—"}</TableCell><TableCell><span className={l.active?"status ok":"status pending"}>{l.active?"使用中":"已移出"}</span></TableCell><TableCell><div className="flex gap-2"><Button size="sm" variant="outline" onClick={()=>{setEditLocation(l); setModal("location")}}>編輯</Button><Button size="sm" variant="outline" onClick={()=>{setConfirmation({action:"locationDelete",id:l.id,title:"刪除此紀錄？",description:"確認後將無法復原。"})}}>刪除</Button></div></TableCell></TableRow>)}</TableBody></Table>}</section>})()}
   {section==="labs"&&admin&&<LabsView labs={labs} locations={locations} search={search} setSearch={setSearch} selectedLabs={selectedLabs} setSelectedLabs={setSelectedLabs} setEditLab={setEditLab} setModal={setModal} setConfirmation={setConfirmation} />}
   {section==="maintainers"&&admin&&<MaintainersView maintainers={maintainers} devices={devices} locations={locations} realtimeData={realtimeData} search={search} setSearch={setSearch} selectedMaintainers={selectedMaintainers} setSelectedMaintainers={setSelectedMaintainers} setEditMaintainer={setEditMaintainer} setModal={setModal} setConfirmation={setConfirmation} />}
   {section==="alerts"&&<AlertsView admin={admin} me={state?.me} alertSettings={alertSettings} alertChecks={alertChecks} alertLogs={alertLogs} devices={devices} locations={locations} maintainers={maintainers} realtimeData={realtimeData} setModal={setModal} load={load} localTime={localTime} selectedAlertChecks={selectedAlertChecks} setSelectedAlertChecks={setSelectedAlertChecks} selectedAlertLogs={selectedAlertLogs} setSelectedAlertLogs={setSelectedAlertLogs} setConfirmation={setConfirmation} />}
@@ -1105,19 +1105,19 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
  {section==='files'&&<FileManager api={request} timezone={tz} isEnglish={isEn}/>}
 
   {section==="permissions"&&admin&&<div className="space-y-6">
-    <section className="panel"><div className="list-heading"><div><h2 className="flex items-center gap-2">?鞈????唾?撖拇 <span className="count">{grantRequests.length}</span>{grantRequests.filter(r=>r.status==="PENDING").length>0&&<span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-amber-100 text-amber-800 border border-amber-300">{grantRequests.filter(r=>r.status==="PENDING").length} 蝑?撖拇</span>}</h2><p className="text-xs text-slate-500 mt-1">??刻??閰Ｘ??銋暺?(Lab ID) ?身??(ASLUNG ID) 甈??唾?嚗??蝟餌絞撠????甈?/p></div></div>{!grantRequests.length?<Blank title="撠隞颱??唾?蝝?? description="?嗡??祆??∪鞈??亥岷??唾??圈??身????甈?嚗??＊蝷箸甇方?靘恣?撖拇?? icon={KeyRound}/>:<Table><TableHeader><TableRow><TableHead className="w-12 text-center font-semibold">摨?</TableHead><TableHead>?唾???</TableHead><TableHead>?唾??</TableHead><TableHead>?唾?? (憿? / 隞?Ⅳ)</TableHead><TableHead>鈭 / 隤芣?</TableHead><TableHead>???/TableHead><TableHead>撖拇蝝??/TableHead><TableHead>??</TableHead></TableRow></TableHeader><TableBody>{grantRequests.map((req,idx)=><TableRow key={req.id}><TableCell className="text-center font-mono text-xs text-slate-500">{idx+1}</TableCell><TableCell className="mono text-xs">{localTime(req.created_at)}</TableCell><TableCell><span className="font-semibold text-slate-800">{req.member_name||req.email}</span><p className="cell-note">{req.member_nickname||(req.email.endsWith("@local.aslung")?"":req.email)}</p></TableCell><TableCell>{req.request_type==="lab"?<div className="flex items-center gap-1.5 flex-wrap"><span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-800 border border-blue-200">?? ?圈???</span><span className="mono font-bold text-blue-900">{req.lab_id}</span><span className="text-xs text-slate-500">{[req.city_name,req.town_name,req.location_name].filter(Boolean).join(" ")}</span></div>:<div className="flex items-center gap-1.5"><span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">?? 閮剖???</span><span className="mono font-bold text-teal-700">{req.aslung_id}</span></div>}</TableCell><TableCell className="max-w-xs text-sm text-slate-600 truncate" title={req.reason||""}>{req.reason||<span className="text-slate-400">??/span>}</TableCell><TableCell><span className={`status ${req.status==="APPROVED"?"ok":"pending"}`} style={req.status==="PENDING"?{background:"#fef3c7",color:"#92400e",borderColor:"#fde68a"}:req.status==="REJECTED"?{background:"#fee2e2",color:"#991b1b",borderColor:"#fecaca"}:undefined}>{req.status==="APPROVED"?"撌脫??:req.status==="REJECTED"?"撌脫?蝯?:"敺祟??}</span></TableCell><TableCell className="text-xs text-slate-500">{req.reviewed_by?<div><span>撖拇鈭綽?{req.reviewed_by}</span>{req.reviewed_at&&<div className="text-[10px] text-slate-400">{localTime(req.reviewed_at)}</div>}</div>:<span className="text-slate-400">??/span>}</TableCell><TableCell><div className="flex gap-1.5 items-center">{req.status==="PENDING"?<><Button size="sm" className="bg-teal-700 hover:bg-teal-800 h-8" onClick={()=>{setReviewRequest(req);setModal("reviewGrant");}}>?詨?</Button><Button size="sm" variant="outline" className="text-red-600 hover:bg-red-50 hover:text-red-700 h-8" onClick={()=>setConfirmation({action:"reviewGrantRequest",id:req.id,decision:"REJECTED",title:"??甇斗?甈隢?",description:`蝣箏?閬?蝯?${req.member_name||req.email} 撠?${req.request_type==="lab"?`?圈? ${req.lab_id}`:`閮剖? ${req.aslung_id}`} ????甈隢?`})}>??</Button></>:<Button size="sm" variant="ghost" className="text-slate-400 hover:text-red-600 h-8" title="?芷蝝?? onClick={()=>setConfirmation({action:"grantRequestDelete",id:req.id,title:"?芷?唾?蝝??",description:"蝣箄?敺?蝘駁甇斤??唾?蝝??})}><Trash2 size={14}/></Button>}</div></TableCell></TableRow>)}</TableBody></Table>}</section>
-    <DataGrantList grants={grants} members={members} busy={busy} canAdd={!!(devices.length||labs.length)&&members.some(m=>m.role==="member"&&m.active)} formatTime={localTime} onAdd={()=>{setGrantType("lab");setGrantLab("");setGrantDevice("");setGrantEmail("");setGrantId(null);setModal("grant");}} onEdit={g=>{setGrantType(g.grant_type==="lab"?"lab":"device");setGrantLab(g.lab_id||"");setGrantDevice(g.device_id||"");setGrantEmail(g.email);setGrantId(g.id);setModal("grant");}} onRevoke={rows=>setConfirmation({action:"revokeBulk",grants:rows.map(row=>Object.fromEntries(["id","grant_type","device_id","lab_id","email","start","end"].map(key=>[key,(row as any)[key]??null]))),title:`?日???${rows.length} 蝑?甈?`,description:"蝣箄?敺??日隞乩???蝝?暺?甈項??閮剖??仃?餉府靘?????嚗隞?????甈??迨???⊥??湔敺拙?嚗???晷????})}/>
+    <section className="panel"><div className="list-heading"><div><h2 className="flex items-center gap-2">會員資料授權申請審核 <span className="count">{grantRequests.length}</span>{grantRequests.filter(r=>r.status==="PENDING").length>0&&<span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-amber-100 text-amber-800 border border-amber-300">{grantRequests.filter(r=>r.status==="PENDING").length} 筆待審核</span>}</h2><p className="text-xs text-slate-500 mt-1">會員在資料查詢時提出之地點 (Lab ID) 或設備 (ASLUNG ID) 權限申請；核准後系統將自動開通授權。</p></div></div>{!grantRequests.length?<Blank title="尚無任何申請紀錄" description="當一般會員在資料查詢頁面申請地點或設備資料授權時，將會顯示於此處供管理員審核。" icon={KeyRound}/>:<Table><TableHeader><TableRow><TableHead className="w-12 text-center font-semibold">序號</TableHead><TableHead>申請時間</TableHead><TableHead>申請會員</TableHead><TableHead>申請項目 (類型 / 代碼)</TableHead><TableHead>事由 / 說明</TableHead><TableHead>狀態</TableHead><TableHead>審核紀錄</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{grantRequests.map((req,idx)=><TableRow key={req.id}><TableCell className="text-center font-mono text-xs text-slate-500">{idx+1}</TableCell><TableCell className="mono text-xs">{localTime(req.created_at)}</TableCell><TableCell><span className="font-semibold text-slate-800">{req.member_name||req.email}</span><p className="cell-note">{req.member_nickname||(req.email.endsWith("@local.aslung")?"":req.email)}</p></TableCell><TableCell>{req.request_type==="lab"?<div className="flex items-center gap-1.5 flex-wrap"><span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-800 border border-blue-200">📍 地點授權</span><span className="mono font-bold text-blue-900">{req.lab_id}</span><span className="text-xs text-slate-500">{[req.city_name,req.town_name,req.location_name].filter(Boolean).join(" ")}</span></div>:<div className="flex items-center gap-1.5"><span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">📟 設備授權</span><span className="mono font-bold text-teal-700">{req.aslung_id}</span></div>}</TableCell><TableCell className="max-w-xs text-sm text-slate-600 truncate" title={req.reason||""}>{req.reason||<span className="text-slate-400">—</span>}</TableCell><TableCell><span className={`status ${req.status==="APPROVED"?"ok":"pending"}`} style={req.status==="PENDING"?{background:"#fef3c7",color:"#92400e",borderColor:"#fde68a"}:req.status==="REJECTED"?{background:"#fee2e2",color:"#991b1b",borderColor:"#fecaca"}:undefined}>{req.status==="APPROVED"?"已核准":req.status==="REJECTED"?"已拒絕":"待審核"}</span></TableCell><TableCell className="text-xs text-slate-500">{req.reviewed_by?<div><span>審核人：{req.reviewed_by}</span>{req.reviewed_at&&<div className="text-[10px] text-slate-400">{localTime(req.reviewed_at)}</div>}</div>:<span className="text-slate-400">—</span>}</TableCell><TableCell><div className="flex gap-1.5 items-center">{req.status==="PENDING"?<><Button size="sm" className="bg-teal-700 hover:bg-teal-800 h-8" onClick={()=>{setReviewRequest(req);setModal("reviewGrant");}}>核准</Button><Button size="sm" variant="outline" className="text-red-600 hover:bg-red-50 hover:text-red-700 h-8" onClick={()=>setConfirmation({action:"reviewGrantRequest",id:req.id,decision:"REJECTED",title:"拒絕此授權申請？",description:`確定要拒絕 ${req.member_name||req.email} 對 ${req.request_type==="lab"?`地點 ${req.lab_id}`:`設備 ${req.aslung_id}`} 的資料授權申請？`})}>拒絕</Button></>:<Button size="sm" variant="ghost" className="text-slate-400 hover:text-red-600 h-8" title="刪除紀錄" onClick={()=>setConfirmation({action:"grantRequestDelete",id:req.id,title:"刪除申請紀錄？",description:"確認後將移除此筆申請紀錄。"})}><Trash2 size={14}/></Button>}</div></TableCell></TableRow>)}</TableBody></Table>}</section>
+    <DataGrantList grants={grants} members={members} busy={busy} canAdd={!!(devices.length||labs.length)&&members.some(m=>m.role==="member"&&m.active)} formatTime={localTime} onAdd={()=>{setGrantType("lab");setGrantLab("");setGrantDevice("");setGrantEmail("");setGrantId(null);setModal("grant");}} onEdit={g=>{setGrantType(g.grant_type==="lab"?"lab":"device");setGrantLab(g.lab_id||"");setGrantDevice(g.device_id||"");setGrantEmail(g.email);setGrantId(g.id);setModal("grant");}} onRevoke={rows=>setConfirmation({action:"revokeBulk",grants:rows.map(row=>Object.fromEntries(["id","grant_type","device_id","lab_id","email","start","end"].map(key=>[key,(row as any)[key]??null]))),title:`撤銷所選 ${rows.length} 筆授權？`,description:"確認後將撤銷以下授權紀錄。地點授權涵蓋的設備會失去該來源的存取權；其他仍有效的授權保留。此操作無法直接復原，須重新指派授權。"})}/>
 
   </div>}
  {section==="connection"&&<div className="space-y-6">
   <div className={cn("grid gap-6", admin ? "grid-cols-1 lg:grid-cols-2" : "grid-cols-1")}>
-    {admin&&<section className="panel p-7"><div className="section-icon"><Server/></div><h2>{isEn ? "EC2 MySQL Direct Connection" : "MySQL 鞈?摨怎?????}</h2><p className="text-muted-foreground mt-2">{isEn ? "Direct high-speed connection configured to the rcec_lung database on EC2." : "?祉頂蝯勗歇閮剖??箇?仿????EC2 ??rcec_lung 鞈?摨怒?}</p><div className="connection-state"><CheckCircle2 size={20} style={{color:"#10b981"}}/><div><strong>{isEn ? "Direct Connection Active" : "撌脫??身摰??}</strong><p>{isEn ? "High-performance paginated queries directly executed on rawdata table." : "蝟餌絞?湔撠?rawdata 銵冽?脰?擃??賢??閰Ｕ?}</p></div></div><h3 className="mt-6 mb-3 font-semibold text-sm">{isEn ? "Current Configuration" : "?桀????身摰?}</h3><ul className="list-disc pl-5 space-y-1 text-sm text-muted-foreground"><li>{isEn ? "Host: 35.160.61.178" : "銝餅?嚗?5.160.61.178"}</li><li>{isEn ? "Table: rcec_lung.rawdata" : "鞈?銵剁?rcec_lung.rawdata"}</li><li>{isEn ? "Timezone Base: Read as UTC+0 and transformed" : "???箸?嚗誑 UTC+0 霈?蒂頧?"}</li><li>{isEn ? "Permission Control: Strict member authorization enforcement" : "甈??批嚗撥?嗅??冽蝟餌絞???⊥?甈???}</li></ul></section>}
-    <section className="panel p-7"><div className="section-icon"><Key/></div><div className="flex items-center justify-between gap-4"><div><h2>{isEn ? "My API Access Tokens" : "?? API 摮?甈?"}</h2><p className="text-muted-foreground mt-2">{isEn ? <>Include <code>Authorization: Bearer &lt;TOKEN&gt;</code> in your HTTP request headers to authenticate and download data.</> : <>?冽???函?撘?HTTP Request 璅? <code>Authorization: Bearer &lt;TOKEN&gt;</code> ?喳隤?頨怠?銝虫?頛???/>}</p></div><Button onClick={()=>setConfirmation({action:"tokenCreate",title:isEn ? "Generate Token?" : "?Ｙ??唳???",description:isEn ? "Generate a random token for your scripts or applications." : "撠??蝯璈??唳????函??蝔?雿輻??})}>{isEn ? "Generate Token" : "?Ｙ?甈?"}</Button></div><div className="mt-6"><Table><TableHeader><TableRow><TableHead>{isEn ? "Token" : "Token 摮葡"}</TableHead><TableHead>{isEn ? "Created At" : "撱箇???"}</TableHead><TableHead>{isEn ? "Actions" : "??"}</TableHead></TableRow></TableHeader><TableBody>{tokens.map(t=><TableRow key={t.id}><TableCell className="mono font-semibold">{t.id}</TableCell><TableCell>{localTime(t.created_at)}</TableCell><TableCell><Button variant="ghost" size="sm" onClick={()=>setConfirmation({action:"tokenDelete",id:t.id,title:isEn ? "Delete Token?" : "?芷甇斗???",description:isEn ? "All applications using this token will lose access immediately. Confirm?" : "??迤?其蝙?冽迨甈???撘?蝡?⊥?????Ⅱ隤?"})}><Trash2 size={15}/></Button></TableCell></TableRow>)}{!tokens.length&&<TableRow><TableCell colSpan={3} className="text-center text-muted-foreground h-20">{isEn ? "No API tokens generated yet" : "撠?Ｙ?隞颱? API 甈?"}</TableCell></TableRow>}</TableBody></Table></div></section>
+    {admin&&<section className="panel p-7"><div className="section-icon"><Server/></div><h2>{isEn ? "EC2 MySQL Direct Connection" : "MySQL 資料庫直連狀態"}</h2><p className="text-muted-foreground mt-2">{isEn ? "Direct high-speed connection configured to the rcec_lung database on EC2." : "本系統已設定為直接連線至 EC2 的 rcec_lung 資料庫。"}</p><div className="connection-state"><CheckCircle2 size={20} style={{color:"#10b981"}}/><div><strong>{isEn ? "Direct Connection Active" : "已成功設定直連"}</strong><p>{isEn ? "High-performance paginated queries directly executed on rawdata table." : "系統直接對 rawdata 表格進行高效能分頁查詢。"}</p></div></div><h3 className="mt-6 mb-3 font-semibold text-sm">{isEn ? "Current Configuration" : "目前的對應設定"}</h3><ul className="list-disc pl-5 space-y-1 text-sm text-muted-foreground"><li>{isEn ? "Host: 35.160.61.178" : "主機：35.160.61.178"}</li><li>{isEn ? "Table: rcec_lung.rawdata" : "資料表：rcec_lung.rawdata"}</li><li>{isEn ? "Timezone Base: Read as UTC+0 and transformed" : "時間基準：以 UTC+0 讀取並轉換"}</li><li>{isEn ? "Permission Control: Strict member authorization enforcement" : "權限控制：強制套用本系統的會員授權區間"}</li></ul></section>}
+    <section className="panel p-7"><div className="section-icon"><Key/></div><div className="flex items-center justify-between gap-4"><div><h2>{isEn ? "My API Access Tokens" : "我的 API 存取權杖"}</h2><p className="text-muted-foreground mt-2">{isEn ? <>Include <code>Authorization: Bearer &lt;TOKEN&gt;</code> in your HTTP request headers to authenticate and download data.</> : <>在您的外部程式 HTTP Request 標頭加入 <code>Authorization: Bearer &lt;TOKEN&gt;</code> 即可認證身分並下載資料。</>}</p></div><Button onClick={()=>setConfirmation({action:"tokenCreate",title:isEn ? "Generate Token?" : "產生新權杖？",description:isEn ? "Generate a random token for your scripts or applications." : "將產生一組隨機的新權杖供您的應用程式使用。"})}>{isEn ? "Generate Token" : "產生權杖"}</Button></div><div className="mt-6"><Table><TableHeader><TableRow><TableHead>{isEn ? "Token" : "Token 字串"}</TableHead><TableHead>{isEn ? "Created At" : "建立時間"}</TableHead><TableHead>{isEn ? "Actions" : "操作"}</TableHead></TableRow></TableHeader><TableBody>{tokens.map(t=><TableRow key={t.id}><TableCell className="mono font-semibold">{t.id}</TableCell><TableCell>{localTime(t.created_at)}</TableCell><TableCell><Button variant="ghost" size="sm" onClick={()=>setConfirmation({action:"tokenDelete",id:t.id,title:isEn ? "Delete Token?" : "刪除此權杖？",description:isEn ? "All applications using this token will lose access immediately. Confirm?" : "所有正在使用此權杖的程式將立即無法連線。確認？"})}><Trash2 size={15}/></Button></TableCell></TableRow>)}{!tokens.length&&<TableRow><TableCell colSpan={3} className="text-center text-muted-foreground h-20">{isEn ? "No API tokens generated yet" : "尚未產生任何 API 權杖"}</TableCell></TableRow>}</TableBody></Table></div></section>
   </div>
   <ApiDocsView initialLang={isEn ? "en" : "zh"} isAdmin={admin} />
 </div>}
  </>}
- <footer className="workspace-footer"><span>ASLUNG 繚 鞈?蝞∠?撟喳</span><span className="flex items-center gap-1.5"><Eye size={12} className="text-teal-600"/> 蝬脩??赤甈⊥嚗?strong>{(state?.siteStats?.totalVisits ?? 0).toLocaleString()}</strong> 甈?span className="text-slate-400 font-normal">嚗???<strong>{state?.siteStats?.todayVisits ?? 0}</strong> 甈∴?</span></span><span><ShieldCheck size={13}/> 隡箸??函垢甈?撽?</span></footer></div></main>
+ <footer className="workspace-footer"><span>ASLUNG · 資料管理平台</span><span className="flex items-center gap-1.5"><Eye size={12} className="text-teal-600"/> 網站造訪次數：<strong>{(state?.siteStats?.totalVisits ?? 0).toLocaleString()}</strong> 次<span className="text-slate-400 font-normal">（今日 <strong>{state?.siteStats?.todayVisits ?? 0}</strong> 次）</span></span><span><ShieldCheck size={13}/> 伺服器端權限驗證</span></footer></div></main>
  {(modal==="locationSync"||modal==="locationImport")&&<DeviceImportWizard key={modal} mode={modal==="locationSync"?"google":"paste"} initialText={fleetImportText} api={request} onReload={load} onClose={()=>{setModal("");setFleetImportText("");}}/>}
  {modal==="maintainerSync"&&<MaintainerImportWizard api={request} onReload={load} onClose={()=>setModal("")} isEnglish={isEn}/>}
  {linkMember&&admin&&<MaintainerLinkDialog member={linkMember} api={request} onClose={()=>setLinkMember(null)} onSaved={load} isEnglish={isEn}/>}
@@ -1126,41 +1126,41 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
   {modal&&<DialogContent className="bg-white sm:max-w-lg max-h-[88vh] overflow-y-auto">
     <DialogHeader>
       <DialogTitle>
-        {modal==="device" ? (editDevice?"蝺刻摩 ASLUNG ID":"撱箇? ASLUNG ID")
-        : modal==="deviceQr" ? "閮剖? QR Code 璅惜"
-        : modal==="transfer" ? "蝘餉?閮剖?雿蔭" : modal==="transferBulk" ? "憭折?蝘餉?閮剖?雿蔭" : modal==="qrScanner" ? "?? ASLUNG ID QR Code"
-        : modal==="importCsv" ? "憭折??臬 CSV"
-        : modal==="alertEmailPreference" ? (isEn?"Disconnection notification settings":"?瑞???嗡縑閮剖?")
-        : modal==="profile" ? (isEn?"My collaboration profile":"????鞈?")
-        : modal==="member" ? (editMember ? "蝺刻摩?" : "?啣??")
-        : modal==="fileLink" ? "?啣?憭瑼??????甈? : modal==="fileUpload" ? "銝?唳?獢蒂????" : modal==="fileGrant" ? "閮剖?瑼????" : modal==="locationSync" ? "?郊 Google 閰衣?銵刻身?蕭頩? : modal==="locationImport" ? "?臬 / 鞎潔?閮剖?餈質馱蝝?? : modal==="location" ? (editLocation ? "蝺刻摩雿蔭蝝?? : "?啣?雿蔭蝝??)
-        : modal==="lab" ? (editLab ? "蝺刻摩?圈? (Lab ID)" : "撱箇??啣暺?(Lab ID)")
-        : modal==="labSync" ? "?郊 Google 閰衣?銵典暺澈 (Lab ID)"
-        : modal==="maintainer" ? (editMaintainer ? "蝺刻摩蝬剛風鈭箏" : "?啣?蝬剛風鈭箏")
-        : modal==="maintainerSync" ? "?郊 Google 閰衣?銵函雁霅瑚犖?∪???
-        : modal==="alertSettings" ? "閮剖??瑞???隞嗉身摰?
-        : modal==="requestGrant" ? (isEn ? "Request Device Data Access" : "?唾?閮剖?鞈???")
-        : modal==="reviewGrant" ? "撖拇閮剖????唾?"
-        : modal==="password" ? "霈撖Ⅳ"
-        : grantId ? "蝺刻摩鞈???蝝?? : "?啣?鞈???蝝??}
+        {modal==="device" ? (editDevice?"編輯 ASLUNG ID":"建立 ASLUNG ID")
+        : modal==="deviceQr" ? "設備 QR Code 標籤"
+        : modal==="transfer" ? "移轉設備位置" : modal==="transferBulk" ? "大量移轉設備位置" : modal==="qrScanner" ? "掃描 ASLUNG ID QR Code"
+        : modal==="importCsv" ? "大量匯入 CSV"
+        : modal==="alertEmailPreference" ? (isEn?"Disconnection notification settings":"斷線通知收信設定")
+        : modal==="profile" ? (isEn?"My collaboration profile":"我的合作資料")
+        : modal==="member" ? (editMember ? "編輯會員" : "新增會員")
+        : modal==="fileLink" ? "新增外部檔案連結與授權" : modal==="fileUpload" ? "上傳新檔案並指定授權" : modal==="fileGrant" ? "設定檔案授權成員" : modal==="locationSync" ? "同步 Google 試算表設備追蹤" : modal==="locationImport" ? "匯入 / 貼上設備追蹤紀錄" : modal==="location" ? (editLocation ? "編輯位置紀錄" : "新增位置紀錄")
+        : modal==="lab" ? (editLab ? "編輯地點 (Lab ID)" : "建立新地點 (Lab ID)")
+        : modal==="labSync" ? "同步 Google 試算表地點庫 (Lab ID)"
+        : modal==="maintainer" ? (editMaintainer ? "編輯維護人員" : "新增維護人員")
+        : modal==="maintainerSync" ? "同步 Google 試算表維護人員名單"
+        : modal==="alertSettings" ? "設備斷線通知與郵件設定"
+        : modal==="requestGrant" ? (isEn ? "Request Device Data Access" : "申請設備資料授權")
+        : modal==="reviewGrant" ? "審核設備授權申請"
+        : modal==="password" ? "變更密碼"
+        : grantId ? "編輯資料授權紀錄" : "新增資料授權紀錄"}
       </DialogTitle>
       <DialogDescription>
-        {modal==="device" ? "ID ?? EC2 鞈?靘??身???亦Ⅳ銝?湛?蝟餌絞撠???身??QR Code 璅惜??
-        : modal==="deviceQr" ? "? ASLUNG ID 閮剖?蝺刻??祕擃?蝐歹??舐?乩?頛?PNG ?????啗票?刻身????
-        : modal==="alertEmailPreference" ? (isEn?"Choose whether to receive offline alert emails. On-screen warnings remain visible.":"閮剖??臬?交?瑞??郎靽∴???敺?靽??恍霅衣內??)
-        : modal==="profile" ? (isEn?"Update your country, institution and collaboration project. Data permissions are assigned by the administrator.":"鋆‵?振??瑽???閮嚗??????蝞∠??∪銵身摰?)
-        : modal==="member" ? (editMember ? "靽格???祈????餃撖Ⅳ?? : "閮剖??撣唾???憪?蝣潘???餃敺霈撖Ⅳ??)
-        : modal==="fileLink" ? "鞎潔?憭銝?蝬脣?嚗蒂???臬???????～? : modal==="fileUpload" ? "銝瑼??喟頂蝯梧?銝行?摰摰??∪瑼Ｚ???頛? : modal==="fileGrant" ? "?暸???舀炎閬?銝?甇斗?獢??皜?? : modal==="locationSync" ? "?湔敺?銝?Google 閰衣?銵典?甇亥身??曆?蝵株?甇瑕蝝???芸?靽????啣????? : modal==="locationImport" ? "?舀?湔銴ˊ鞎潔? Google 閰衣?銵刻”?潘?????CSV 瑼??寞活?臬?? : modal==="location" ? "閮?閮剖?嚗??怠?憭?暺??桀???曆?蝵株?????
-        : modal==="lab" ? "閮剖?撖阡?摰斗?蝡??誨蝣潦腦撣???漣璅???
-        : modal==="labSync" ? "?湔敺?Google 閰衣?銵?(gid=1071144150) ?郊?圈?摨怨????芸??湔?暹?蝝??
-        : modal==="maintainer" ? "蝬剛風鈭箏憪?撠?閮剖?餈質馱銋?鞎砌犖甈??芸????
-        : modal==="maintainerSync" ? "?湔敺?Google 閰衣?銵?(gid=603688252) ?郊蝬剛風鈭箏?舐窗鞈???
-        : modal==="alertSettings" ? "閮剖?瘥?憭?瑼Ｘ銝甈∟身?蝺?瘜?隞亙?撖?霅衣??瑞??瑼餉? SMTP 隡箸??具?
-        : modal==="requestGrant" ? (isEn ? "Enter the ASLUNG ID and purpose to request data access. Once approved by the administrator, you can query and download data." : "頛詨甈脩隢??? ASLUNG ID ?牧??蝞∠??⊥???喳?亥岷??頛府閮剖??豢???)
-        : modal==="reviewGrant" ? "蝣箄?銝行?摰????鞈?摮???嚗?????喳蝡?亥岷閰脰身??
-        : modal==="importCsv" ? "隢????寧?鞈??澆?隤芣?敺??單?獢?鞎潔?鞈???
-        : modal==="password" ? "霈敺??餃???蝵殷?隢蝙?冽撖Ⅳ??餃??
-        : "????臬???閮剖????????詨???身???湔??????}
+        {modal==="device" ? "ID 應與 EC2 資料來源的設備識別碼一致，系統將自動生成設備 QR Code 標籤。"
+        : modal==="deviceQr" ? "包含 ASLUNG ID 設備編號的實體標籤，可直接下載 PNG 圖檔或列印貼在設備上。"
+        : modal==="alertEmailPreference" ? (isEn?"Choose whether to receive offline alert emails. On-screen warnings remain visible.":"設定是否接收斷線告警信，關閉後仍保留畫面警示。")
+        : modal==="profile" ? (isEn?"Update your country, institution and collaboration project. Data permissions are assigned by the administrator.":"補填國家、機構與合作計畫；資料存取權限由管理員另行設定。")
+        : modal==="member" ? (editMember ? "修改會員的基本資料與登入密碼。" : "設定會員帳號與初始密碼；會員登入後可變更密碼。")
+        : modal==="fileLink" ? "貼上外部下載網址，並指定可存取連結的會員。" : modal==="fileUpload" ? "上傳檔案至系統，並指定特定會員可檢視與下載。" : modal==="fileGrant" ? "勾選授權可檢視與下載此檔案的會員清單。" : modal==="locationSync" ? "直接從線上 Google 試算表同步設備擺放位置與歷史紀錄，自動保留手動新增的紀錄。" : modal==="locationImport" ? "支援直接複製貼上 Google 試算表表格，或上傳 CSV 檔案批次匯入。" : modal==="location" ? "記錄設備（包含國外站點）目前的擺放位置與期間。"
+        : modal==="lab" ? "設定實驗室或站點的代碼、縣市、區鄉鎮與座標資料。"
+        : modal==="labSync" ? "直接從 Google 試算表 (gid=1071144150) 同步地點庫資料，自動更新現有紀錄。"
+        : modal==="maintainer" ? "維護人員姓名將與設備追蹤之負責人欄位自動關聯。"
+        : modal==="maintainerSync" ? "直接從 Google 試算表 (gid=603688252) 同步維護人員聯絡資料。"
+        : modal==="alertSettings" ? "設定每隔多久檢查一次設備斷線狀況，以及寄送告警的斷線門檻與 SMTP 伺服器。"
+        : modal==="requestGrant" ? (isEn ? "Enter the ASLUNG ID and purpose to request data access. Once approved by the administrator, you can query and download data." : "輸入欲申請存取的 ASLUNG ID 與說明，管理員核准後即可查詢與下載該設備數據。")
+        : modal==="reviewGrant" ? "確認並指定核准開通的資料存取期間，完成後會員即可立即查詢該設備。"
+        : modal==="importCsv" ? "請參考下方的資料格式說明後上傳檔案或貼上資料。"
+        : modal==="password" ? "變更後將登出所有裝置，請使用新密碼重新登入。"
+        : "指定會員可存取的設備與資料期間；相同會員與設備會更新原有授權。"}
       </DialogDescription>
     </DialogHeader>
     <form key={modal+grantDevice+grantEmail} className="modal-form" onSubmit={e=>{
@@ -1175,7 +1175,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
           void mutate({action:grantId?"grant":"grantBulk",id:grantId,grantType,targets:grantType==="device"?grantDevices:grantLabs,deviceId:grantType==="device"?grantDevice:null,labId:grantType==="lab"?grantLab:null,email:grantEmail,start:zoned(String(p.start)),end:p.end?zoned(String(p.end)):null});
         }else if(modal==="labSync"){
           setBusy(true);
-          void request("/api/manage",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"labSyncGoogle",url:p.url})}).then(async res=>{await load();setModal("");toast.success(`?郊??嚗?湔 ${res.synced||0} 蝑暺??);}).catch(e=>toast.error((e as Error).message)).finally(()=>setBusy(false));
+          void request("/api/manage",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"labSyncGoogle",url:p.url})}).then(async res=>{await load();setModal("");toast.success(`同步成功！共更新 ${res.synced||0} 筆地點資料`);}).catch(e=>toast.error((e as Error).message)).finally(()=>setBusy(false));
         }else if(modal==="lab"){
           void mutate({action:"lab",...p});
         }else if(modal==="maintainer"){
@@ -1186,12 +1186,12 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
           void mutate({action: editLocation ? "locationUpdate" : "locationAdd", id: editLocation?.id, ...p, startTime:zoned(String(p.startTime)), endTime:p.endTime?zoned(String(p.endTime)):null});
         }else if(modal==="importCsv"){
           const text=String(p.csvText||"").trim();
-          if(!text)throw new Error("隢票銝???);
+          if(!text)throw new Error("請貼上資料");
           void parseAndImportCsv(text);
         }else if (modal==="transferBulk"){ void mutate({action:"transferBulk", aslungIds: Array.from(selectedDevices), labId: String(p.labId)}).then(() => setSelectedDevices(new Set())); }else if (modal==="transfer"){
           void (async()=>{
             if(await mutate({action:"transfer",...p})){
-              if(confirm("蝘餉???嚗n\n?臬蝯?閰脰身????鞈???嚗n(?仿??詻Ⅱ摰???甈?蝯??喟?剁?銝行?撘??刻身摰???暺??瘨?蝜潛?瘝輻??甈?")){
+              if(confirm("移轉成功！\n\n是否結束該設備先前的資料授權？\n(若點選「確定」，原授權將結算至現在，並會引導您設定新授權。若點選「取消」則繼續沿用原授權)")){
                 if(await mutate({action:"endGrants",aslungId:String(p.aslungId)})){
                   setGrantType("device");setGrantDevice(String(p.aslungId));setGrantLab("");setGrantEmail("");setGrantId(null);setModal("grant");
                 }
@@ -1207,12 +1207,12 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
         } else if (modal === "fileLink") {
           setBusy(true);
           void request("/api/files",{method:"POST",body:JSON.stringify({action:"fileLink",name:p.name,url:p.url,description:p.description||"",emails:Array.from(uploadEmails)})})
-            .then(async()=>{await load();setModal("");toast.success(isEn?"External link added.":"憭???撌脫憓?);})
+            .then(async()=>{await load();setModal("");toast.success(isEn?"External link added.":"外部連結已新增。");})
             .catch(e=>toast.error((e as Error).message)).finally(()=>setBusy(false));
         } else if (modal === "fileUpload") {
           const fileInput = e.currentTarget.querySelector('input[type="file"]') as HTMLInputElement;
           const file = fileInput?.files?.[0];
-          if (!file) throw new Error("隢??銝??獢?);
+          if (!file) throw new Error("請選擇要上傳的檔案。");
           const formData = new FormData();
           formData.append("file", file);
           formData.append("description", String(p.description || ""));
@@ -1224,7 +1224,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
           }).then(async () => {
             await load();
             setModal("");
-            toast.success("瑼?銝??嚗?);
+            toast.success("檔案上傳成功！");
           }).catch(e => toast.error((e as Error).message)).finally(() => setBusy(false));
         } else if (modal === "fileGrant") {
           if (!selectedFile) return;
@@ -1234,15 +1234,15 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
           const aslungId = String(p.aslungId || "").trim();
           const labId = String(p.labId || requestLabId || "").trim();
           const reason = String(p.reason || "").trim();
-          if (reqType === "lab" && !labId) throw new Error("隢?炬?唾??暺?(Lab ID)??);
-          if (reqType === "device" && !aslungId) throw new Error("隢撓?交炬?唾???ASLUNG ID??);
+          if (reqType === "lab" && !labId) throw new Error("請選擇欲申請的地點 (Lab ID)。");
+          if (reqType === "device" && !aslungId) throw new Error("請輸入欲申請的 ASLUNG ID。");
           void mutate({ action: "requestGrant", requestType: reqType, aslungId, labId, reason }).then(ok => {
             if (ok) {
               setRequestAslungId("");
               setRequestLabId("");
               setRequestReason("");
               setModal("");
-              toast.success("???唾?撌脤嚗?蝑?蝞∠??∪祟?詻?);
+              toast.success("授權申請已送出！請等待管理員審核。");
             }
           });
         } else if (modal === "reviewGrant") {
@@ -1254,7 +1254,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
             if (ok) {
               setModal("");
               setReviewRequest(null);
-              toast.success(decision === "APPROVED" ? "撌脫?隢蒂?身??甈?" : "撌脫?蝯府?唾???);
+              toast.success(decision === "APPROVED" ? "已核准申請並開通設備授權！" : "已拒絕該申請。");
             }
           });
         } else {
@@ -1265,26 +1265,26 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       }
     }}>
       <datalist id="lab-datalist">{labs.map(l=><option key={l.id} value={l.id}>{[l.city_name,l.town_name,l.location_name].filter(Boolean).join(" ")}</option>)}</datalist>
-      <datalist id="maintainer-datalist">{maintainers.map(m=><option key={m.name} value={m.name} translate="no">{m.english_name?m.english_name+" 繚 ":""}{m.email}</option>)}</datalist>
+      <datalist id="maintainer-datalist">{maintainers.map(m=><option key={m.name} value={m.name} translate="no">{m.english_name?m.english_name+" · ":""}{m.email}</option>)}</datalist>
       {modal==="device"?<>
         <Label htmlFor="device-id">ASLUNG ID</Label>
-        <Input id="device-id" name="id" required maxLength={80} placeholder="靘? ASLUNG_001" pattern="[A-Za-z0-9_-]+" defaultValue={editDevice?.id||liveQrId||""} readOnly={!!editDevice} onChange={e=>setLiveQrId(e.target.value.trim())}/>
-        <Label htmlFor="status">閮剖????/Label><select id="status" name="status" className="w-full h-11 border px-3 rounded-md bg-white" defaultValue={editDevice?.status||"DEPLOYED"} onChange={e=>{const labIn=document.getElementById("lab-id-device") as HTMLInputElement;if(labIn&&(e.target.value==="STANDBY"||e.target.value==="MAINTENANCE"||e.target.value==="RETIRED"||e.target.value==="LOST"))labIn.value="";}}><option value="DEPLOYED">雿輻銝?(Deployed)</option><option value="STANDBY">敺銝?(Standby)</option><option value="MAINTENANCE">蝬凋耨銝?(Maintenance)</option><option value="RETIRED">撌脣撱?(Retired)</option><option value="LOST">?箏仃 (Lost)</option></select><Label htmlFor="lab-id-device">?桀?雿蔭 / 撖阡?摰?/Label>
-        <Input id="lab-id-device" name="labId" list="lab-datalist" maxLength={160} placeholder="靘?嚗?憭祕撽恕 A" defaultValue={editDevice ? (currentDeployments.get(editDevice.id)?.lab_id || "") : ""}/>
-        <Label htmlFor="description">?酉</Label>
-        <Textarea id="description" name="description" maxLength={1000} placeholder="?詨‵" defaultValue={editDevice?.description||""}/>
+        <Input id="device-id" name="id" required maxLength={80} placeholder="例如 ASLUNG_001" pattern="[A-Za-z0-9_-]+" defaultValue={editDevice?.id||liveQrId||""} readOnly={!!editDevice} onChange={e=>setLiveQrId(e.target.value.trim())}/>
+        <Label htmlFor="status">設備狀態</Label><select id="status" name="status" className="w-full h-11 border px-3 rounded-md bg-white" defaultValue={editDevice?.status||"DEPLOYED"} onChange={e=>{const labIn=document.getElementById("lab-id-device") as HTMLInputElement;if(labIn&&(e.target.value==="STANDBY"||e.target.value==="MAINTENANCE"||e.target.value==="RETIRED"||e.target.value==="LOST"))labIn.value="";}}><option value="DEPLOYED">使用中 (Deployed)</option><option value="STANDBY">待命中 (Standby)</option><option value="MAINTENANCE">維修中 (Maintenance)</option><option value="RETIRED">已報廢 (Retired)</option><option value="LOST">遺失 (Lost)</option></select><Label htmlFor="lab-id-device">目前位置 / 實驗室</Label>
+        <Input id="lab-id-device" name="labId" list="lab-datalist" maxLength={160} placeholder="例如：國外實驗室 A" defaultValue={editDevice ? (currentDeployments.get(editDevice.id)?.lab_id || "") : ""}/>
+        <Label htmlFor="description">備註</Label>
+        <Textarea id="description" name="description" maxLength={1000} placeholder="選填" defaultValue={editDevice?.description||""}/>
         <div className="mt-4 p-4 border rounded-lg bg-slate-50 flex flex-col items-center">
-          <div className="text-xs font-semibold text-slate-600 mb-2 flex items-center gap-1.5"><QrCode size={14}/> ?芸??? QR Code 閮剖?璅惜?汗</div>
+          <div className="text-xs font-semibold text-slate-600 mb-2 flex items-center gap-1.5"><QrCode size={14}/> 自動生成 QR Code 設備標籤預覽</div>
           {liveQrUrl ? (
             <div className="flex flex-col items-center gap-2">
               <img src={liveQrUrl} alt="QR Code Label" className="w-44 h-auto rounded border shadow-sm bg-white" />
               <div className="flex gap-2 mt-1">
-                <Button type="button" size="xs" variant="outline" onClick={()=>{const a=document.createElement("a");a.href=liveQrUrl;a.download=`ASLUNG_${liveQrId||editDevice?.id}_QR.png`;a.click();}}><Download size={13} className="mr-1"/>銝?璅惜??</Button>
-                <Button type="button" size="xs" variant="outline" onClick={()=>printQrLabel(liveQrUrl, liveQrId||editDevice?.id)}>?璅惜</Button>
+                <Button type="button" size="xs" variant="outline" onClick={()=>{const a=document.createElement("a");a.href=liveQrUrl;a.download=`ASLUNG_${liveQrId||editDevice?.id}_QR.png`;a.click();}}><Download size={13} className="mr-1"/>下載標籤圖檔</Button>
+                <Button type="button" size="xs" variant="outline" onClick={()=>printQrLabel(liveQrUrl, liveQrId||editDevice?.id)}>列印標籤</Button>
               </div>
             </div>
           ) : (
-            <div className="text-xs text-slate-400 py-4">隢銝頛詨 ASLUNG ID嚗頂蝯勗??芸??? QR Code 璅惜</div>
+            <div className="text-xs text-slate-400 py-4">請在上方輸入 ASLUNG ID，系統將自動生成 QR Code 標籤</div>
           )}
         </div>
       </> : modal==="deviceQr"?<>
@@ -1295,78 +1295,78 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
               <div className="text-center mb-4">
                 <p className="text-lg font-bold mono text-slate-800 tracking-wide">{qrDevice?.id}</p><p className="text-xs text-blue-600 font-mono mt-0.5 break-all">{typeof window !== "undefined" ? `${window.location.origin}/?id=${qrDevice?.id}` : ""}</p>
                 <p className="text-xs text-slate-500 mt-1">
-                  ?桀?雿蔭嚗(() => { const activeLoc = locations.find(l=>l.aslung_id===qrDevice?.id&&l.active&&!l.end_time); if (activeLoc) return activeLoc.lab_id; const locName = qrDevice?.location || locations.find(l=>l.aslung_id===qrDevice?.id)?.lab_id; return locName ? `${locName} (?活)` : "??; })()} 繚 ???{qrDevice?.status === "DEPLOYED" ? "雿輻銝? : qrDevice?.status === "STANDBY" ? "敺銝? : qrDevice?.status === "MAINTENANCE" ? "蝬凋耨銝? : qrDevice?.status === "RETIRED" ? "撌脣撱? : "?箏仃"}
+                  目前位置：{(() => { const activeLoc = locations.find(l=>l.aslung_id===qrDevice?.id&&l.active&&!l.end_time); if (activeLoc) return activeLoc.lab_id; const locName = qrDevice?.location || locations.find(l=>l.aslung_id===qrDevice?.id)?.lab_id; return locName ? `${locName} (前次)` : "無"; })()} · 狀態：{qrDevice?.status === "DEPLOYED" ? "使用中" : qrDevice?.status === "STANDBY" ? "待命中" : qrDevice?.status === "MAINTENANCE" ? "維修中" : qrDevice?.status === "RETIRED" ? "已報廢" : "遺失"}
                 </p>
                 {qrDevice?.description && <p className="text-xs text-slate-400 mt-0.5">{qrDevice.description}</p>}
               </div>
               <div className="flex gap-3">
-                <Button type="button" variant="outline" onClick={()=>{const a=document.createElement("a");a.href=viewQrUrl;a.download=`ASLUNG_${qrDevice?.id}_QR.png`;a.click();}}><Download size={15} className="mr-1.5"/>銝? PNG ??</Button>
-                <Button type="button" onClick={()=>printQrLabel(viewQrUrl, qrDevice?.id)}>?璅惜鞎潛?</Button>
+                <Button type="button" variant="outline" onClick={()=>{const a=document.createElement("a");a.href=viewQrUrl;a.download=`ASLUNG_${qrDevice?.id}_QR.png`;a.click();}}><Download size={15} className="mr-1.5"/>下載 PNG 圖檔</Button>
+                <Button type="button" onClick={()=>printQrLabel(viewQrUrl, qrDevice?.id)}>列印標籤貼紙</Button>
               </div>
             </>
           ) : (
-            <div className="py-12 text-slate-400 text-sm">甇??? QR Code??/div>
+            <div className="py-12 text-slate-400 text-sm">正在生成 QR Code…</div>
           )}
         </div>
       </> : modal==="transfer"?<>
-        <div className="mb-4 text-sm text-slate-600">閮剖? <strong className="mono">{transferDevice?.id}</strong> 撠宏頧?唬?蝵殷?蝟餌絞???蝞??蝵桃?蝝?蒂撱箇??啁???/div>
+        <div className="mb-4 text-sm text-slate-600">設備 <strong className="mono">{transferDevice?.id}</strong> 將移轉至新位置，系統會自動結算當前位置的紀錄並建立新紀錄。</div>
         <input type="hidden" name="aslungId" value={transferDevice?.id||""} />
-        <Label htmlFor="lab-id">?唬?蝵?/ 撖阡?摰文?蝔?/Label>
-        <Input id="lab-id" name="labId" list="lab-datalist" required maxLength={160} placeholder="靘?嚗?憭祕撽恕 A" />
+        <Label htmlFor="lab-id">新位置 / 實驗室名稱</Label>
+        <Input id="lab-id" name="labId" list="lab-datalist" required maxLength={160} placeholder="例如：國外實驗室 A" />
       
       </> : modal==="transferBulk"?<>
-        <div className="mb-4 text-sm text-slate-600">撠?<strong>{selectedDevices.size}</strong> ?啗身?宏頧?唬?蝵柴?/div>
-        <Label htmlFor="lab-id-bulk">?唬?蝵?/ 撖阡?摰文?蝔?/Label>
-        <Input id="lab-id-bulk" name="labId" list="lab-datalist" required maxLength={160} placeholder="靘?嚗?憭祕撽恕 A" />
+        <div className="mb-4 text-sm text-slate-600">將 <strong>{selectedDevices.size}</strong> 台設備移轉至新位置。</div>
+        <Label htmlFor="lab-id-bulk">新位置 / 實驗室名稱</Label>
+        <Input id="lab-id-bulk" name="labId" list="lab-datalist" required maxLength={160} placeholder="例如：國外實驗室 A" />
       </> : modal==="qrScanner"?<>
         <div id="reader" className="w-full overflow-hidden rounded-md bg-slate-100 min-h-[300px]"></div>
-        <p className="text-center text-sm text-slate-500 mt-4">隢??豢?撠?閮剖???QR Code</p>
-      </> : modal==="alertEmailPreference"?<div className="space-y-4"><p className="text-sm text-slate-500">{state?.me.email}</p><label className="flex items-center gap-3"><input type="checkbox" name="enabled" value="1" defaultChecked={state?.me.alert_email_enabled!==0}/>{isEn?"Receive device disconnection notifications":"?交閮剖??瑞??靽?}</label><p className="text-xs leading-6 text-slate-500">{isEn?"Email is sent only for devices assigned to you as maintainer. Devices with no uploads or outages longer than one year only show warnings. This setting does not affect registration or account emails.":"??嗆鞎痊蝬剛風閮剖??蝺???芯??單??瑞?頞?銝撟渡?閮剖??＊蝷箄郎蝷箝迨閮剖?銝蔣?輯酉??撣唾??賊?靽∩辣??}</p></div> : modal==="profile"?<MemberProfileFields profile={state?.me} isEnglish={isEn}/> : modal==="member"?<>
+        <p className="text-center text-sm text-slate-500 mt-4">請將相機對準設備的 QR Code</p>
+      </> : modal==="alertEmailPreference"?<div className="space-y-4"><p className="text-sm text-slate-500">{state?.me.email}</p><label className="flex items-center gap-3"><input type="checkbox" name="enabled" value="1" defaultChecked={state?.me.alert_email_enabled!==0}/>{isEn?"Receive device disconnection notifications":"接收設備斷線通知信"}</label><p className="text-xs leading-6 text-slate-500">{isEn?"Email is sent only for devices assigned to you as maintainer. Devices with no uploads or outages longer than one year only show warnings. This setting does not affect registration or account emails.":"僅接收您負責維護設備的斷線通知。從未上傳或斷線超過一年的設備僅顯示警示。此設定不影響註冊及帳號相關信件。"}</p></div> : modal==="profile"?<MemberProfileFields profile={state?.me} isEnglish={isEn}/> : modal==="member"?<>
 
         {editMember && <input type="hidden" name="originalEmail" value={editMember.email} />}
-        <Label htmlFor="member-name">?憪?</Label>
+        <Label htmlFor="member-name">會員姓名</Label>
         <Input id="member-name" name="name" required maxLength={160} defaultValue={editMember?.name||""}/>
-        <Label htmlFor="member-nickname">?撣唾? (?梁迂)</Label>
-        <Input id="member-nickname" name="nickname" required maxLength={80} placeholder="靘?嚗ser123" pattern="[A-Za-z0-9_\\-]+" defaultValue={editMember?.nickname||""}/>
-        <Label htmlFor="email">Email (?詨‵)</Label>
+        <Label htmlFor="member-nickname">會員帳號 (暱稱)</Label>
+        <Input id="member-nickname" name="nickname" required maxLength={80} placeholder="例如：user123" pattern="[A-Za-z0-9_\\-]+" defaultValue={editMember?.nickname||""}/>
+        <Label htmlFor="email">Email (選填)</Label>
         <Input id="email" name="email" type="email" maxLength={254} defaultValue={editMember?.email?.endsWith("@local.aslung") ? "" : editMember?.email||""}/>
-        <Label htmlFor="initial-password">{editMember ? "?啣?蝣?(?乩?靽格隢?蝛綽??喳? 12 摮?)" : "??撖Ⅳ嚗撠?12 摮?嚗?}</Label>
+        <Label htmlFor="initial-password">{editMember ? "新密碼 (若不修改請留空，至少 12 字元)" : "初始密碼（至少 12 字元）"}</Label>
         <Input id="initial-password" name="password" type="password" autoComplete="new-password" required={!editMember} minLength={12} maxLength={128}/>
-        {!editMember&&<><Label htmlFor="new-member-role">?閫</Label><select id="new-member-role" name="role" defaultValue="basic" className="h-10 rounded border bg-white px-3"><option value="basic">銝?祆??∴?瘨??蝡?瑼?嚗?/option><option value="member">?弦?嚗?甈??閰Ｚ?銝?嚗?/option><option value="viewer">鞈?瑼Ｚ??嚗?甈???靘閰ｇ?</option></select></>}
+        {!editMember&&<><Label htmlFor="new-member-role">會員角色</Label><select id="new-member-role" name="role" defaultValue="basic" className="h-10 rounded border bg-white px-3"><option value="basic">一般會員（消息、文章與檔案）</option><option value="member">研究會員（授權資料查詢與下載）</option><option value="viewer">資料檢視會員（授權資料僅供查詢）</option></select></>}
         <MemberProfileFields profile={editMember||{}} isEnglish={isEn}/>
       </> : modal==="password"?<>
-        <Label htmlFor="current-password">?桀?撖Ⅳ</Label>
+        <Label htmlFor="current-password">目前密碼</Label>
         <Input id="current-password" name="currentPassword" type="password" autoComplete="current-password" required maxLength={128}/>
-        <Label htmlFor="new-password">?啣?蝣潘??喳? 12 摮?嚗?/Label>
+        <Label htmlFor="new-password">新密碼（至少 12 字元）</Label>
         <Input id="new-password" name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={128}/>
       </> : modal==="importCsv"?<>
-        <p className="text-slate-600 mb-2">隢銝?湔 <strong>鞎潔?鞈?</strong>嚗?暺銝??敺?<strong>.csv / .txt</strong> 瑼?銝??/p>
+        <p className="text-slate-600 mb-2">請在下方直接 <strong>貼上資料</strong>，或點選下方按鈕從 <strong>.csv / .txt</strong> 檔案上傳。</p>
         <div className="bg-blue-50/50 p-3 rounded-md border border-blue-100 mb-4">
           <ul className="list-disc pl-5 space-y-1 text-blue-800 text-xs">
-            <li>瘥?銝蝑??澆?嚗?strong>ASLUNG ID, ?桀?雿蔭</strong>嚗?蝵桃?詨‵嚗?/li>
-            <li>蝟餌絞??蕭?交?憿???擗?撘?嚗???詻?蝺????/li>
+            <li>每行一筆，格式：<strong>ASLUNG ID, 目前位置</strong>（位置為選填）。</li>
+            <li>系統會自動忽略標題列與多餘的引號，僅限英數、底線、連字號。</li>
           </ul>
         </div>
-        <Textarea id="csv-paste" name="csvText" rows={8} className="font-mono text-sm" placeholder={`蝭?嚗nAL-0805, 瘜啣?撖阡?摰么nAL-0806, ?\nAL-0886`} />
+        <Textarea id="csv-paste" name="csvText" rows={8} className="font-mono text-sm" placeholder={`範例：\nAL-0805, 泰國實驗室\nAL-0806, 蒙古\nAL-0886`} />
             </> : (modal==="fileUpload"||modal==="fileLink")?<>
         {modal==="fileLink"?<>
-          <Label htmlFor="external-file-name">{isEn?"File name":"瑼??迂"}</Label>
+          <Label htmlFor="external-file-name">{isEn?"File name":"檔案名稱"}</Label>
           <Input id="external-file-name" name="name" required maxLength={255}/>
-          <Label htmlFor="external-file-url">{isEn?"External download URL":"憭銝?蝬脣?"}</Label>
+          <Label htmlFor="external-file-url">{isEn?"External download URL":"外部下載網址"}</Label>
           <Input id="external-file-url" name="url" type="url" required maxLength={4096} placeholder="https://..."/>
-          <p className="text-xs leading-6 text-slate-500">{isEn?"The site controls access to this link. Configure file sharing and expiry on the external platform separately. No external file is copied to this server.":"?祉??批隤啗摮????嚗??冽?獢???西身?澈甈?嚗???????勗??典像?唳捱摰?獢???鋆賢?祉???}</p>
-        </>:<><Label htmlFor="upload-file">?豢?瑼?</Label><Input id="upload-file" name="file" type="file" required className="cursor-pointer bg-white" /></>}
-        <Label htmlFor="upload-desc">瑼?隤芣? / ?酉 (?詨‵)</Label>
-        <Textarea id="upload-desc" name="description" maxLength={2000} placeholder="靘?嚗?025 撟湔陸??暺皜祆甇??" rows={2} />
+          <p className="text-xs leading-6 text-slate-500">{isEn?"The site controls access to this link. Configure file sharing and expiry on the external platform separately. No external file is copied to this server.":"本站控制誰能存取連結；外部檔案仍需另設分享權限，連結有效期限由外部平台決定。檔案不會複製到本站。"}</p>
+        </>:<><Label htmlFor="upload-file">選擇檔案</Label><Input id="upload-file" name="file" type="file" required className="cursor-pointer bg-white" /></>}
+        <Label htmlFor="upload-desc">檔案說明 / 備註 (選填)</Label>
+        <Textarea id="upload-desc" name="description" maxLength={2000} placeholder="例如：2025 年泰國站點監測校正報告書" rows={2} />
         <div className="mt-3">
           <div className="flex items-center justify-between mb-2">
-            <Label className="font-semibold text-slate-800">?晷??? (?臬???嚗?/Label>
+            <Label className="font-semibold text-slate-800">指派授權成員 (可多選)：</Label>
             <div className="flex gap-2">
               <Button type="button" size="xs" variant="outline" onClick={() => {
                 const memberEmails = members.filter(m => m.role === "member" && m.active).map(m => m.email);
                 setUploadEmails(new Set(memberEmails));
-              }}>?券銝?祆???/Button>
-              <Button type="button" size="xs" variant="outline" onClick={() => setUploadEmails(new Set())}>?券皜</Button>
+              }}>全選一般會員</Button>
+              <Button type="button" size="xs" variant="outline" onClick={() => setUploadEmails(new Set())}>全部清除</Button>
             </div>
           </div>
           <div className="max-h-44 overflow-y-auto border rounded-md p-2.5 space-y-1.5 bg-slate-50">
@@ -1383,28 +1383,28 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                   }}
                 />
                 <span className="font-medium text-slate-800">{m.name}</span>
-                <span className="text-xs text-slate-400">({m.nickname || (m.email.endsWith("@local.aslung") ? "?⊥蝔? : m.email)})</span>
+                <span className="text-xs text-slate-400">({m.nickname || (m.email.endsWith("@local.aslung") ? "無暱稱" : m.email)})</span>
               </label>
             ))}
             {members.filter(m => m.role === "member" && m.active).length === 0 && (
-              <p className="text-xs text-slate-400 py-2 text-center">?桀??⊥????祆???/p>
+              <p className="text-xs text-slate-400 py-2 text-center">目前無有效一般會員</p>
             )}
           </div>
         </div>
       </> : modal==="fileGrant"?<>
         <div className="bg-slate-50 p-3 rounded-lg border mb-3">
-          <p className="text-xs text-slate-500">?桀?瑼?</p>
+          <p className="text-xs text-slate-500">目前檔案</p>
           <p className="text-sm font-semibold text-slate-800 mt-0.5">{selectedFile?.name}</p>
           {selectedFile?.description && <p className="text-xs text-slate-500 mt-1">{selectedFile.description}</p>}
         </div>
         <div className="flex items-center justify-between mb-2">
-          <Label className="font-semibold text-slate-800">?晷?舀炎閬?銝????∴?</Label>
+          <Label className="font-semibold text-slate-800">指派可檢視與下載的會員：</Label>
           <div className="flex gap-2">
             <Button type="button" size="xs" variant="outline" onClick={() => {
               const memberEmails = members.filter(m => m.role === "member" && m.active).map(m => m.email);
               setFileGrantEmails(new Set(memberEmails));
-            }}>?券銝?祆???/Button>
-            <Button type="button" size="xs" variant="outline" onClick={() => setFileGrantEmails(new Set())}>?券皜</Button>
+            }}>全選一般會員</Button>
+            <Button type="button" size="xs" variant="outline" onClick={() => setFileGrantEmails(new Set())}>全部清除</Button>
           </div>
         </div>
         <div className="max-h-52 overflow-y-auto border rounded-md p-2.5 space-y-1.5 bg-slate-50">
@@ -1421,101 +1421,101 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                 }}
               />
               <span className="font-medium text-slate-800">{m.name}</span>
-              <span className="text-xs text-slate-400">({m.nickname || (m.email.endsWith("@local.aslung") ? "?⊥蝔? : m.email)})</span>
+              <span className="text-xs text-slate-400">({m.nickname || (m.email.endsWith("@local.aslung") ? "無暱稱" : m.email)})</span>
             </label>
           ))}
           {members.filter(m => m.role === "member" && m.active).length === 0 && (
-            <p className="text-xs text-slate-400 py-2 text-center">?桀??⊥????祆???/p>
+            <p className="text-xs text-slate-400 py-2 text-center">目前無有效一般會員</p>
           )}
         </div>
       </> : modal==="location"?<>
         {editLocation && <input type="hidden" name="id" value={editLocation.id}/>}
-        <Label htmlFor="lab-id">Lab ID / ?箸?圈?</Label>
-        <Input id="lab-id" name="labId" list="lab-datalist" required maxLength={160} placeholder="靘? ??撖阡?摰?A" defaultValue={editLocation?.lab_id||""}/>
-        <Label htmlFor="maintainer">鞎痊鈭?/ 蝬剛風??(?詨‵)</Label>
-        <Input id="maintainer" name="maintainer" list="maintainer-datalist" maxLength={80} placeholder="靘?嚗撐?餌???蝝?" defaultValue={editLocation?.maintainer||""}/>
+        <Label htmlFor="lab-id">Lab ID / 擺放地點</Label>
+        <Input id="lab-id" name="labId" list="lab-datalist" required maxLength={160} placeholder="例如 國外實驗室 A" defaultValue={editLocation?.lab_id||""}/>
+        <Label htmlFor="maintainer">負責人 / 維護者 (選填)</Label>
+        <Input id="maintainer" name="maintainer" list="maintainer-datalist" maxLength={80} placeholder="例如：張喻翔、劉純湖" defaultValue={editLocation?.maintainer||""}/>
         <Label htmlFor="aslung-id-sel">ASLUNG ID</Label>
-        <select id="aslung-id-sel" name="aslungId" className="w-full h-11 border px-3 rounded-md bg-white" required defaultValue={editLocation?.aslung_id||""}><option value="">?豢?閮剖?</option>{devices.map(d=><option key={d.id} value={d.id}>{d.id} 繚 {d.name}</option>)}</select>
-        <Label htmlFor="loc-start">???? ({tz})</Label>
+        <select id="aslung-id-sel" name="aslungId" className="w-full h-11 border px-3 rounded-md bg-white" required defaultValue={editLocation?.aslung_id||""}><option value="">選擇設備</option>{devices.map(d=><option key={d.id} value={d.id}>{d.id} · {d.name}</option>)}</select>
+        <Label htmlFor="loc-start">開始時間 ({tz})</Label>
         <Input id="loc-start" name="startTime" type="datetime-local" defaultValue={editLocation?.start_time ? formatInTimeZone(new Date(editLocation.start_time), tz, "yyyy-MM-dd'T'HH:mm") : today()+"T00:00"} required/>
-        <Label htmlFor="loc-end">蝯??? ({tz})</Label>
+        <Label htmlFor="loc-end">結束時間 ({tz})</Label>
         <Input id="loc-end" name="endTime" type="datetime-local" defaultValue={editLocation?.end_time ? formatInTimeZone(new Date(editLocation.end_time), tz, "yyyy-MM-dd'T'HH:mm") : ""} />
-        <Label className="flex items-center gap-2 mt-4"><input type="checkbox" name="active" value="1" defaultChecked={editLocation ? !!editLocation.active : true} /> ?桀??冽迨雿蔭 (Active)</Label>
+        <Label className="flex items-center gap-2 mt-4"><input type="checkbox" name="active" value="1" defaultChecked={editLocation ? !!editLocation.active : true} /> 目前在此位置 (Active)</Label>
       </> : modal==="lab"?<>
-        <Label htmlFor="lab-id-field">Lab ID (?圈?霅蝣?</Label>
-        <Input id="lab-id-field" name="id" required maxLength={80} placeholder="靘?嚗SLUNG_LAB_01" defaultValue={editLab?.id||""} readOnly={!!editLab}/>
+        <Label htmlFor="lab-id-field">Lab ID (地點識別碼)</Label>
+        <Input id="lab-id-field" name="id" required maxLength={80} placeholder="例如：ASLUNG_LAB_01" defaultValue={editLab?.id||""} readOnly={!!editLab}/>
         <div className="grid grid-cols-2 gap-3 mt-2">
           <div>
-            <Label htmlFor="city-name">蝮???迂</Label>
-            <Input id="city-name" name="city_name" placeholder="靘?嚗??" defaultValue={editLab?.city_name||""}/>
+            <Label htmlFor="city-name">縣市名稱</Label>
+            <Input id="city-name" name="city_name" placeholder="例如：台北市" defaultValue={editLab?.city_name||""}/>
           </div>
           <div>
-            <Label htmlFor="town-name">?撣?</Label>
-            <Input id="town-name" name="town_name" placeholder="靘?嚗?皜臬?" defaultValue={editLab?.town_name||""}/>
+            <Label htmlFor="town-name">鄉鎮市區</Label>
+            <Input id="town-name" name="town_name" placeholder="例如：南港區" defaultValue={editLab?.town_name||""}/>
           </div>
         </div>
-        <Label htmlFor="loc-name" className="mt-2">?圈??迂</Label>
-        <Input id="loc-name" name="location_name" placeholder="靘?嚗葉??啣?霈銝剖?" defaultValue={editLab?.location_name||""}/>
+        <Label htmlFor="loc-name" className="mt-2">地點名稱</Label>
+        <Input id="loc-name" name="location_name" placeholder="例如：中研院環境變遷中心" defaultValue={editLab?.location_name||""}/>
         <div className="grid grid-cols-2 gap-3 mt-2">
           <div>
-            <Label htmlFor="lab-lat">蝺臬漲 (Lat)</Label>
-            <Input id="lab-lat" name="lat" type="number" step="any" placeholder="靘?嚗?5.0421" defaultValue={editLab?.lat ?? ""}/>
+            <Label htmlFor="lab-lat">緯度 (Lat)</Label>
+            <Input id="lab-lat" name="lat" type="number" step="any" placeholder="例如：25.0421" defaultValue={editLab?.lat ?? ""}/>
           </div>
           <div>
-            <Label htmlFor="lab-lon">蝬漲 (Lon)</Label>
-            <Input id="lab-lon" name="lon" type="number" step="any" placeholder="靘?嚗?21.6145" defaultValue={editLab?.lon ?? ""}/>
+            <Label htmlFor="lab-lon">經度 (Lon)</Label>
+            <Input id="lab-lon" name="lon" type="number" step="any" placeholder="例如：121.6145" defaultValue={editLab?.lon ?? ""}/>
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3 mt-2">
           <div>
-            <Label htmlFor="lab-height">擃漲</Label>
-            <Input id="lab-height" name="height" placeholder="靘?嚗?5m" defaultValue={editLab?.height||""}/>
+            <Label htmlFor="lab-height">高度</Label>
+            <Input id="lab-height" name="height" placeholder="例如：15m" defaultValue={editLab?.height||""}/>
           </div>
           <div>
-            <Label htmlFor="lab-source">鞈?靘?</Label>
-            <Input id="lab-source" name="source" placeholder="靘?嚗SLUNG" defaultValue={editLab?.source||""}/>
+            <Label htmlFor="lab-source">資料來源</Label>
+            <Input id="lab-source" name="source" placeholder="例如：ASLUNG" defaultValue={editLab?.source||""}/>
           </div>
         </div>
-        <Label htmlFor="lab-cmd" className="mt-2">?誘 / ?酉</Label>
-        <Input id="lab-cmd" name="command" placeholder="?詨‵" defaultValue={editLab?.command||""}/>
-        <Label htmlFor="lab-desc" className="mt-2">隤芣? / ?酉</Label>
-        <Textarea id="lab-desc" name="description" placeholder="閰喟敦?圈?鞈??牧??.." rows={2} defaultValue={editLab?.description||""}/>
+        <Label htmlFor="lab-cmd" className="mt-2">指令 / 備註</Label>
+        <Input id="lab-cmd" name="command" placeholder="選填" defaultValue={editLab?.command||""}/>
+        <Label htmlFor="lab-desc" className="mt-2">說明 / 備註</Label>
+        <Textarea id="lab-desc" name="description" placeholder="詳細地點資訊或說明..." rows={2} defaultValue={editLab?.description||""}/>
       </> : modal==="labSync"?<>
         <div className="bg-emerald-50/80 p-3.5 rounded-lg border border-emerald-200 mb-4 text-xs text-emerald-800 space-y-1.5">
-          <p className="font-semibold text-emerald-900 flex items-center gap-1.5"><CloudDownload size={14}/> Google 閰衣?銵典暺澈?郊嚗?/p>
-          <p>??蝟餌絞撠?乩?頛?銝岫蝞”銝西??啣暺澈 (Lab ID, 蝮??, ?, ?圈??迂, 蝬楝摨衣?)??/p>
-          <p>???∠ UPSERT 璈嚗??Lab ID 撠??堆???Lab ID 撠?憓?/p>
+          <p className="font-semibold text-emerald-900 flex items-center gap-1.5"><CloudDownload size={14}/> Google 試算表地點庫同步：</p>
+          <p>• 系統將直接下載線上試算表並自動更新地點庫 (Lab ID, 縣市, 鄉鎮, 地點名稱, 經緯度等)。</p>
+          <p>• 採用 UPSERT 機制：相同 Lab ID 將自動更新，新 Lab ID 將自動新增。</p>
         </div>
-        <Label htmlFor="lab-sync-url">Google 閰衣?銵函雯? (gid=1071144150)</Label>
+        <Label htmlFor="lab-sync-url">Google 試算表網址 (gid=1071144150)</Label>
         <Input id="lab-sync-url" name="url" required defaultValue="https://docs.google.com/spreadsheets/d/1Vzaz14hHco2u8nmjoKBqDC12k-OX6lMjyrP_UhAhZrI/edit?gid=1071144150#gid=1071144150"/>
       </> : modal==="maintainer"?<>
-        <Label htmlFor="m-name">蝬剛風鈭箏憪?</Label>
-        <Input id="m-name" name="name" required maxLength={80} placeholder="靘?嚗撐?餌?" defaultValue={editMaintainer?.name||""} readOnly={!!editMaintainer} translate="no"/>
-        <Label htmlFor="m-english-name" className="mt-2">{isEn?"English display name (optional)":"?望?蝔勗嚗憛恬?"}</Label>
+        <Label htmlFor="m-name">維護人員姓名</Label>
+        <Input id="m-name" name="name" required maxLength={80} placeholder="例如：張喻翔" defaultValue={editMaintainer?.name||""} readOnly={!!editMaintainer} translate="no"/>
+        <Label htmlFor="m-english-name" className="mt-2">{isEn?"English display name (optional)":"英文稱呼（選填）"}</Label>
         <Input id="m-english-name" name="english_name" maxLength={160} placeholder="Full English name" defaultValue={editMaintainer?.english_name||""} translate="no"/>
-        <p className="text-xs text-slate-500">{isEn?"Shown in English without automatic name translation. Leave blank to keep the original name.":"?望?隞?＊蝷箸迨摰蝔勗嚗憛急?靽???蝔梧?銝?蕃霅臬???}</p>
-        <Label htmlFor="m-email" className="mt-2">銝餉??舐窗 Email嚗??????霅佗?</Label>
-        <Input id="m-email" name="email" type="email" required maxLength={160} placeholder="靘?嚗aintainer@example.com" defaultValue={editMaintainer?.email||""}/>
-        <p className="text-xs text-slate-500">{isEn?"Linked maintainer identities send alerts to linked member accounts according to member email settings.":"撌脰身摰??⊿??舐?蝬剛風頨怠?嚗?霅行靘??臬董?????⊥靽∟身摰???}</p><Label htmlFor="m-email-test" className="mt-2">皜祈岫??Email (?詨‵)</Label>
-        <Input id="m-email-test" name="email_test" type="email" maxLength={160} placeholder="?詨‵嚗?冽皜祈岫璅∪?" defaultValue={editMaintainer?.email_test||""}/>
-        <label className="flex items-center gap-2 mt-3"><input type="checkbox" name="offline_email_enabled" value="1" defaultChecked={editMaintainer?.offline_email_enabled!==0}/>{isEn?"Receive disconnection notifications":"?交?瑞??"}</label>
-        <p className="text-xs leading-6 text-slate-500">{isEn?"Turning this off stops disconnection emails for this maintainer, including linked members and test addresses. On-screen warnings remain. Google Sheet sync preserves this setting.":"??敺?甇斤雁霅瑚犖?∠??瑞??撠?甇Ｗ???????葫閰虫縑蝞梧?嚗?Ｚ郎蝷箔?靽???甇?Google 閰衣?銵冽?靽?甇方身摰?}</p>
-        <Label htmlFor="m-phone" className="mt-2">?舐窗?餉店 (?詨‵)</Label>
-        <Input id="m-phone" name="phone" maxLength={50} placeholder="靘?嚗?912-345-678" defaultValue={editMaintainer?.phone||""}/>
-        <Label htmlFor="m-notes" className="mt-2">?酉 (?詨‵)</Label>
-        <Textarea id="m-notes" name="notes" placeholder="鞎痊????酉鈭?..." rows={2} defaultValue={editMaintainer?.notes||""}/>
+        <p className="text-xs text-slate-500">{isEn?"Shown in English without automatic name translation. Leave blank to keep the original name.":"英文介面會顯示此完整稱呼；未填時保留原名稱，不自動翻譯姓名。"}</p>
+        <Label htmlFor="m-email" className="mt-2">主要聯絡 Email（無會員關聯時寄送告警）</Label>
+        <Input id="m-email" name="email" type="email" required maxLength={160} placeholder="例如：maintainer@example.com" defaultValue={editMaintainer?.email||""}/>
+        <p className="text-xs text-slate-500">{isEn?"Linked maintainer identities send alerts to linked member accounts according to member email settings.":"已設定會員關聯的維護身分，告警改依關聯帳號與各會員收信設定寄送。"}</p><Label htmlFor="m-email-test" className="mt-2">測試用 Email (選填)</Label>
+        <Input id="m-email-test" name="email_test" type="email" maxLength={160} placeholder="選填，可用於測試模式" defaultValue={editMaintainer?.email_test||""}/>
+        <label className="flex items-center gap-2 mt-3"><input type="checkbox" name="offline_email_enabled" value="1" defaultChecked={editMaintainer?.offline_email_enabled!==0}/>{isEn?"Receive disconnection notifications":"接收斷線通知"}</label>
+        <p className="text-xs leading-6 text-slate-500">{isEn?"Turning this off stops disconnection emails for this maintainer, including linked members and test addresses. On-screen warnings remain. Google Sheet sync preserves this setting.":"關閉後，此維護人員的斷線通知將停止寄送（包含關聯會員及測試信箱），畫面警示仍保留。同步 Google 試算表會保留此設定。"}</p>
+        <Label htmlFor="m-phone" className="mt-2">聯絡電話 (選填)</Label>
+        <Input id="m-phone" name="phone" maxLength={50} placeholder="例如：0912-345-678" defaultValue={editMaintainer?.phone||""}/>
+        <Label htmlFor="m-notes" className="mt-2">備註 (選填)</Label>
+        <Textarea id="m-notes" name="notes" placeholder="負責區域或備註事項..." rows={2} defaultValue={editMaintainer?.notes||""}/>
       </> : modal==="alertSettings"?<>
         <div className="space-y-4">
           <label className="flex items-center gap-2 text-sm font-semibold text-slate-800 cursor-pointer">
             <input type="checkbox" name="enabled" value="1" defaultChecked={alertSettings?.enabled !== 0} />
-            ??摰????蝺?霅衣??
+            啟用背景定時監控與離線告警發送
           </label>
           <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                <Clock size={14} className="text-teal-600" /> 瑼Ｘ???餌?閮剖?
+                <Clock size={14} className="text-teal-600" /> 檢查排程頻率設定
               </span>
-              <span className="text-[11px] text-slate-400">??嚗tz}</span>
+              <span className="text-[11px] text-slate-400">時區：{tz}</span>
             </div>
 
             <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-200/70 rounded-lg text-xs font-medium">
@@ -1528,7 +1528,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                <span>?梧?</span> ?箏???
+                <span>⏱️</span> 固定間隔
               </button>
               <button
                 type="button"
@@ -1539,7 +1539,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                <span>??</span> 瘥予?箏???
+                <span>📅</span> 每天固定時間
               </button>
               <button
                 type="button"
@@ -1550,18 +1550,18 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                <span>??</span> 瘥勗摰???
+                <span>📆</span> 每週固定時間
               </button>
             </div>
 
             <input type="hidden" name="schedule_type" value={alertScheduleType} />
 
-            {/* 璅∪? 1: ?箏??? */}
+            {/* 模式 1: 固定間隔 */}
             {alertScheduleType === "interval" && (
               <div className="bg-white p-3 rounded-md border border-slate-200 space-y-1">
                 <input type="hidden" name="schedule_time" value={alertSettings?.schedule_time || "09:00"} />
                 <input type="hidden" name="schedule_days" value={alertSettings?.schedule_days || "1,2,3,4,5"} />
-                <Label htmlFor="check-interval" className="text-xs">瑼Ｘ?? (??)</Label>
+                <Label htmlFor="check-interval" className="text-xs">檢查間隔 (分鐘)</Label>
                 <Input
                   id="check-interval"
                   name="check_interval_mins"
@@ -1570,16 +1570,16 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                   defaultValue={alertSettings?.check_interval_mins || 60}
                   required
                 />
-                <p className="text-[11px] text-slate-400">隞亙摰??蝥炎?交??身????撱箄降瘥?30嚚?0 ??銝甈∴?</p>
+                <p className="text-[11px] text-slate-400">以固定頻率持續檢查所有設備狀態（建議每 30～60 分鐘一次）</p>
               </div>
             )}
 
-            {/* 璅∪? 2: 瘥予?箏??? */}
+            {/* 模式 2: 每天固定時間 */}
             {alertScheduleType === "daily" && (
               <div className="bg-white p-3 rounded-md border border-slate-200 space-y-1">
                 <input type="hidden" name="check_interval_mins" value={alertSettings?.check_interval_mins || 60} />
                 <input type="hidden" name="schedule_days" value={alertSettings?.schedule_days || "1,2,3,4,5"} />
-                <Label htmlFor="schedule-time-daily" className="text-xs">瘥?瑁?瑼Ｘ?? ({tz})</Label>
+                <Label htmlFor="schedule-time-daily" className="text-xs">每日執行檢查時間 ({tz})</Label>
                 <Input
                   id="schedule-time-daily"
                   name="schedule_time"
@@ -1587,11 +1587,11 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                   defaultValue={alertSettings?.schedule_time || "09:00"}
                   required
                 />
-                <p className="text-[11px] text-slate-400">瘥予?圈???????炎?亥身?蝺?瘜蒂?潮縑隞塚??嗅予銝?銴??</p>
+                <p className="text-[11px] text-slate-400">每天到達指定時間時自動檢查設備斷線狀況並發送信件（當天不重複發送）</p>
               </div>
             )}
 
-            {/* 璅∪? 3: 瘥勗摰???*/}
+            {/* 模式 3: 每週固定時間 */}
             {alertScheduleType === "weekly" && (
               <div className="bg-white p-3 rounded-md border border-slate-200 space-y-2.5">
                 <input type="hidden" name="check_interval_mins" value={alertSettings?.check_interval_mins || 60} />
@@ -1599,41 +1599,41 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
 
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <Label className="text-xs">瘥望炎?交???(?臬???嚗?/Label>
+                    <Label className="text-xs">每週檢查星期 (可多選)：</Label>
                     <div className="flex gap-1">
                       <button
                         type="button"
                         onClick={() => setAlertScheduleDays("1,2,3,4,5")}
                         className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600"
                       >
-                        ?曹??喃?
+                        週一至五
                       </button>
                       <button
                         type="button"
                         onClick={() => setAlertScheduleDays("1,2,3,4,5,6,0")}
                         className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600"
                       >
-                        瘥予
+                        每天
                       </button>
                       <button
                         type="button"
                         onClick={() => setAlertScheduleDays("6,0")}
                         className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600"
                       >
-                        ?望
+                        週末
                       </button>
                     </div>
                   </div>
 
                   <div className="grid grid-cols-7 gap-1">
                     {[
-                      { d: "1", label: "?曹?" },
-                      { d: "2", label: "?曹?" },
-                      { d: "3", label: "?曹?" },
-                      { d: "4", label: "?勗?" },
-                      { d: "5", label: "?曹?" },
-                      { d: "6", label: "?勗" },
-                      { d: "0", label: "?望" },
+                      { d: "1", label: "週一" },
+                      { d: "2", label: "週二" },
+                      { d: "3", label: "週三" },
+                      { d: "4", label: "週四" },
+                      { d: "5", label: "週五" },
+                      { d: "6", label: "週六" },
+                      { d: "0", label: "週日" },
                     ].map(item => {
                       const isSelected = alertScheduleDays.split(",").map(x => x.trim()).includes(item.d);
                       return (
@@ -1667,7 +1667,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                 </div>
 
                 <div>
-                  <Label htmlFor="schedule-time-weekly" className="text-xs">?瑁?瑼Ｘ?? ({tz})</Label>
+                  <Label htmlFor="schedule-time-weekly" className="text-xs">執行檢查時間 ({tz})</Label>
                   <Input
                     id="schedule-time-weekly"
                     name="schedule_time"
@@ -1676,12 +1676,12 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                     required
                   />
                   <p className="text-[11px] text-slate-400 mt-1">
-                    ?冽??貊????圈?甇斗????芸??瑁??瑞?瑼Ｘ嚗歇?賂?{
+                    在所選的星期到達此時間時自動執行斷線檢查（已選：{
                       alertScheduleDays.split(",").map(x => {
-                        const m: Record<string, string> = { "1": "銝", "2": "鈭?, "3": "銝?, "4": "??, "5": "鈭?, "6": "??, "0": "?? };
+                        const m: Record<string, string> = { "1": "一", "2": "二", "3": "三", "4": "四", "5": "五", "6": "六", "0": "日" };
                         return m[x.trim()] || x;
-                      }).join("??)
-                    }嚗?
+                      }).join("、")
+                    }）
                   </p>
                 </div>
               </div>
@@ -1689,48 +1689,48 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
           </div>
 
           <div>
-            <Label htmlFor="offline-threshold">?瑞??文??瑼?(??)</Label>
+            <Label htmlFor="offline-threshold">斷線判定門檻 (分鐘)</Label>
             <Input id="offline-threshold" name="offline_threshold_mins" type="number" min={5} defaultValue={alertSettings?.offline_threshold_mins || 60} required />
-            <p className="text-[11px] text-slate-400 mt-1">頞?甇斗???豢??唾??箸蝺?(?身 60 ??)</p>
+            <p className="text-[11px] text-slate-400 mt-1">超過此時間無數據即視為斷線 (預設 60 分鐘)</p>
           </div>
           <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
             <input type="checkbox" name="use_test_email" value="1" defaultChecked={!!alertSettings?.use_test_email} />
-            ?芸??潮皜祈岫靽∠拳 (mail_test)
+            優先發送至測試信箱 (mail_test)
           </label>
           <div className="border-t pt-3">
-            <h4 className="text-xs font-bold text-slate-700 mb-2">SMTP ?萎辣隡箸??刻身摰?(?詨‵)</h4>
-            <p className="text-[11px] text-slate-400 mb-3">?交閮剖? SMTP嚗頂蝯勗?隞乓芋?祈??芋撘?雿蒂摰閮??澆?霅行隤葉??/p>
+            <h4 className="text-xs font-bold text-slate-700 mb-2">SMTP 郵件伺服器設定 (選填)</h4>
+            <p className="text-[11px] text-slate-400 mb-3">若未設定 SMTP，系統將以「模擬記錄模式」運作並完整記錄於告警日誌中。</p>
             <div className="grid grid-cols-3 gap-2 mb-2">
               <div className="col-span-2">
-                <Label htmlFor="smtp-host" className="text-xs">SMTP 銝餅? (Host)</Label>
-                <Input id="smtp-host" name="smtp_host" placeholder="靘?嚗mtp.gmail.com" defaultValue={alertSettings?.smtp_host || ""} />
+                <Label htmlFor="smtp-host" className="text-xs">SMTP 主機 (Host)</Label>
+                <Input id="smtp-host" name="smtp_host" placeholder="例如：smtp.gmail.com" defaultValue={alertSettings?.smtp_host || ""} />
               </div>
               <div>
-                <Label htmlFor="smtp-port" className="text-xs">????(Port)</Label>
+                <Label htmlFor="smtp-port" className="text-xs">連接埠 (Port)</Label>
                 <Input id="smtp-port" name="smtp_port" type="number" placeholder="587" defaultValue={alertSettings?.smtp_port || 587} />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2 mb-2">
               <div>
-                <Label htmlFor="smtp-user" className="text-xs">撣唾? (User)</Label>
-                <Input id="smtp-user" name="smtp_user" placeholder="靘?嚗lert@aslung.tw" defaultValue={alertSettings?.smtp_user || ""} />
+                <Label htmlFor="smtp-user" className="text-xs">帳號 (User)</Label>
+                <Input id="smtp-user" name="smtp_user" placeholder="例如：alert@aslung.tw" defaultValue={alertSettings?.smtp_user || ""} />
               </div>
               <div>
-                <Label htmlFor="smtp-pass" className="text-xs">撖Ⅳ (Password)</Label>
-                <Input id="smtp-pass" name="smtp_pass" type="password" placeholder="?乩?靽格隢?蝛? />
+                <Label htmlFor="smtp-pass" className="text-xs">密碼 (Password)</Label>
+                <Input id="smtp-pass" name="smtp_pass" type="password" placeholder="若不修改請留空" />
               </div>
             </div>
             <div>
-              <Label htmlFor="smtp-from" className="text-xs">?潔縑鈭箏? (From Header)</Label>
-              <Input id="smtp-from" name="smtp_from" placeholder="靘?嚗SLUNG ??葫蝟餌絞 <alert@aslung.tw>" defaultValue={alertSettings?.smtp_from || ""} />
+              <Label htmlFor="smtp-from" className="text-xs">發信人地址 (From Header)</Label>
+              <Input id="smtp-from" name="smtp_from" placeholder="例如：ASLUNG 監測系統 <alert@aslung.tw>" defaultValue={alertSettings?.smtp_from || ""} />
             </div>
           </div>
         </div>
       </> : modal==="requestGrant"?<>
         <div className="bg-teal-50/80 p-3.5 rounded-lg border border-teal-200 mb-3 text-xs text-teal-900 space-y-1">
-          <p className="font-semibold flex items-center gap-1.5"><ShieldCheck size={14}/> {isEn ? "Application Notes:" : "?唾?隤芣?嚗?}</p>
-          <p>{isEn ? "??You can request batch access by Lab ID (all current & future devices at that site) or by individual ASLUNG ID." : "???典?豢??暺?(Lab ID)?隢府蝡??券閮剖?嚗?芯??啣?閮剖?嚗????閮剖? (ASLUNG ID)?隢?}</p>
-          <p>{isEn ? "??After submitting, the administrator will review your request. Once approved, you can view and download data here." : "???敺頂蝯勗??蝞∠??∪祟?賂??詨?敺?臬甇斗閰Ｚ?銝?閰脩?暺?閮剖??皜祆??}</p>
+          <p className="font-semibold flex items-center gap-1.5"><ShieldCheck size={14}/> {isEn ? "Application Notes:" : "申請說明："}</p>
+          <p>{isEn ? "• You can request batch access by Lab ID (all current & future devices at that site) or by individual ASLUNG ID." : "• 您可選擇按「地點 (Lab ID)」申請該站點全部設備（含未來新增設備），或按「個別設備 (ASLUNG ID)」申請。"}</p>
+          <p>{isEn ? "• After submitting, the administrator will review your request. Once approved, you can view and download data here." : "• 送出後系統將通知管理員審核，核准後即可在此查詢與下載該站點或設備的監測數據。"}</p>
         </div>
 
         <div className="flex rounded-lg border border-slate-200 p-1 bg-slate-50 gap-1 mb-3">
@@ -1743,8 +1743,8 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <span>?? {isEn ? "By Lab ID (Location)" : "?暺隢?(Lab ID)"}</span>
-            <span className="text-[10px] bg-blue-100 text-blue-800 px-1.5 py-0.2 rounded font-normal">{isEn ? "Batch" : "?寥???"}</span>
+            <span>📍 {isEn ? "By Lab ID (Location)" : "按地點申請 (Lab ID)"}</span>
+            <span className="text-[10px] bg-blue-100 text-blue-800 px-1.5 py-0.2 rounded font-normal">{isEn ? "Batch" : "批量授權"}</span>
           </button>
           <button
             type="button"
@@ -1755,14 +1755,14 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <span>?? {isEn ? "By ASLUNG ID (Device)" : "?身?隢?(ASLUNG ID)"}</span>
-            <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded font-normal">{isEn ? "Single" : "?格?"}</span>
+            <span>📟 {isEn ? "By ASLUNG ID (Device)" : "按設備申請 (ASLUNG ID)"}</span>
+            <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded font-normal">{isEn ? "Single" : "單機"}</span>
           </button>
         </div>
 
         {requestType === "lab" ? (
           <div>
-            <Label htmlFor="req-lab-id">{isEn ? "Select Location (Lab ID)" : "?豢??圈? (Lab ID)"}</Label>
+            <Label htmlFor="req-lab-id">{isEn ? "Select Location (Lab ID)" : "選擇地點 (Lab ID)"}</Label>
             {pick(
               requestLabId,
               setRequestLabId,
@@ -1770,22 +1770,22 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                 const locName = [l.city_name, l.town_name, l.location_name].filter(Boolean).join(" ");
                 return {
                   value: l.id,
-                  label: `${l.id}${locName ? " 繚 " + locName : ""}`
+                  label: `${l.id}${locName ? " · " + locName : ""}`
                 };
               }),
-              isEn ? "Select a location (Lab ID)" : "?豢?閬隢??圈? (Lab ID)"
+              isEn ? "Select a location (Lab ID)" : "選擇要申請的地點 (Lab ID)"
             )}
             <input type="hidden" name="labId" value={requestLabId} />
-            <p className="text-[11px] text-blue-600 mt-1">? ?詨?敺??臬??府蝡???摮??芯?隤踹?身??皜祈???/p>
+            <p className="text-[11px] text-blue-600 mt-1">💡 核准後將可存取該站點所有現存與未來調入的設備量測資料。</p>
           </div>
         ) : (
           <div>
-            <Label htmlFor="req-aslung-id">{isEn ? "ASLUNG ID (Device Identifier)" : "ASLUNG ID (閮剖?蝺刻?)"}</Label>
+            <Label htmlFor="req-aslung-id">{isEn ? "ASLUNG ID (Device Identifier)" : "ASLUNG ID (設備編號)"}</Label>
             <Input
               id="req-aslung-id"
               name="aslungId"
               maxLength={80}
-              placeholder={isEn ? "e.g., AL-0001" : "靘?嚗L-0001"}
+              placeholder={isEn ? "e.g., AL-0001" : "例如：AL-0001"}
               value={requestAslungId}
               onChange={e=>setRequestAslungId(e.target.value.toUpperCase())}
               className="font-mono uppercase font-semibold"
@@ -1793,12 +1793,12 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
           </div>
         )}
 
-        <Label htmlFor="req-reason" className="mt-3">{isEn ? "Purpose / Reason (Optional)" : "?唾?鈭 / 隤芣? (?詨‵)"}</Label>
+        <Label htmlFor="req-reason" className="mt-3">{isEn ? "Purpose / Reason (Optional)" : "申請事由 / 說明 (選填)"}</Label>
         <Textarea
           id="req-reason"
           name="reason"
           maxLength={500}
-          placeholder={isEn ? "Briefly describe your research purpose or usage for faster review..." : "隢陛餈唳?蝙?券?瘙??弦?券?隞亙蝞∠??∪翰?祟??.."}
+          placeholder={isEn ? "Briefly describe your research purpose or usage for faster review..." : "請簡述您的使用需求或研究用途，以利管理員快速審核..."}
           rows={3}
           value={requestReason}
           onChange={e=>setRequestReason(e.target.value)}
@@ -1806,8 +1806,8 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
         {grantRequests.length > 0 && (
           <div className="mt-4 border-t pt-3">
             <h4 className="text-xs font-bold text-slate-700 mb-2 flex items-center justify-between">
-              <span>{isEn ? `My Requests (${grantRequests.length})` : `???唾?蝝??(${grantRequests.length})`}</span>
-              <span className="text-[11px] text-slate-400 font-normal">{isEn ? "Ordered by submission time" : "靘隢???摨?}</span>
+              <span>{isEn ? `My Requests (${grantRequests.length})` : `我的申請紀錄 (${grantRequests.length})`}</span>
+              <span className="text-[11px] text-slate-400 font-normal">{isEn ? "Ordered by submission time" : "依申請時間排序"}</span>
             </h4>
             <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
               {grantRequests.map(gr => (
@@ -1816,18 +1816,18 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                     <div className="flex items-center gap-2">
                       {gr.request_type === "lab" ? (
                         <div className="flex items-center gap-1">
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-800 border border-blue-200">?? ?圈?</span>
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-800 border border-blue-200">📍 地點</span>
                           <span className="font-mono font-bold text-blue-900">{gr.lab_id}</span>
                           <span className="text-[11px] text-slate-600 truncate">{[gr.city_name, gr.town_name, gr.location_name].filter(Boolean).join(" ")}</span>
                         </div>
                       ) : (
                         <div className="flex items-center gap-1">
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">?? 閮剖?</span>
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">📟 設備</span>
                           <span className="font-mono font-bold text-slate-800">{gr.aslung_id}</span>
                         </div>
                       )}
                       <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${gr.status === "APPROVED" ? "bg-emerald-100 text-emerald-800 border border-emerald-300" : gr.status === "REJECTED" ? "bg-red-100 text-red-800 border border-red-300" : "bg-amber-100 text-amber-800 border border-amber-300"}`}>
-                        {gr.status === "APPROVED" ? (isEn ? "Approved" : "撌脫??) : gr.status === "REJECTED" ? (isEn ? "Rejected" : "撌脫?蝯?) : (isEn ? "Pending" : "敺祟??)}
+                        {gr.status === "APPROVED" ? (isEn ? "Approved" : "已核准") : gr.status === "REJECTED" ? (isEn ? "Rejected" : "已拒絕") : (isEn ? "Pending" : "待審核")}
                       </span>
                     </div>
                     {gr.reason && <p className="text-slate-600 text-[11px] mt-0.5 truncate">{gr.reason}</p>}
@@ -1839,8 +1839,8 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                       variant="ghost"
                       size="icon-xs"
                       className="text-slate-400 hover:text-red-600 shrink-0"
-                      title={isEn ? "Withdraw request" : "?文??唾?"}
-                      onClick={() => setConfirmation({ action: "grantRequestDelete", id: gr.id, title: isEn ? "Withdraw this request?" : "?文?甇斗?甈隢?", description: isEn ? `Are you sure you want to withdraw this request?` : `蝣箏?閬?迨蝑?甈隢?` })}
+                      title={isEn ? "Withdraw request" : "撤回申請"}
+                      onClick={() => setConfirmation({ action: "grantRequestDelete", id: gr.id, title: isEn ? "Withdraw this request?" : "撤回此授權申請？", description: isEn ? `Are you sure you want to withdraw this request?` : `確定要撤回此筆授權申請？` })}
                     >
                       <Trash2 size={13} />
                     </Button>
@@ -1855,17 +1855,17 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
           <div className="space-y-3">
             <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs space-y-1.5">
               <div className="flex justify-between">
-                <span className="text-slate-500">?唾??嚗?/span>
+                <span className="text-slate-500">申請會員：</span>
                 <span className="font-bold text-slate-800">{reviewRequest.member_name || reviewRequest.email} ({reviewRequest.email})</span>
               </div>
               <div className="flex justify-between items-center">
-                <span className="text-slate-500">??憿?嚗?/span>
+                <span className="text-slate-500">授權類型：</span>
                 <span className={`font-semibold px-2 py-0.5 rounded text-[11px] ${reviewRequest.request_type === "lab" ? "bg-blue-100 text-blue-800 border border-blue-200" : "bg-emerald-100 text-emerald-800 border border-emerald-200"}`}>
-                  {reviewRequest.request_type === "lab" ? "?? ?圈????? (Lab ID)" : "?? ?桐?閮剖??? (ASLUNG ID)"}
+                  {reviewRequest.request_type === "lab" ? "📍 地點動態授權 (Lab ID)" : "📟 單一設備授權 (ASLUNG ID)"}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">{reviewRequest.request_type === "lab" ? "?唾??圈?嚗? : "?唾?閮剖?嚗?}</span>
+                <span className="text-slate-500">{reviewRequest.request_type === "lab" ? "申請地點：" : "申請設備："}</span>
                 <span className="font-mono font-bold text-teal-700">
                   {reviewRequest.request_type === "lab"
                     ? `${reviewRequest.lab_id} ${[reviewRequest.city_name, reviewRequest.town_name, reviewRequest.location_name].filter(Boolean).join(" ")}`
@@ -1874,19 +1874,19 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
               </div>
               {reviewRequest.reason && (
                 <div className="flex justify-between">
-                  <span className="text-slate-500 shrink-0">?唾?鈭嚗?/span>
+                  <span className="text-slate-500 shrink-0">申請事由：</span>
                   <span className="text-slate-700 text-right">{reviewRequest.reason}</span>
                 </div>
               )}
               <div className="flex justify-between">
-                <span className="text-slate-500">?唾???嚗?/span>
+                <span className="text-slate-500">申請時間：</span>
                 <span className="text-slate-600">{localTime(reviewRequest.created_at)}</span>
               </div>
             </div>
             <input type="hidden" name="id" value={reviewRequest.id} />
             <input type="hidden" name="decision" value="APPROVED" />
             <div>
-              <Label htmlFor="review-start" className="text-xs">?詨?鞈????? ({tz})</Label>
+              <Label htmlFor="review-start" className="text-xs">核准資料開始時間 ({tz})</Label>
               <Input
                 id="review-start"
                 name="start"
@@ -1896,9 +1896,9 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
               />
             </div>
             <div>
-              <Label htmlFor="review-end" className="text-xs">?詨?鞈?蝯??? ({tz}嚗?蝛箔誨銵函??/瘞訾?)</Label>
+              <Label htmlFor="review-end" className="text-xs">核准資料結束時間 ({tz}，留空代表無期限/永久)</Label>
               <Input id="review-end" name="end" type="datetime-local" />
-              <p className="text-[11px] text-slate-400 mt-1">?征???∪???亥岷??啗???/p>
+              <p className="text-[11px] text-slate-400 mt-1">留空則會員可持續查詢最新資料。</p>
             </div>
           </div>
         )}
@@ -1913,8 +1913,8 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <span>?? ?暺?甈?(Lab ID)</span>
-            <span className="text-[10px] bg-blue-100 text-blue-800 px-1.5 py-0.2 rounded font-normal">???寞活</span>
+            <span>📍 按地點授權 (Lab ID)</span>
+            <span className="text-[10px] bg-blue-100 text-blue-800 px-1.5 py-0.2 rounded font-normal">動態批次</span>
           </button>
           <button
             type="button"
@@ -1925,72 +1925,72 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <span>?? ?身??甈?(ASLUNG ID)</span>
-            <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded font-normal">??閮剖?</span>
+            <span>📟 按設備授權 (ASLUNG ID)</span>
+            <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded font-normal">指定設備</span>
           </button>
         </div>
 
         {grantType === "lab" ? (
           <div>
             <div className="bg-blue-50/70 p-2.5 rounded-md border border-blue-100 text-xs text-blue-800 mb-2">
-              ? <strong>?圈????寡嚗?/strong>??閰脣暺?憒?<code>N0059</code>嚗?嚗府?圈??桀????身???芯??啗矽?閰脣暺?閮剖???<strong>?芸?蝜潭??</strong>嚗????晷??
+              💡 <strong>地點授權特色：</strong>授權該地點（如 <code>N0059</code>）後，該地點目前的所有設備及未來新調動至該地點的設備皆會<strong>自動繼承授權</strong>，無須逐台手動指派。
             </div>
-            <Label>?圈? (Lab ID)</Label>
+            <Label>地點 (Lab ID)</Label>
             {grantId ? pick(grantLab,setGrantLab,labs.map(l => {
                 const devCount = devices.filter(d => d.location === l.id).length;
                 const locName = [l.city_name, l.town_name, l.location_name].filter(Boolean).join(" ");
                 return {
                   value: l.id,
-                  label: `${l.id}${locName ? " 繚 " + locName : ""} (${devCount} ?啗身??`
+                  label: `${l.id}${locName ? " · " + locName : ""} (${devCount} 台設備)`
                 };
-              }),"?豢?閬?甈??圈? (Lab ID)") : <GrantTargetSelect key="grant-labs" kind="lab" options={labs.map(l => {
+              }),"選擇要授權的地點 (Lab ID)") : <GrantTargetSelect key="grant-labs" kind="lab" options={labs.map(l => {
                 const devCount = devices.filter(d => d.location === l.id).length;
                 const locName = [l.city_name, l.town_name, l.location_name].filter(Boolean).join(" ");
                 return {
                   value: l.id,
-                  label: `${l.id}${locName ? " 繚 " + locName : ""} (${devCount} ?啗身??`
+                  label: `${l.id}${locName ? " · " + locName : ""} (${devCount} 台設備)`
                 };
               })} value={grantLabs} onChange={setGrantLabs} disabled={busy}/>}
           </div>
         ) : (
           <div>
-            <Label>ASLUNG ID (閮剖?蝺刻?)</Label>
-            {grantId ? pick(grantDevice,setGrantDevice,devices.map(d=>({value:d.id,label:d.id+(d.description?" 繚 "+d.description:d.name?" 繚 "+d.name:"")+(d.location?` [?圈?: ${d.location}]`:"")})),"?豢?閮剖?") : <GrantTargetSelect key="grant-devices" kind="device" options={devices.map(d=>({value:d.id,label:d.id+(d.description?" 繚 "+d.description:d.name?" 繚 "+d.name:"")+(d.location?` [?圈?: ${d.location}]`:"")}))} value={grantDevices} onChange={setGrantDevices} disabled={busy}/>}
+            <Label>ASLUNG ID (設備編號)</Label>
+            {grantId ? pick(grantDevice,setGrantDevice,devices.map(d=>({value:d.id,label:d.id+(d.description?" · "+d.description:d.name?" · "+d.name:"")+(d.location?` [地點: ${d.location}]`:"")})),"選擇設備") : <GrantTargetSelect key="grant-devices" kind="device" options={devices.map(d=>({value:d.id,label:d.id+(d.description?" · "+d.description:d.name?" · "+d.name:"")+(d.location?` [地點: ${d.location}]`:"")}))} value={grantDevices} onChange={setGrantDevices} disabled={busy}/>}
           </div>
         )}
 
-        <Label className="mt-2">?</Label>
-        {pick(grantEmail,setGrantEmail,members.filter(m=>m.role==="member"&&m.active).map(m=>({value:m.email,label:m.name+" 繚 "+(m.nickname||(m.email.endsWith("@local.aslung")?"??:m.email))})),"?豢??")}
+        <Label className="mt-2">會員</Label>
+        {pick(grantEmail,setGrantEmail,members.filter(m=>m.role==="member"&&m.active).map(m=>({value:m.email,label:m.name+" · "+(m.nickname||(m.email.endsWith("@local.aslung")?"無":m.email))})),"選擇會員")}
         {grantType === "lab" && (
           <div className="bg-emerald-50/70 p-2.5 rounded-md border border-emerald-200 text-xs text-emerald-800 mt-2 space-y-1">
             <span className="font-bold flex items-center gap-1.5 text-emerald-900">
-              ?? ?芸???蝜潭閮剖??函???
+              🔄 自動動態繼承設備在站期間
             </span>
-            <p>?圈???銋??∪??芸???蝜潭閰脣暺??啗身?閮剖?餈質馱銝剔?撖阡??脤????宏?箇?????⊿??蝬剛風??/p>
+            <p>地點授權之會員將自動動態繼承該地點每台設備在設備追蹤中的實際進駐開始與移出結束日期，無須逐台維護。</p>
           </div>
         )}
-        <Label htmlFor="grant-start" className="mt-2">{grantType === "lab" ? "?臬???閫韏瑕??? (" + tz + "嚗?閮剖??匱??" : "?臬?????憪???(" + tz + ")"}</Label>
+        <Label htmlFor="grant-start" className="mt-2">{grantType === "lab" ? "可存取宏觀起始時間 (" + tz + "，預設動態繼承)" : "可存取資料開始時間 (" + tz + ")"}</Label>
         <Input id="grant-start" name="start" type="datetime-local" defaultValue={(()=>{const g=grants.find(g=>g.id===grantId);return g?formatInTimeZone(new Date(g.start), tz, "yyyy-MM-dd'T'HH:mm"):today()+"T00:00"})()} required={grantType !== "lab"}/>
-        <Label htmlFor="grant-end" className="mt-2">{grantType === "lab" ? "?臬???閫蝯??? (" + tz + "嚗?蝛箄???匱??" : "?臬?????????(" + tz + "嚗?蝛箔誨銵函??/瘞訾?)"}</Label>
+        <Label htmlFor="grant-end" className="mt-2">{grantType === "lab" ? "可存取宏觀結束時間 (" + tz + "，留空自動動態繼承)" : "可存取資料結束時間 (" + tz + "，留空代表無期限/永久)"}</Label>
         <Input id="grant-end" name="end" type="datetime-local" defaultValue={(()=>{const g=grants.find(g=>g.id===grantId);return (g&&g.end)?formatInTimeZone(new Date(g.end), tz, "yyyy-MM-dd'T'HH:mm"):""})()} />
       </>}
       <div className="modal-actions">
         {modal==="deviceQr" ? (
-          <Button type="button" variant="outline" onClick={()=>setModal("")}>{isEn ? "Close" : "??"}</Button>
+          <Button type="button" variant="outline" onClick={()=>setModal("")}>{isEn ? "Close" : "關閉"}</Button>
         ) : (
           <>
-            <Button type="button" variant="outline" disabled={busy} onClick={()=>setModal("")}>{isEn ? "Cancel" : "??"}</Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={()=>setModal("")}>{isEn ? "Cancel" : "取消"}</Button>
             {modal==="importCsv"?<div className="flex gap-2">
-              <Button type="button" variant="outline" disabled={busy} onClick={()=>{document.getElementById("csv-upload")?.click();}}><Upload size={14} className="mr-1"/>敺?獢???/Button>
-              <Button disabled={busy} type="submit">{busy?"?臬銝凌?:"?臬鞎潔?鞈?"}</Button>
-            </div>:<Button disabled={busy||(modal==="grant"&&((grantType==="device"&&(grantId?!grantDevice:!grantDevices.length))||(grantType==="lab"&&(grantId?!grantLab:!grantLabs.length))||!grantEmail))||(modal==="requestGrant"&&((requestType==="device"&&!requestAslungId.trim())||(requestType==="lab"&&!requestLabId.trim())))} type="submit">{modal==="grant"&&!grantId?(busy?"?脣?銝凌?:`?啣? ${grantType==="lab"?grantLabs.length:grantDevices.length} 蝑?甈):modal==="fileLink"?(busy?(isEn?"Saving??:"?脣?銝凌?):(isEn?"Add link and grant access":"?啣????銝行?瘣暹?甈?)):modal==="fileUpload"?(busy?"銝銝凌?:"銝銝行?瘣暹?甈?):modal==="fileGrant"?(busy?"?脣?銝凌?:"?脣???閮剖?"):modal==="requestGrant"?(busy?(isEn?"Submitting...":"?銝凌?):(isEn?"Submit Request":"??唾?")):modal==="reviewGrant"?(busy?"撖拇銝凌?:"蝣箄??詨???):modal==="labSync"||modal==="maintainerSync"?(busy?"?郊銝凌?:"???郊"):(busy?"?脣?銝凌?:"?脣?")}</Button>}
+              <Button type="button" variant="outline" disabled={busy} onClick={()=>{document.getElementById("csv-upload")?.click();}}><Upload size={14} className="mr-1"/>從檔案上傳</Button>
+              <Button disabled={busy} type="submit">{busy?"匯入中…":"匯入貼上資料"}</Button>
+            </div>:<Button disabled={busy||(modal==="grant"&&((grantType==="device"&&(grantId?!grantDevice:!grantDevices.length))||(grantType==="lab"&&(grantId?!grantLab:!grantLabs.length))||!grantEmail))||(modal==="requestGrant"&&((requestType==="device"&&!requestAslungId.trim())||(requestType==="lab"&&!requestLabId.trim())))} type="submit">{modal==="grant"&&!grantId?(busy?"儲存中…":`新增 ${grantType==="lab"?grantLabs.length:grantDevices.length} 筆授權`):modal==="fileLink"?(busy?(isEn?"Saving…":"儲存中…"):(isEn?"Add link and grant access":"新增連結並指派授權")):modal==="fileUpload"?(busy?"上傳中…":"上傳並指派授權"):modal==="fileGrant"?(busy?"儲存中…":"儲存授權設定"):modal==="requestGrant"?(busy?(isEn?"Submitting...":"送出中…"):(isEn?"Submit Request":"送出申請")):modal==="reviewGrant"?(busy?"審核中…":"確認核准開通"):modal==="labSync"||modal==="maintainerSync"?(busy?"同步中…":"開始同步"):(busy?"儲存中…":"儲存")}</Button>}
           </>
         )}
       </div>
     </form>
   </DialogContent>}
 </Dialog>
- <AlertDialog open={!!confirmation} onOpenChange={v=>{if(!busy&&!v)setConfirmation(null)}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{confirmation?.title}</AlertDialogTitle><AlertDialogDescription>{confirmation?.description}</AlertDialogDescription></AlertDialogHeader>{confirmation?.action==="revokeBulk"&&<div className="max-h-60 overflow-auto border rounded p-3 text-sm space-y-2" aria-label="敺?瑟?甈???>{confirmation.grants.map((row:any)=><div key={row.id} className="border-b pb-2"><strong>{row.grant_type==="lab"?"?圈?":"閮剖?"} {row.lab_id||row.device_id}</strong><p className="break-all">{row.email}</p><p className="text-xs text-slate-500">{localTime(row.start)} 嚚?{row.end?localTime(row.end):"?⊿???}</p></div>)}</div>}<AlertDialogFooter><AlertDialogCancel disabled={busy}>??</AlertDialogCancel><AlertDialogAction disabled={busy} onClick={e=>{e.preventDefault();void mutate(confirmation)}}>{busy?"??銝凌?:"蝣箄?"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+ <AlertDialog open={!!confirmation} onOpenChange={v=>{if(!busy&&!v)setConfirmation(null)}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{confirmation?.title}</AlertDialogTitle><AlertDialogDescription>{confirmation?.description}</AlertDialogDescription></AlertDialogHeader>{confirmation?.action==="revokeBulk"&&<div className="max-h-60 overflow-auto border rounded p-3 text-sm space-y-2" aria-label="待撤銷授權清單">{confirmation.grants.map((row:any)=><div key={row.id} className="border-b pb-2"><strong>{row.grant_type==="lab"?"地點":"設備"} {row.lab_id||row.device_id}</strong><p className="break-all">{row.email}</p><p className="text-xs text-slate-500">{localTime(row.start)} ～ {row.end?localTime(row.end):"無限制"}</p></div>)}</div>}<AlertDialogFooter><AlertDialogCancel disabled={busy}>取消</AlertDialogCancel><AlertDialogAction disabled={busy} onClick={e=>{e.preventDefault();void mutate(confirmation)}}>{busy?"處理中…":"確認"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
  
   {/* Clipping Warning Modal */}
   <Dialog open={!!clippingWarning} onOpenChange={v => !v && setClippingWarning(null)}>
@@ -1998,36 +1998,36 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       <DialogHeader>
         <DialogTitle className="flex items-center gap-2 text-amber-700">
           <AlertTriangle size={20} className="text-amber-500" />
-          ?亥岷??頞?函???蝭?
+          查詢時間超出在站授權範圍
         </DialogTitle>
         <DialogDescription className="text-slate-600 text-xs">
-          閮剖??刻府蝡??祕??暹?敶寞????刻撓?亦????典?銝???
+          設備在該站點的實際擺放服役期間與您輸入的時間部分不重疊。
         </DialogDescription>
       </DialogHeader>
       {clippingWarning && (
         <div className="space-y-3 py-2 text-xs">
           <div className="bg-slate-50 p-3 rounded-lg border space-y-1.5">
             <div className="flex justify-between">
-              <span className="text-slate-500">閮剖?蝺刻?嚗?/span>
+              <span className="text-slate-500">設備編號：</span>
               <span className="font-mono font-bold text-slate-800">{clippingWarning.device.id}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-500">??頛詨??嚗?/span>
-              <span className="font-mono text-slate-700">{clippingWarning.original.start} 嚚?{clippingWarning.original.end}</span>
+              <span className="text-slate-500">原始輸入期間：</span>
+              <span className="font-mono text-slate-700">{clippingWarning.original.start} ～ {clippingWarning.original.end}</span>
             </div>
           </div>
 
           <div className="bg-teal-50/80 p-3 rounded-lg border border-teal-200 space-y-1">
-            <span className="text-teal-900 font-bold block mb-1">? 蝟餌絞撠?矽?渡???函?????嚗?/span>
+            <span className="text-teal-900 font-bold block mb-1">💡 系統將自動調整為有效在站重疊期間：</span>
             <p className="font-mono font-bold text-teal-800 text-sm">
-              {clippingWarning.clipped.start} 嚚?{clippingWarning.clipped.end}
+              {clippingWarning.clipped.start} ～ {clippingWarning.clipped.end}
             </p>
-            <p className="text-[11px] text-teal-700 mt-1">頞甇斤?????閰脰身?歇蝘餃?祉?嚗?函????豢???/p>
+            <p className="text-[11px] text-teal-700 mt-1">超出此範圍的時間該設備已移出本站，無在站有效數據。</p>
           </div>
         </div>
       )}
       <DialogFooter className="gap-2 sm:gap-0">
-        <Button variant="outline" onClick={() => setClippingWarning(null)}>??</Button>
+        <Button variant="outline" onClick={() => setClippingWarning(null)}>取消</Button>
         <Button
           className="bg-teal-700 hover:bg-teal-800"
           onClick={() => {
@@ -2047,7 +2047,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
             }
           }}
         >
-          蝣箏?嚗誑隤踵敺??匱蝥?
+          確定，以調整後時間繼續
         </Button>
       </DialogFooter>
     </DialogContent>
@@ -2059,17 +2059,17 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       <DialogHeader>
         <DialogTitle className="flex items-center gap-2">
           <FolderDown size={20} className="text-teal-600" />
-          ?寞活??銝???貉身??
+          批次打包下載所選設備
         </DialogTitle>
         <DialogDescription className="text-xs">
-          ??{devices.length} ?啗身??繚 ?亥岷???{start} 嚚?{end}
+          共 {devices.length} 台設備 · 查詢區間：{start} ～ {end}
         </DialogDescription>
       </DialogHeader>
 
       <div className="space-y-4 py-2 flex-1 overflow-y-auto">
         <div className="space-y-1.5">
           <div className="flex justify-between text-xs text-slate-600 font-medium">
-            <span>{batchRunning ? "甇???瑕??豢?銝行??葉..." : "?寞活??摰?"}</span>
+            <span>{batchRunning ? "正在逐台擷取數據並打包中..." : "批次處理完成"}</span>
             <span className="font-mono font-bold">{batchProgress}%</span>
           </div>
           <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
@@ -2088,11 +2088,11 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                 {log.validRange && <span className="text-[10px] text-slate-500 font-mono">({log.validRange})</span>}
               </div>
               <div>
-                {log.status === "waiting" && <span className="text-slate-400">蝑?銝?/span>}
-                {log.status === "fetching" && <span className="text-teal-600 font-medium flex items-center gap-1"><RefreshCw size={12} className="animate-spin" />銝?銝?..</span>}
-                {log.status === "success" && <span className="text-emerald-700 font-semibold flex items-center gap-1"><CheckCircle2 size={13} /> {log.count} 蝑?/span>}
-                {log.status === "skipped" && <span className="text-slate-400 text-[11px]">{log.message || "?仿?"}</span>}
-                {log.status === "error" && <span className="text-red-600 font-medium">{log.message || "?航炊"}</span>}
+                {log.status === "waiting" && <span className="text-slate-400">等待中</span>}
+                {log.status === "fetching" && <span className="text-teal-600 font-medium flex items-center gap-1"><RefreshCw size={12} className="animate-spin" />下載中...</span>}
+                {log.status === "success" && <span className="text-emerald-700 font-semibold flex items-center gap-1"><CheckCircle2 size={13} /> {log.count} 筆</span>}
+                {log.status === "skipped" && <span className="text-slate-400 text-[11px]">{log.message || "略過"}</span>}
+                {log.status === "error" && <span className="text-red-600 font-medium">{log.message || "錯誤"}</span>}
               </div>
             </div>
           ))}
@@ -2100,7 +2100,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       </div>
 
       <DialogFooter className="border-t pt-3 flex justify-between items-center sm:justify-between">
-        <span className="text-[11px] text-slate-400">瘥閮剖??函?摮銝??獢蒂撠???ZIP</span>
+        <span className="text-[11px] text-slate-400">每台設備獨立存為一個檔案並封裝成 ZIP</span>
         <div className="flex gap-2">
           {batchBlobUrl && (
             <Button
@@ -2113,7 +2113,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                 a.click();
               }}
             >
-              <Download size={14} className="mr-1" /> ?活銝? ZIP
+              <Download size={14} className="mr-1" /> 再次下載 ZIP
             </Button>
           )}
           <Button
@@ -2121,7 +2121,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
             disabled={batchRunning}
             onClick={() => setBatchModalOpen(false)}
           >
-            {batchRunning ? "??銝凌? : "??"}
+            {batchRunning ? "處理中…" : "關閉"}
           </Button>
         </div>
       </DialogFooter>

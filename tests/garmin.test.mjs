@@ -67,6 +67,7 @@ test('null profile IDs never become an account identity, and stored null identit
  f.d.prepare("UPDATE garmin_sources SET subject_hash=?,verified_revision=1,last_error='\u6b64\u91d1\u9470\u5c0d\u61c9\u4e0d\u540c Garmin \u5e33\u865f\uff0c\u8acb\u65b0\u589e\u7368\u7acb\u9023\u7dda\u3002'").run(createHash('sha256').update('null').digest('hex'));
  repairGarminSubjects(f.d);assert.deepEqual({...f.d.prepare('SELECT subject_hash,verified_revision,last_error FROM garmin_sources').get()},{subject_hash:'',verified_revision:0,last_error:''});
 }finally{f.close()}});
+
 test('long ranges split automatically by calendar month and records/jobs can be deleted',async()=>{const f=fixture();try{
  const {splitMonthlyRanges,deleteGarminRecord,deleteGarminRecords,clearGarminJobs,garminRecordsExport}=await import('../lib/garmin.mjs');
  const {buildGarminCsv}=await import('../lib/garmin-csv.mjs');

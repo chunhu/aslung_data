@@ -15,14 +15,14 @@ export async function GET(request:Request){return auditOperation(request,async()
  if(action==='query')return Response.json(garminRecords(d,me,Object.fromEntries(p)),{headers});
  if(action==='exportCsv'){
   const {source,entries}=garminRecordsExport(d,me,Object.fromEntries(p));
-  if(!entries.length)throw new AppError(404,'甇斗閰Ｘ?????臬?”?澆?鞈???);
+  if(!entries.length)throw new AppError(404,'此查詢期間沒有可匯出的表格式資料。');
   setActivityAction(request,'garmin.exportCsv',source.id);
   const csv=buildGarminCsv(entries);
   const safe=String(source.watch_id||source.label||'garmin').replace(/[^A-Za-z0-9_-]+/g,'_').slice(0,40)||'garmin';
   return new Response(csv,{headers:{...headers,'Content-Type':'text/csv; charset=utf-8','X-Content-Type-Options':'nosniff','Content-Disposition':`attachment; filename="garmin-${safe}-${p.get('from')||''}_${p.get('to')||''}.csv"`}});
  }
  if(action==='record'||action==='download'){
-  const id=Number(p.get('id'));if(!Number.isSafeInteger(id)||id<1)throw new AppError(400,'鞈?霅蝣潔?甇?Ⅱ??);
+  const id=Number(p.get('id'));if(!Number.isSafeInteger(id)||id<1)throw new AppError(400,'資料識別碼不正確。');
   const {row,bytes,source,endpointName}=garminRecord(d,me,id);setActivityAction(request,'garmin.download',String(id));
   if(action==='record'&&row.format==='json'){
    const parsed=JSON.parse(bytes.toString('utf8'));
@@ -34,11 +34,11 @@ export async function GET(request:Request){return auditOperation(request,async()
   }
   return new Response(bytes,{headers:{...headers,'Content-Type':'application/octet-stream','X-Content-Type-Options':'nosniff','Content-Disposition':`attachment; filename="garmin-${row.id}.bin"`}});
  }
- throw new AppError(400,'銝?渡? Garmin ????);
+ throw new AppError(400,'不支援的 Garmin 操作。');
  }catch(e){return failure(e)}},'download')}
 export async function POST(request:Request){return auditOperation(request,async()=>{try{
- writeGuard(request);if(request.headers.has('authorization')||request.headers.has('x-api-key'))throw new AppError(403,'隢?蝬脩??餃敺恣??Garmin ?????);
- const me=await identity(request),d=getConnection();limitActivity(d,'garmin-write:'+me.email,30);const p=await limitedJson(request,32768);if(!p||typeof p!=='object')throw new AppError(400,'隢??游‵撖急?雿?);
+ writeGuard(request);if(request.headers.has('authorization')||request.headers.has('x-api-key'))throw new AppError(403,'請從網站登入後管理 Garmin 連線。');
+ const me=await identity(request),d=getConnection();limitActivity(d,'garmin-write:'+me.email,30);const p=await limitedJson(request,32768);if(!p||typeof p!=='object')throw new AppError(400,'請完整填寫欄位。');
  setActivityAction(request,'garmin.'+String(p.action||'').slice(0,20),p.source_id||p.id||'');
  if(p.action==='save')return Response.json(saveGarminSource(d,me,p),{headers});
  if(p.action==='revokeKey')return Response.json(revokeGarminKey(d,me,p),{headers});
@@ -49,5 +49,5 @@ export async function POST(request:Request){return auditOperation(request,async(
  if(p.action==='clearJobs')return Response.json(clearGarminJobs(d,me,p),{headers});
  if(p.action==='deleteRecord')return Response.json(deleteGarminRecord(d,me,p),{headers});
  if(p.action==='deleteRecords')return Response.json(deleteGarminRecords(d,me,p),{headers});
- throw new AppError(400,'銝?渡? Garmin ????);
+ throw new AppError(400,'不支援的 Garmin 操作。');
  }catch(e){return failure(e)}})}

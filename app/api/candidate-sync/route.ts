@@ -10,7 +10,7 @@ export async function GET(request: Request) {
   try {
     const me = await identity(request);
     if (me.role !== 'admin') {
-      throw new AppError(403, '?恣??舀???澈憓??郊???);
+      throw new AppError(403, '僅管理員可查看資料庫增量同步狀態。');
     }
     const dbPath = process.env.DATABASE_PATH || '/app/data/aslung.sqlite';
     const statusPath = join(dirname(dbPath), 'candidate-sync', 'status.json');
