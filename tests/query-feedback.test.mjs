@@ -17,7 +17,7 @@ const code=ts.transpileModule(functions.join('\n'),{compilerOptions:{target:ts.S
 const params={id:'AL-1143',start:'2026-09-01T00:00:00Z',end:'2026-09-16T00:00:00Z'};
 function fixture(request,extra={}){
   const feedback=[],busy=[],pages=[],errors=[];
-  const context={isEn:false,calibrationMode:'processed',URLSearchParams,AbortSignal,request,
+  const context={isEn:false,calibrationMode:'processed',URLSearchParams,AbortSignal,request,restoreDefaultDataMode:()=>false,
     setBusy:v=>busy.push(v),setQueryFeedback:v=>feedback.push(v),setPage:v=>pages.push(v),setQueried:()=>{},
     toast:{error:v=>errors.push(v)},batchSelection:false,parameters:()=>params,chosen:null,...extra};
   const api=new Function('context',`const {${Object.keys(context).join(',')}}=context;${code};return {query,handleExecuteQuery};`)(context);

@@ -1,7 +1,7 @@
 import {auditOperation} from "@/lib/activity-server";
-import {canExportData} from '@/lib/permissions.mjs';
+import {requireDataMode,failDataRequest} from "@/lib/data-mode-server";
 import {fetchRangesPage} from "@/lib/download-segments.mjs";
-import {identity,fail,required,instant,authorizedDataRanges,permitted,AppError} from "@/lib/server";
+import {identity,required,instant,authorizedDataRanges,permitted,AppError} from "@/lib/server";
 import {fetchPage} from "@/lib/data";
 import {exportName} from '@/lib/export-name.mjs';
 
@@ -16,6 +16,8 @@ async function handleGET(r: Request) {
         const end = instant(url.searchParams.get("end"));
         if (start > end) throw new AppError(400, "開始時間不能晚於結束時間。");
         const m = await identity(r);
+        const isDownload = url.searchParams.get("download") === "1";
+        const calibrationMode = requireDataMode(m, url.searchParams.get("calibration"), isDownload);
         const segmentId = url.searchParams.get("segment_id");
         if (!segmentId) await permitted(m, id, start, end);
         const ranges = await authorizedDataRanges(m, id, start, end, segmentId);
@@ -24,11 +26,8 @@ async function handleGET(r: Request) {
               (s: string, e: string, c: string, size: number) => fetchPage(id, s, e, c, size))
           : fetchPage(id, start, end, cursor, limit);
 
-        const calibrationMode=url.searchParams.get("calibration")||"raw";
-        if(!["raw","both","processed","personal","archived"].includes(calibrationMode))throw new AppError(400,"資料模式僅支援 raw、both、personal、processed 或 archived。");
         if(calibrationMode==='processed'||calibrationMode==='archived'){
             if(m.role!=='admin'&&Date.parse(end)-Date.parse(start)>31*86400000)throw new AppError(400,'一般會員查詢與下載不可超過 31 天。');
-            if(url.searchParams.get('download')==='1'&&!canExportData(m))throw new AppError(403,'檢視會員沒有下載權限。');
             const {processedDataResponse}=await import('@/lib/processed-query.mjs');
             const {getConnection}=await import('@/lib/store.mjs');
             try{return await processedDataResponse(getConnection(),{url,id,start,end,ranges,segmentId,dataKind:calibrationMode==='archived'?'raw':'processed',authorize:async(job:any)=>{
@@ -68,9 +67,6 @@ async function handleGET(r: Request) {
         }
         
         const format = url.searchParams.get("format") || "json";
-        const isDownload = url.searchParams.get("download") === "1";
-        
-        if (isDownload && !canExportData(m)) throw new AppError(403,"檢視會員僅可查詢資料，沒有下載或批次匯出權限。");
         if(isDownload){
             if(!['csv','json','csvzip','jsonzip'].includes(format))throw new AppError(400,'下載僅支援 CSV ZIP 或 JSON ZIP。');
             const {csvChunks,jsonChunks,csvZipResponse,jsonZipResponse}=await import('@/lib/csv-zip.mjs');
@@ -93,7 +89,7 @@ async function handleGET(r: Request) {
         const page = await pageFor(cursor);
         return Response.json({aslung_id:id,start,end,segment_id:segmentId,authorized_ranges:ranges,...page,data:transform(page.data),calibration:calibrationMode,calibration_snapshot:calibrationSnapshot}, {headers: {"Cache-Control": "no-store"}});
     } catch(e) {
-        return fail(e);
+        return failDataRequest(e);
     }
 }
 

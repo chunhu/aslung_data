@@ -72,3 +72,34 @@ test('admin preview, active member validation and group optimistic revisions are
   assert.throws(()=>feature.featureAdminState(d,alice));d.exec("UPDATE members SET active=0 WHERE email='alice@test'");assert.throws(()=>feature.featureAccess(d,alice));
  }finally{d.close();}
 });
+test('data modes combine shared-group grants within role and feature limits',()=>{
+ const d=fixture();
+ try{
+  const calibration={email:'cal@test'};
+  const research=feature.saveSharedGroup(d,admin,{name:'Research',emails:[alice.email,calibration.email]});
+  const history=feature.saveSharedGroup(d,admin,{name:'History',emails:[alice.email,bob.email]});
+  const save=(id,modes,revision=1,actor=admin)=>feature.saveGroupDataModes(d,actor,{id,modes,revision});
+  assert.deepEqual(feature.dataModeAccess(d,alice).modes,['raw']);
+  assert.deepEqual(feature.dataModeAccess(d,admin).modes,['raw','both','personal','archived','processed']);
+  assert.deepEqual(feature.dataModeAccess(d,{email:'basic@test'}).modes,[]);
+  assert.throws(()=>save(research.id,['both'],1,alice),e=>e.status===403);
+  assert.throws(()=>save(research.id,['raw']),e=>e.status===400);
+  assert.throws(()=>save(research.id,['both','unknown']),e=>e.status===400);
+  save(research.id,['personal','both']);
+  save(history.id,['archived','processed','both']);
+  assert.throws(()=>save(research.id,[]),e=>e.status===409);
+  const preview=feature.featureAdminState(d,admin,{preview_email:alice.email}).data_mode_preview;
+  assert.deepEqual(preview.modes,['raw','both','personal','archived','processed']);
+  assert.deepEqual(preview.sources.both.map(group=>group.name),['History','Research']);
+  assert.deepEqual(feature.dataModeAccess(d,calibration).modes,['raw','both']);
+  assert.deepEqual(feature.dataModeAccess(d,bob).modes,['raw','both','archived','processed']);
+  policy(d,'data',{emails:[alice.email,calibration.email]});
+  assert.deepEqual(feature.dataModeAccess(d,bob).modes,[]);
+  feature.saveSharedGroup(d,admin,{id:research.id,revision:2,name:'Research',emails:[calibration.email]});
+  assert.deepEqual(feature.dataModeAccess(d,alice).modes,['raw','both','archived','processed']);
+  feature.saveSharedGroup(d,admin,{action:'groupDelete',id:history.id,revision:2});
+  assert.deepEqual(feature.dataModeAccess(d,alice).modes,['raw']);
+  assert.equal(d.prepare('SELECT count(*) n FROM data_mode_groups WHERE group_id=?').get(history.id).n,0);
+  assert.ok(feature.featureAdminState(d,admin).events.some(event=>event.target.includes(research.id)&&JSON.parse(event.after_state)?.modes?.includes('personal')));
+ }finally{d.close();}
+});

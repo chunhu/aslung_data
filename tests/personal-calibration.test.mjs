@@ -1,3 +1,4 @@
+import {dataModeServerFixture} from './helpers/data-mode-server.mjs';
 import * as activityAuditMock from './helpers/activity-audit.mjs';
 import * as activityHttpSecurity from '../lib/http-security.mjs';
 import * as activityNodeStream from 'node:stream';
@@ -209,9 +210,10 @@ test('measurement API applies only private factors, pins export versions and sti
   const d=fixture();let actor=one,denied=false;try{
     bind(d);bind(d,two,'AL-2');const id=source(d),other=source(d,two);upload(d,id);const foreign=upload(d,other,two,csv('AL-2',10));
     class AppError extends Error{constructor(status,message){super(message);this.status=status;}}
+    const server={identity:async()=>actor,required:v=>v,instant:v=>new Date(v).toISOString(),AppError,
+        permitted:async()=>{if(denied)throw new AppError(403,'No data access');},authorizedDataRanges:async()=>[{start:'2026-01-01T00:00:00Z',end:'2026-01-02T00:00:00Z'}],fail:e=>Response.json({error:e.message},{status:e.status||500})};
     const api=load('../app/api/data/route.ts',{
-      '@/lib/activity-server':activityAuditMock,'@/lib/http-security.mjs':activityHttpSecurity,'node:stream':activityNodeStream,'@/lib/server':{identity:async()=>actor,required:v=>v,instant:v=>new Date(v).toISOString(),AppError,
-        permitted:async()=>{if(denied)throw new AppError(403,'No data access');},authorizedDataRanges:async()=>[{start:'2026-01-01T00:00:00Z',end:'2026-01-02T00:00:00Z'}],fail:e=>Response.json({error:e.message},{status:e.status||500})},
+      '@/lib/activity-server':activityAuditMock,'@/lib/http-security.mjs':activityHttpSecurity,'node:stream':activityNodeStream,'@/lib/server':server,'@/lib/data-mode-server':dataModeServerFixture(server),
       '@/lib/store.mjs':{getConnection:()=>d},'@/lib/personal-calibration.mjs':p,'@/lib/calibration.mjs':c,'@/lib/permissions.mjs':permissions,
       '@/lib/csv-zip.mjs':zip,'@/lib/export-name.mjs':exportNames,'@/lib/download-segments.mjs':{},
       '@/lib/data':{fetchPage:async()=>({data:[{aslung_id:'AL-1',timestamp:'2026-01-01T01:00:00Z',PM1_G3:3}],has_more:false,next_cursor:null})}});

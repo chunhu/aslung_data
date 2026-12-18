@@ -1,6 +1,6 @@
 import {auditOperation} from "@/lib/activity-server";
 import {identity,writeGuard,AppError,fail,permitted,required,instant} from '@/lib/server';
-import {canExportData} from '@/lib/permissions.mjs';
+import {requireDataMode,failDataRequest} from '@/lib/data-mode-server';
 import {getConnection} from '@/lib/store.mjs';
 import {ensureProcessingSchema,enqueueProcessing,retryProcessing,saveProcessingSchedule,readProcessingResult} from '@/lib/processing-jobs.mjs';
 import {csvChunks,csvZipResponse} from '@/lib/csv-zip.mjs';
@@ -23,12 +23,12 @@ async function handleGET(req:Request){try{
         actor:job.actor,created_at:job.created_at,finished_at:job.finished_at,context_start:job.context_start,context_end:job.context_end,
         upload_status:upload?.status||null,upload_error:upload?.last_error||'',upload_attempts:upload?.attempts||0,upload_retry_at:upload?.retry_at||null}},{headers:noStore});
     }
+    const download=q.get('download')==='1';
+    requireDataMode(me,job.data_kind==='raw'?'archived':'processed',download);
     if(job.status!=='COMPLETED')throw new AppError(409,'工作尚未完成。');
     // A precomputed Ghost Peak result can depend on samples outside the displayed interval.
     // Members must also hold permission for those actual context samples.
     if(me.role!=='admin')await permitted(me,job.device,job.context_start||job.start,job.context_end||job.end);
-    const download=q.get('download')==='1';
-    if(download&&!canExportData(me))throw new AppError(403,'此帳號沒有下載權限。');
     if(download)return await csvZipResponse(csvChunks(readProcessingResult(job)),exportName(job.device,job.start,job.end,{endExclusive:true}));
     const iterator=readProcessingResult(job)[Symbol.asyncIterator]();
     const offset=Number(q.get('offset')||0);if(!Number.isSafeInteger(offset)||offset<0)throw new AppError(400,'分頁不正確。');
@@ -65,7 +65,7 @@ async function handleGET(req:Request){try{
   return Response.json({historical:historicalBatchStatus(d),devices:d.prepare('SELECT id FROM devices ORDER BY id').all().map((r:any)=>r.id),storage:storageConfiguration(),global:globalProcessingSettings(d),pagination:{page:currentPage,pageSize,total,pages},jobs:d.prepare(`SELECT j.id,j.device,j.start,j.end,j.recipe,j.data_kind,j.status,j.rows_done,j.error,j.attempts,j.created_at,j.finished_at,
     u.status AS upload_status,u.last_error AS upload_error,u.attempts AS upload_attempts,u.retry_at AS upload_retry_at
     FROM processing_jobs j LEFT JOIN processing_uploads u ON u.job_id=j.id${where} ORDER BY j.created_at DESC,j.id DESC LIMIT ? OFFSET ?`).all(...values,pageSize,(currentPage-1)*pageSize),schedules:d.prepare('SELECT * FROM processing_schedules ORDER BY device').all()},{headers:noStore});
-}catch(e){return fail(e);}}
+}catch(e){return failDataRequest(e);}}
 async function handlePOST(req: Request){try{
   writeGuard(req);const me=await identity(req);if(me.role!=='admin')throw new AppError(403,'背景工作設定僅供系統管理員使用。');
   const p=await req.json();if(!p||typeof p!=='object'||Array.isArray(p))throw new AppError(400,'表單內容不正確。');

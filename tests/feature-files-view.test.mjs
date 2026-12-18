@@ -5,9 +5,10 @@ import ts from 'typescript';
 import React from 'react';
 import * as jsx from 'react/jsx-runtime';
 import {renderToStaticMarkup} from 'react-dom/server';
+import * as dataModes from '../lib/data-modes.mjs';
 import * as roles from '../lib/permissions.mjs';
 function view(file,states=[]){let i=0;const updates=new Map(),deps={'react':{useState:initial=>{const n=i++;return [n in states?states[n]:initial,value=>updates.set(n,value)];},useEffect:()=>{},useRef:v=>({current:v})},'react/jsx-runtime':jsx,
- '@/lib/permissions.mjs':roles,'date-fns-tz':{formatInTimeZone:()=>'',fromZonedTime:v=>new Date(v)},'@/components/ui/button':{Button:'button'},'@/components/ui/input':{Input:'input'},'@/components/GuestFilesAdmin':{default:()=>null},'@/components/ui/dialog':Object.fromEntries(['Dialog','DialogContent','DialogHeader','DialogTitle','DialogDescription'].map(n=>[n,'div']))};
+ '@/lib/permissions.mjs':roles,'@/lib/data-modes.mjs':dataModes,'date-fns-tz':{formatInTimeZone:()=>'',fromZonedTime:v=>new Date(v)},'@/components/ui/button':{Button:'button'},'@/components/ui/input':{Input:'input'},'@/components/GuestFilesAdmin':{default:()=>null},'@/components/ui/dialog':Object.fromEntries(['Dialog','DialogContent','DialogHeader','DialogTitle','DialogDescription'].map(n=>[n,'div']))};
  const code=ts.transpileModule(readFileSync(new URL(file,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,m={exports:{}};new Function('require','module','exports',code)(name=>{assert.ok(name in deps,name);return deps[name];},m,m.exports);return {View:m.exports.default,updates};}
 function find(node,predicate){if(!React.isValidElement(node))return null;if(predicate(node))return node;for(const child of React.Children.toArray(node.props.children)){const r=find(child,predicate);if(r)return r;}return null;}
 const permissions={view:true,manage:true,download:true,grant:true};
@@ -24,7 +25,7 @@ test('uploading from all categories requires choosing an authorized destination'
  assert.ok(select.props.required);assert.equal(select.props.defaultValue,'');assert.match(renderToStaticMarkup(tree),/請選擇存放分類/);
 });
 test('feature policy form submits exact member/group selections and policy revision',async()=>{
- const data={features:[{id:'news',label:'最新消息',mode:'selected',emails:['alice@test'],group_ids:['g'],revision:3}],members:[{email:'alice@test',name:'Alice',role:'member',active:1}],groups:[{id:'g',name:'Project',emails:[]}],events:[]};
+ const data={features:[{id:'news',label:'最新消息',mode:'selected',emails:['alice@test'],group_ids:['g'],revision:3}],members:[{email:'alice@test',name:'Alice',role:'member',active:1}],groups:[{id:'g',name:'Project',emails:[],data_modes:[],revision:1}],events:[]};
  const states=[data,'news','selected',['alice@test'],['g']],calls=[];let saved=0;
  const {View}=view('../components/FeatureAccessSettings.tsx',states),tree=View({api:async(url,options)=>{if(options)calls.push(JSON.parse(options.body));return data;},onSaved:async()=>{saved++;},isEnglish:false});
  find(tree,n=>n.type==='form').props.onSubmit({preventDefault:()=>{}});await new Promise(r=>setImmediate(r));

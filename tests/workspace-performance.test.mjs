@@ -1,3 +1,4 @@
+import * as featureAccess from '../lib/feature-access.mjs';
 import * as fileAccess from '../lib/file-access.mjs';
 import * as realtimeAccess from '../lib/realtime-access.mjs';
 import * as activityAuditMock from './helpers/activity-audit.mjs';
@@ -81,6 +82,7 @@ const server={writeGuard:()=>{},identity:async()=>({...actor}),db:()=>store,AppE
     return buildDownloadSegments(me,d.prepare('SELECT * FROM devices').all(),d.prepare('SELECT * FROM device_locations').all(),d.prepare('SELECT * FROM grants WHERE email=?').all(me.email),d.prepare('SELECT name,email FROM maintainers WHERE email=?').all(me.email));
   }};
 const manage=load('../app/api/manage/route.ts',{
+  '@/lib/feature-access.mjs':featureAccess,
   '@/lib/activity-server':activityAuditMock,'@/lib/http-security.mjs':activityHttpSecurity,'node:stream':activityNodeStream,'@/lib/realtime-access.mjs':realtimeAccess,'@/lib/file-access.mjs':fileAccess,'@/lib/server':server,'@/lib/store.mjs':{getConnection:()=>d},'@/lib/registration.mjs':{RegistrationError:class extends Error{}},'@/lib/registration-mail':{},
   '@/lib/realtime-settings.mjs':realtimeSettings,'@/lib/passwords.mjs':{},'node:crypto':{},
 });

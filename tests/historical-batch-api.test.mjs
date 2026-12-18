@@ -1,3 +1,4 @@
+import {dataModeServerFixture} from './helpers/data-mode-server.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -11,7 +12,8 @@ test('monthly batch endpoints require admin and same origin; creation replay and
  const d=new DatabaseSync(':memory:');d.exec("CREATE TABLE devices(id TEXT PRIMARY KEY);INSERT INTO devices VALUES('AL-1');");let role='admin';
  class AppError extends Error{constructor(status,message){super(message);this.status=status;}}
  const config={mode:'s3',bucket:'aslung-test-bucket',region:'ap-northeast-1'};
- const deps={'@/lib/activity-server':audit,'@/lib/server':{identity:async()=>({email:'admin@test',role}),writeGuard:r=>{if(r.headers.get('origin')!=='http://test')throw new AppError(403,'origin');},AppError,fail:e=>Response.json({error:e.message},{status:e.status||500})},'@/lib/permissions.mjs':{},'@/lib/store.mjs':{getConnection:()=>d},'@/lib/processing-jobs.mjs':jobs,'@/lib/csv-zip.mjs':{},'@/lib/export-name.mjs':{},'@/lib/global-processing.mjs':{globalProcessingSettings:()=>({enabled:0})},'@/lib/s3-storage.mjs':{storageConfiguration:()=>config},'@/lib/historical-batches.mjs':{...batches,createHistoricalBatch:(db,p,actor)=>batches.createHistoricalBatch(db,p,actor,config)}};
+ const server={identity:async()=>({email:'admin@test',role}),writeGuard:r=>{if(r.headers.get('origin')!=='http://test')throw new AppError(403,'origin');},AppError,fail:e=>Response.json({error:e.message},{status:e.status||500})};
+ const deps={'@/lib/activity-server':audit,'@/lib/server':server,'@/lib/data-mode-server':dataModeServerFixture(server),'@/lib/permissions.mjs':{},'@/lib/store.mjs':{getConnection:()=>d},'@/lib/processing-jobs.mjs':jobs,'@/lib/csv-zip.mjs':{},'@/lib/export-name.mjs':{},'@/lib/global-processing.mjs':{globalProcessingSettings:()=>({enabled:0})},'@/lib/s3-storage.mjs':{storageConfiguration:()=>config},'@/lib/historical-batches.mjs':{...batches,createHistoricalBatch:(db,p,actor)=>batches.createHistoricalBatch(db,p,actor,config)}};
  const code=ts.transpileModule(readFileSync(new URL('../app/api/processing/route.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,m={exports:{}};new Function('require','module','exports',code)(k=>{assert.ok(k in deps,k);return deps[k];},m,m.exports);
  const post=(p,origin='http://test')=>m.exports.POST(new Request('http://test/api/processing',{method:'POST',headers:{origin,'Content-Type':'application/json'},body:JSON.stringify(p)})),get=()=>m.exports.GET(new Request('http://test/api/processing'));
  try{

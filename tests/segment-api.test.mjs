@@ -1,3 +1,4 @@
+import {dataModeServerFixture} from './helpers/data-mode-server.mjs';
 import * as activityAuditMock from './helpers/activity-audit.mjs';
 import * as activityHttpSecurity from '../lib/http-security.mjs';
 import * as activityNodeStream from 'node:stream';
@@ -54,7 +55,7 @@ test('real API authorization enforces segment/device identity and downloads ever
     const route=loadTs('../app/api/data/route.ts',{
       '@/lib/download-segments.mjs':segments,
       '@/lib/activity-server':activityAuditMock,'@/lib/http-security.mjs':activityHttpSecurity,'node:stream':activityNodeStream,'@/lib/server':{...server,identity:async()=>member},
-      '@/lib/permissions.mjs':permissions,
+      '@/lib/permissions.mjs':permissions,'@/lib/data-mode-server':dataModeServerFixture(server),
       '@/lib/csv-zip.mjs':zipExports,
     '@/lib/export-name.mjs':exportNames,'@/lib/data':{fetchPage:async(id,s,e)=>{
         calls.push({id,start:s,end:e});return {data:[{timestamp:s}],has_more:false,next_cursor:null};

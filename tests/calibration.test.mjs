@@ -1,3 +1,4 @@
+import {dataModeServerFixture} from './helpers/data-mode-server.mjs';
 import * as activityAuditMock from './helpers/activity-audit.mjs';
 import * as activityHttpSecurity from '../lib/http-security.mjs';
 import * as activityNodeStream from 'node:stream';
@@ -227,13 +228,14 @@ test('manual sync fetches only the selected source tab and leaves the other sour
 test('data API pins calibration versions across downloads and pagination, while retaining existing access checks',async()=>{
   const {d,id}=fixture();let denied=false,fetches=0,changeDuringFetch=false,role='member';
   class AppError extends Error{constructor(status,message){super(message);this.status=status;}}
+  const server={identity:async()=>({role}),AppError,required:v=>v,instant:v=>new Date(v).toISOString(),
+      permitted:async()=>{if(denied)throw new AppError(403,'denied');},authorizedDataRanges:async()=>[{start:'2024-01-01T00:00:00.000Z',end:'2024-01-02T00:00:00.000Z'}],
+      fail:e=>Response.json({error:e.message},{status:e.status||500})};
   const api=load('../app/api/data/route.ts',{
     '@/lib/download-segments.mjs':{fetchRangesPage:async(ranges,cursor,limit,fetch)=>fetch(ranges[0].start,ranges[0].end,cursor,limit)},
     '@/lib/calibration.mjs':c,'@/lib/store.mjs':{getConnection:()=>d},
     '@/lib/csv-zip.mjs':zipExports,
-    '@/lib/activity-server':activityAuditMock,'@/lib/http-security.mjs':activityHttpSecurity,'node:stream':activityNodeStream,'@/lib/server':{identity:async()=>({role}),AppError,required:v=>v,instant:v=>new Date(v).toISOString(),
-      permitted:async()=>{if(denied)throw new AppError(403,'denied');},authorizedDataRanges:async()=>[{start:'2024-01-01T00:00:00.000Z',end:'2024-01-02T00:00:00.000Z'}],
-      fail:e=>Response.json({error:e.message},{status:e.status||500})},
+    '@/lib/activity-server':activityAuditMock,'@/lib/http-security.mjs':activityHttpSecurity,'node:stream':activityNodeStream,'@/lib/server':server,'@/lib/data-mode-server':dataModeServerFixture(server),
     '@/lib/permissions.mjs':permissions,
     '@/lib/export-name.mjs':exportNames,'@/lib/data':{toCsv:rows=>JSON.stringify(rows),fetchPage:async(device,start,end,cursor)=>{
       fetches++;if(changeDuringFetch&&!cursor)await c.syncCalibrationSource(d,id,'test',async()=>csv(row().replace(',2,1,',',4,1,')),{force:true});
