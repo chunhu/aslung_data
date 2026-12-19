@@ -16,6 +16,22 @@ export function registrationMailer() {
     connectionTimeout:10000, greetingTimeout:10000, socketTimeout:15000
   });
   return {
+    async exportReady(email:string,jobId:string,expiresAt:Date) {
+      const link=new URL('/login',origin);
+      link.searchParams.set('export',jobId);
+      const deadline=new Intl.DateTimeFormat('sv-SE',{
+        dateStyle:'short',timeStyle:'short',timeZone:'Asia/Taipei',
+      }).format(expiresAt);
+      const delivery=await transport.sendMail({
+        from:settings.smtp_from,
+        to:{name:'',address:email},
+        messageId:`<aslung-export-${jobId}@aslung.local>`,
+        subject:'ASLUNG — 資料已備妥，可下載 / Your export is ready',
+        text:`您申請的 ASLUNG 資料已準備完成。請登入後下載 ZIP。\n下載期限：${deadline}（臺灣時間，UTC+8）\n${link.href}\n\nYour ASLUNG export is ready. Sign in to download the ZIP.\nAvailable until ${deadline} (Asia/Taipei, UTC+8).\n${link.href}`,
+      });
+      if(Array.isArray(delivery?.accepted)&&delivery.accepted.length===0)
+        throw Object.assign(new Error('SMTP rejected the recipient'),{responseCode:550});
+    },
     async guestCode(email:string,code:string) {
       await transport.sendMail({from:settings.smtp_from,to:email,
         subject:'File access verification / 檔案存取驗證碼',

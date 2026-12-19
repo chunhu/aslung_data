@@ -6,6 +6,8 @@ import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import JSZip from 'jszip';
 import {exportTimestamp, MYSQL_FIELD_MAPPINGS, EXPORT_TIMESTAMP_FORMAT} from './aslung-fields.mjs';
+import {deliverAslungExportNotice,ensureAslungExportNotices} from './aslung-export-notices.mjs';
+import {registrationMailer} from './registration-mail';
 import {serveAslungData} from './aslung-data-response';
 import {csvChunks} from './csv-zip.mjs';
 import {requireDataMode} from './data-mode-server';
@@ -20,6 +22,7 @@ type Delivered = {target:Target;ranges:Range[];filename:string};
 type Member = {user_id:string;email:string;role:string;allowMaintainerNameMatch?:boolean};
 type Job = {id:string;owner:string;spec:string;status:string;created:number;finished:number|null;file:string|null;manifest:string|null;lease:string;tries:number};
 const DAY=86_400_000, LEASE_MS=120_000, MAX_BYTES=2*1024**3, MAX_DISK_BYTES=10*1024**3;
+const RETENTION_MS=3*DAY;
 const ID=/^[a-f0-9-]{36}$/;
 const ready=new WeakSet<object>();
 
@@ -37,6 +40,7 @@ function store(){
     );
     CREATE INDEX IF NOT EXISTS aslung_export_jobs_owner ON aslung_export_jobs(owner,created DESC);
     CREATE INDEX IF NOT EXISTS aslung_export_jobs_queue ON aslung_export_jobs(status,created);`);
+    ensureAslungExportNotices(db);
     ready.add(db);
   }
   return db;
@@ -85,7 +89,7 @@ export function listAslungExports(member:Member){
   return store().prepare(`SELECT id,status,stage,created,started,finished,progress,rows_done,completed_targets,target_count,error,
     json_extract(spec,'$.format') AS format,json_extract(spec,'$.mode') AS mode
     FROM aslung_export_jobs WHERE owner=? AND (finished IS NULL OR finished>?) ORDER BY created DESC LIMIT 30`)
-    .all(member.user_id,Date.now()-DAY);
+    .all(member.user_id,Date.now()-RETENTION_MS);
 }
 
 function getOwner(id:string):Member{
@@ -106,7 +110,7 @@ function claim(){
 }
 
 async function cleanup(){
-  const db=store(), cutoff=Date.now()-DAY;
+  const db=store(), cutoff=Date.now()-RETENTION_MS;
   const entries=await readdir(root()).catch(error=>{if(error.code==='ENOENT')return [];throw error;});
   const referenced=new Set((db.prepare(`SELECT id,lease,file FROM aslung_export_jobs
     WHERE (status='running' AND lease_until>?) OR (status='completed' AND finished>?)`).all(Date.now(),cutoff) as
@@ -207,7 +211,7 @@ async function generate(job:Job){
     await pipeline(zip.generateNodeStream({streamFiles:true,compression:'DEFLATE',compressionOptions:{level:1}}),
       createWriteStream(artifact,{flags:'wx',mode:0o600}));
     const file=await stat(artifact),finished=Date.now();
-    const total=db.prepare("SELECT COALESCE(SUM(bytes),0) AS total FROM aslung_export_jobs WHERE status='completed' AND finished>?").get(finished-DAY);
+    const total=db.prepare("SELECT COALESCE(SUM(bytes),0) AS total FROM aslung_export_jobs WHERE status='completed' AND finished>?").get(finished-RETENTION_MS);
     if(Number(total?.total)+file.size>MAX_DISK_BYTES)throw new AppError(503,'下載暫存空間已滿，請稍後重試。');
     const result=db.prepare(`UPDATE aslung_export_jobs SET status='completed',stage='completed',progress=100,rows_done=?,
       completed_targets=?,finished=?,file=?,bytes=?,manifest=? WHERE id=? AND lease=? AND status='running' AND lease_until>?`)
@@ -230,7 +234,7 @@ export async function aslungExportFile(member:Member,id:string){
   const job=store().prepare('SELECT * FROM aslung_export_jobs WHERE id=? AND owner=?').get(id,member.user_id) as Job|undefined;
   if(!job)throw new AppError(404,'找不到下載工作。');
   if(job.status!=='completed'||!job.file||!job.manifest)throw new AppError(409,'下載檔尚未完成。');
-  if(!job.finished||job.finished<=Date.now()-DAY)throw new AppError(410,'下載檔已過期。');
+  if(!job.finished||job.finished<=Date.now()-RETENTION_MS)throw new AppError(410,'下載檔已過期。');
   const spec:ExportSpec=JSON.parse(job.spec),manifest:Delivered[]=JSON.parse(job.manifest);
   for(const entry of manifest){
     await serveAslungData(queryUrl(spec,entry.target),member,{authorizeOnly:true,expectedRanges:entry.ranges});
@@ -248,8 +252,25 @@ export async function aslungExportFile(member:Member,id:string){
 export function initAslungExportWorker(){
   const registry=globalThis as typeof globalThis&{aslungExportWorker?:ReturnType<typeof setInterval>};
   if(registry.aslungExportWorker)return;
-  let busy=false,cleanedAt=0;
+  let busy=false,mailBusy=false,cleanedAt=0;
+  async function sendNotice(){
+    if(mailBusy)return;
+    mailBusy=true;
+    try{
+      await deliverAslungExportNotice(store(),{retentionMs:RETENTION_MS,send:async (job:{
+        email:string;role:string;mode:string;id:string;expiresAt:Date;
+      })=>{
+        try{requireDataMode(job,job.mode,true);}
+        catch(error){if(error instanceof AppError&&error.status===403)return false;throw error;}
+        await registrationMailer().exportReady(job.email,job.id,job.expiresAt);
+        return true;
+      }});
+    }catch{
+      console.error('[ASLUNG export email] Notification worker could not process the queue');
+    }finally{mailBusy=false;}
+  }
   registry.aslungExportWorker=setInterval(async()=>{
+    void sendNotice();
     if(busy)return;
     busy=true;
     try{

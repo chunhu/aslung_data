@@ -72,7 +72,7 @@ export default function AslungExportJobs({jobs,error,en,formatTime}:{
   },[active]);
   return <section className="panel space-y-3 p-5" aria-label={en?'Download jobs':'下載工作'}>
     <h2 className="font-semibold">{en?'Download jobs':'下載工作'}</h2>
-    <p className="text-sm text-slate-600">{en?'Exports run on the server. Return here for completed ZIP files, available for 24 hours.':'可離開頁面，資料會在伺服器繼續處理。完成後可在此下載 ZIP，保留 24 小時。'}</p>
+    <p className="text-sm text-slate-600">{en?'Exports run on the server. We email you when the ZIP is ready. You can also download it here within 3 days.':'資料會在伺服器繼續處理。完成後會寄送 Email 通知，也可在此下載 ZIP，檔案保留 3 天。'}</p>
     {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
     {!jobs.length&&!error&&<p className="text-sm text-slate-500">{en?'No download jobs yet.':'目前沒有下載工作。'}</p>}
     {jobs.length>0&&<ul className="space-y-3">

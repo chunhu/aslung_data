@@ -8,7 +8,7 @@ import FontSizeAdjuster from "@/components/FontSizeAdjuster";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import useAppLanguage from "@/components/useAppLanguage";
 
-export default function LoginForm(){
+export default function LoginForm({downloadPath}:{downloadPath?:string}){
  const language=useAppLanguage(),en=language!=="zh-TW";
  const [error,setError]=useState(""),[busy,setBusy]=useState(false);
  const [stats,setStats]=useState<{totalViews?:number;todayViews?:number;totalVisits?:number;todayVisits?:number}|null>(null);
@@ -38,7 +38,7 @@ export default function LoginForm(){
         const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)});
         const data=await r.json();
         if(!r.ok)throw new Error(data.error);
-        window.location.assign("/" + (window.location.search || ""));
+        window.location.assign(downloadPath ?? ("/" + (window.location.search || "")));
       }catch(e){
         setError((e as Error).message);
         setBusy(false);
