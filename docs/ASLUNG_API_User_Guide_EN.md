@@ -34,7 +34,9 @@ Non-admin queries and downloads are limited to 31 days. Admin is exempt from tha
 
 Use a timestamp such as 2026-10-01T00:00:00+08:00 or 2026-09-30T16:00:00Z. Encode a plus sign as %2B. Prefer requests params or URLSearchParams. Although the server accepts some compatible Taiwan date forms, external programs should always provide an explicit timezone.
 
-raw applies no coefficient. both retains originals and adds calibrated values, status and coefficient versions; equality at a breakpoint uses segment 2, and negative results are preserved. processed reads completed six-rule results rather than calculating them on demand. Incomplete coverage returns 409 without raw fallback, and actual Ghost Peak context samples must also be authorized.
+raw applies no coefficient. both retains originals and adds calibrated values, status and coefficient versions; equality at a breakpoint uses segment 2, and negative results are preserved. processed uses archived six-rule results first and checks access to the actual Ghost Peak context samples. A local deployment backfills uncovered periods with applicable coefficients from MySQL, archives the results locally, and uses an up_limit of 3.
+
+While backfill is pending, queries and direct downloads return HTTP 202 with JSON containing `calibration_snapshot` and `backfill` counts for `total`, `completed`, `queued`, and `running`. Wait for `Retry-After`, then retry with the same query and download parameters plus the returned snapshot. HTTP 409 reports periods without applicable coefficients.
 
 ## 4 Fields and quality
 
@@ -129,7 +131,8 @@ Website batch downloads additionally include a bilingual download_manifest.txt. 
 | 401 | Log in or check the ASLUNG token |
 | 403 | Check device/segment/time grants, viewer restrictions and context permission |
 | 404 | Check that the device, job or file exists |
-| 409 | Wait for complete results or obtain a fresh snapshot/query |
+| 202 | Backfill is pending. Retry with the returned snapshot. |
+| 409 | Missing coefficients, unavailable results, or a changed snapshot. See the response. |
 | 413 | Shorten the export interval or reduce result versions |
 | 502 or 503 | Check source, S3, configuration and worker; do not interpret as zero records |
 

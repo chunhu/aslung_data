@@ -78,7 +78,8 @@ export default function AslungExportJobs({jobs,error,en,formatTime}:{
     {jobs.length>0&&<ul className="space-y-3">
       {jobs.map(job=>{
         const mode=DATA_MODES.find(item=>item.id===job.mode);
-        const status=job.status==='queued'?(en?'Queued':'排隊中'):job.status==='failed'?(en?'Failed':'處理失敗'):
+        const status=job.stage==='calibrating'?(en?'Waiting for cleaning and calibration':'等待清理與校正補算'):
+          job.status==='queued'?(en?'Queued':'排隊中'):job.status==='failed'?(en?'Failed':'處理失敗'):
           job.status==='completed'?(en?'Ready':'可下載'):job.stage==='packing'?(en?'Packing ZIP':'正在打包 ZIP'):(en?'Reading measurements':'讀取量測資料');
         return <li key={job.id} className="rounded-md border p-3">
           <div className="flex flex-wrap items-center justify-between gap-3">

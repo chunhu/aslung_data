@@ -282,6 +282,30 @@ test('completed-result lookup splits overlaps by latest completed version and re
   assert.deepEqual(selectProcessedPieces([older,newer],[{start:sample(0).timestamp,end:sample(99).timestamp}]).map(p=>p.id),['old','new','old']);
   assert.throws(()=>selectProcessedPieces([newer],[{start:sample(0).timestamp,end:sample(99).timestamp}]),e=>e.status===409&&e.message.includes('尚無完整'));
 });
+test('local backfill pins missing intervals, splits at Taiwan midnight and rejects uncovered coefficients',async()=>{
+  const d=await fixture();
+  try{
+    const start='2024-01-01T15:59:55.000Z',end='2024-01-01T16:00:05.000Z';
+    const url=new URL('http://localhost/api/data'),ranges=[{start,end}];
+    const options={id:'AL-1',start,end,ranges,url,authorize:async()=>{},backfill:{actor:'member',mysqlAvailable:true,allowEnqueue:true}};
+    const first=await processedDataResponse(d,options);
+    assert.equal(first.status,202);
+    const pending=await first.json();
+    assert.match(pending.calibration_snapshot,/^processed:/);
+    assert.deepEqual(pending.backfill,{total:2,completed:0,running:0,queued:2});
+    const periods=d.prepare('SELECT start,end,recipe FROM processing_jobs ORDER BY start').all();
+    assert.deepEqual(periods.map(job=>[job.start,job.end]),[
+      [start,'2024-01-01T16:00:00.000Z'],['2024-01-01T16:00:00.000Z','2024-01-01T16:00:05.001Z'],
+    ]);
+    assert.ok(periods.every(job=>JSON.parse(job.recipe).upLimit===3));
+    assert.equal((await processedDataResponse(d,options)).status,202);
+    url.searchParams.set('calibration_snapshot',pending.calibration_snapshot);
+    assert.deepEqual(await (await processedDataResponse(d,options)).json(),pending);
+    await assert.rejects(()=>processedDataResponse(d,{...options,url:new URL('http://localhost/api/data'),id:'AL-NONE'}),
+      error=>error.status===409&&error.message.includes('缺少適用的校正係數'));
+    assert.equal(d.prepare('SELECT count(*) n FROM processing_jobs').get().n,2);
+  }finally{d.close();}
+});
 test('data query reads stored results without raw queries, pins versions, filters intervals and streams CSV/JSON',async()=>{
   const d=await fixture(),root=await mkdtemp(join(process.cwd(),'.tools','processed-query-'));
   try{
@@ -314,7 +338,8 @@ test('measurement API exposes completed results, paginates a pinned file and ret
   process.env.CALIBRATION_RESULT_DIR=root;let me={role:'admin',email:'admin'},allow=true,permissionChecks=0;
   class AppError extends Error{constructor(status,message){super(message);this.status=status;}}
   const server={AppError,identity:async()=>me,fail:e=>Response.json({error:e.message},{status:e.status||500}),required:v=>v,instant:v=>new Date(v).toISOString(),authorizedDataRanges:async(m,id,start,end)=>[{start,end}],permitted:async()=>{permissionChecks++;if(!allow)throw new AppError(403,'denied');}};
-  const deps={'@/lib/export-name.mjs':exportNames,'@/lib/activity-server':activityAuditMock,'@/lib/http-security.mjs':activityHttpSecurity,'node:stream':activityNodeStream,'@/lib/server':server,'@/lib/data-mode-server':dataModeServerFixture(server),'@/lib/permissions.mjs':permissions,'@/lib/download-segments.mjs':{},'@/lib/data':{fetchPage:()=>{throw new Error('must not query MySQL');}},'@/lib/processed-query.mjs':{processedDataResponse},'@/lib/store.mjs':{getConnection:()=>d}};
+  const deps={'@/lib/export-name.mjs':exportNames,'@/lib/activity-server':activityAuditMock,'@/lib/http-security.mjs':activityHttpSecurity,'node:stream':activityNodeStream,'@/lib/server':server,'@/lib/data-mode-server':dataModeServerFixture(server),'@/lib/permissions.mjs':permissions,'@/lib/download-segments.mjs':{},'@/lib/data':{fetchPage:()=>{throw new Error('must not query MySQL');}},'@/lib/processed-query.mjs':{processedDataResponse},'@/lib/store.mjs':{getConnection:()=>d},
+    '@/lib/s3-storage.mjs':{storageConfiguration:()=>({mode:'local'})},'@/lib/mysql-options.mjs':{mysqlConfigured:()=>false}};
   const code=ts.transpileModule(readFileSync(new URL('../lib/aslung-data-response.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
   const module={exports:{}};new Function('require','module','exports',code)(key=>{assert.ok(key in deps,key);return deps[key];},module,module.exports);
   try{

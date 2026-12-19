@@ -8,6 +8,8 @@ import {exportName} from '@/lib/export-name.mjs';
 type Range = {start:string;end:string};
 type ExportOptions = {
     authorizeOnly?:boolean;
+    prepareOnly?:boolean;
+    crossSite?:boolean;
     expectedRanges?: Range[];
     mapRow?:(row:Record<string,unknown>)=>Record<string,unknown>;
     emit?:(chunks:AsyncIterable<string>,snapshot:string,ranges:Range[])=>Promise<void>;
@@ -41,7 +43,11 @@ export async function serveAslungData(url:URL,m:any,options:ExportOptions={}):Pr
   if(calibrationMode==='processed'){
       const {processedDataResponse}=await import('@/lib/processed-query.mjs');
       const {getConnection}=await import('@/lib/store.mjs');
-      return dataRequest(()=>processedDataResponse(getConnection(),{url,id,start,end,ranges,segmentId,exportOptions:options,authorize:async(job:any)=>{
+      const {storageConfiguration}=await import('@/lib/s3-storage.mjs');
+      const {mysqlConfigured}=await import('@/lib/mysql-options.mjs');
+      const backfill=storageConfiguration().mode==='local'
+          ?{actor:m.email,mysqlAvailable:mysqlConfigured(),allowEnqueue:!options.crossSite}:null;
+      return dataRequest(()=>processedDataResponse(getConnection(),{url,id,start,end,ranges,segmentId,exportOptions:options,backfill,authorize:async(job:any)=>{
           if(m.role!=='admin')await permitted(m,id,job.context_start||job.start,job.context_end||job.end);
       }}));
   }
@@ -114,7 +120,7 @@ export async function serveAslungData(url:URL,m:any,options:ExportOptions={}):Pr
 }
 
 async function handleGET(request:Request){
-    try{return await serveAslungData(new URL(request.url),await identity(request));}
+    try{return await serveAslungData(new URL(request.url),await identity(request),{crossSite:request.headers.get('sec-fetch-site')==='cross-site'});}
     catch(e){return failDataRequest(e);}
 }
 

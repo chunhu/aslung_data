@@ -15,11 +15,13 @@ import {tokenHash} from '../lib/passwords.mjs';
 import {saveFeaturePolicy,saveSharedGroup,featureAdminState} from '../lib/feature-access.mjs';
 import {ensurePostSchema,savePost} from '../lib/posts.mjs';
 import {fileManagementAction} from '../lib/file-access.mjs';
-import {ensureProcessingSchema,processingRoot,resultPath} from '../lib/processing-jobs.mjs';
+import {ensureProcessingSchema,processingRoot,resultPath,claimProcessing,runProcessing} from '../lib/processing-jobs.mjs';
+import {saveCalibrationSource,syncCalibrationSource} from '../lib/calibration.mjs';
+import {rawProcessingRows} from '../lib/processing-raw.mjs';
 const root=resolve(process.env.ASLUNG_TEST_ROOT||(process.platform==='win32'?'K:/CodexCache/aslung_data/feature-tests':tmpdir()));mkdirSync(root,{recursive:true});
 const mysqlPort=process.env.ASLUNG_TEST_RAW_MYSQL_PORT;
 const mysqlEnv=mysqlPort?{MYSQL_HOST:'127.0.0.1',MYSQL_PORT:mysqlPort,MYSQL_USER:'aslung_fixture',MYSQL_PASSWORD:'fixture-local-only',MYSQL_DATABASE:'aslung_raw_test'}:{MYSQL_HOST:''};
-const database=mysqlPort?await mysql.createConnection({host:mysqlEnv.MYSQL_HOST,port:Number(mysqlPort),user:mysqlEnv.MYSQL_USER,password:mysqlEnv.MYSQL_PASSWORD,database:mysqlEnv.MYSQL_DATABASE}):null;
+const database=mysqlPort?await mysql.createConnection({host:mysqlEnv.MYSQL_HOST,port:Number(mysqlPort),user:mysqlEnv.MYSQL_USER,password:mysqlEnv.MYSQL_PASSWORD,database:mysqlEnv.MYSQL_DATABASE,timezone:'+00:00'}):null;
 if(database)await database.query(readFileSync(new URL('../deploy/mysql-test/rawdata.sql',import.meta.url),'utf8'));
 const dir=mkdtempSync(join(root,'feature-http-'));process.env.DATABASE_PATH=join(dir,'test.sqlite');process.env.CALIBRATION_RESULT_DIR=join(dir,'calibration-results');
 const {getConnection}=await import('../lib/store.mjs'),d=getConnection(),admin={email:'admin@test.invalid',role:'admin'},cookies={};
@@ -196,5 +198,88 @@ try{
   const refreshed=await (await get(dataPath(params),'bob')).json();
   assert.deepEqual(refreshed.data.map(row=>row.PM1_G3),[5000,101,202,3,4]);
   console.log('PASS: mixed local archive + MySQL query, microsecond pagination, permissions, direct CSV/JSON, single and batch background downloads, and no duplicate IDs.');
+
+  saveSharedGroup(d,admin,{id:target.id,revision:3,name:'Mode testers',emails:['alice@test.invalid','bob@test.invalid','viewer@test.invalid']});
+  const partial='AL-CAL-'+randomUUID().slice(0,8),noFactor=partial+'-NONE';
+  const calStart='2026-11-08T00:00:00.000Z',gapStart='2026-11-08T00:00:01.000Z',calEnd='2026-11-08T00:00:03.000Z';
+  for(const id of [partial,noFactor]){
+   d.prepare('INSERT INTO devices(id,name) VALUES(?,?)').run(id,'Calibration backfill test');
+   d.prepare("INSERT INTO grants(grant_type,device_id,email,start,end) VALUES('device',?,?,?,?)").run(id,'bob@test.invalid',calStart,calEnd);
+  }
+  const calParams={aslung_id:partial,start:calStart,end:calEnd,calibration:'processed'};
+  const repo=saveCalibrationSource(d,{name:'Backfill fixture',url:'https://docs.google.com/spreadsheets/d/test/edit?gid=0'},admin.email);
+  await syncCalibrationSource(d,repo,admin.email,async()=>['aslung_id,PM,slope1,intercept1,Start_date',
+   ...['PM1','PM2.5','PM10'].map(pm=>partial+','+pm+',2,0,2025/1/1')].join('\n'),{force:true});
+  const archivedId=randomUUID();
+  d.prepare("INSERT INTO processing_jobs(id,device,start,end,recipe,factors,cache_key,status,actor,created_at,finished_at,context_end,data_kind) VALUES(?,?,?,?,'{}','[]',?,'COMPLETED',?,?,?,?,'processed')")
+   .run(archivedId,partial,calStart,gapStart,archivedId,admin.email,calStart,calStart,calStart);
+  const preserved={id:0,timestamp:calStart,aslung_id:partial,PM1_G3_final:123};
+  writeFileSync(resultPath(processingRoot(),archivedId),gzipSync(JSON.stringify(preserved)+'\n'));
+  await database.query('INSERT INTO rawdata(uid,time,ch1,ch2,ch3,sample_digest,sample_row) VALUES ?',
+   [Array.from({length:1201},(_,index)=>[partial,'2026-11-08 00:00:01.'+String(index).padStart(6,'0'),5,8,12,Buffer.from(partial.padEnd(32)),index])]);
+  const missing=await get(dataPath({...calParams,aslung_id:noFactor}),'bob');
+  assert.equal(missing.status,409);
+  assert.match((await missing.json()).error,/缺少適用的校正係數/);
+  const crossSite=await fetch(origin+dataPath(calParams),{headers:{Cookie:cookies.bob,'Sec-Fetch-Site':'cross-site'}});
+  assert.equal(crossSite.status,403);
+  assert.equal(d.prepare("SELECT COUNT(*) n FROM processing_jobs WHERE status='QUEUED'").get().n,0);
+  const pending=await get(dataPath(calParams),'bob');
+  assert.equal(pending.status,202);
+  const waiting=await pending.json();
+  assert.deepEqual(waiting.backfill,{total:2,completed:1,running:0,queued:1});
+  const polling={...calParams,calibration_snapshot:waiting.calibration_snapshot};
+  assert.equal((await get(dataPath({...polling,download:'1',format:'jsonzip'}),'bob')).status,202);
+  const selected={id:partial,start:calStart,end:calEnd,snapshot:waiting.calibration_snapshot};
+  const exportIds=[];
+  for(const targets of [[selected],[{id:partial,start:calStart,end:calEnd},{id:device,start:from,end:'2026-11-01T23:59:59.000Z'}]]){
+   const response=await post('/api/aslung-exports',{format:'jsonzip',mode:'processed',targets},'bob');
+   assert.equal(response.status,202);
+   exportIds.push((await response.json()).id);
+  }
+  const exportStates=async()=> (await (await get('/api/aslung-exports','bob')).json()).jobs.filter(job=>exportIds.includes(job.id));
+  let active=[];
+  for(let tries=0;tries<100;tries++){
+   active=await exportStates();
+   if(active.length===2&&active.every(job=>job.stage==='calibrating'))break;
+   await delay(100);
+  }
+  assert.equal(active.length,2);
+  assert.ok(active.every(job=>job.stage==='calibrating'),JSON.stringify(active));
+  const job=claimProcessing(d);
+  assert.equal(job.start,gapStart);
+  assert.equal(job.end,'2026-11-08T00:00:03.001Z');
+  assert.equal(JSON.parse(job.recipe).upLimit,3);
+  assert.equal(d.prepare("SELECT COUNT(*) n FROM processing_jobs WHERE device=?").get(partial).n,2);
+  assert.equal((await (await get(dataPath(polling),'bob')).json()).backfill.running,1);
+  assert.equal(await runProcessing(d,job,rawProcessingRows(database,job,{batchSize:199})),1201);
+  assert.ok(existsSync(resultPath(processingRoot(),job.id)));
+  const firstPage=await (await get(dataPath(polling),'bob')).json();
+  const lastPage=await (await get(dataPath({...polling,cursor:firstPage.next_cursor}),'bob')).json();
+  assert.deepEqual([firstPage.data.length,lastPage.data.length],[1000,202]);
+  assert.equal(firstPage.data[0]._processing_job_id,archivedId);
+  assert.equal(firstPage.data[0].PM1_G3_final,123);
+  assert.equal(firstPage.data[100]._processing_job_id,job.id);
+  assert.equal(firstPage.data[100].PM1_G3_final,10);
+  const ids=[...firstPage.data,...lastPage.data].map(row=>row.id);
+  assert.equal(new Set(ids).size,ids.length);
+  assert.equal((await (await get(dataPath(calParams),'bob')).json()).processing_jobs.length,2);
+  const processedZip=await openZip(await get(dataPath({...polling,download:'1',format:'jsonzip'}),'bob'));
+  assert.deepEqual((await dataFile(processedZip,Object.keys(processedZip.files)[0])).map(row=>row.id),ids);
+  for(let tries=0;tries<120;tries++){
+   active=await exportStates();
+   if(active.length===2&&active.every(job=>['completed','failed'].includes(job.status)))break;
+   await delay(100);
+  }
+  for(const entry of active){
+   assert.equal(entry.status,'completed',entry.error);
+   const zip=await openZip(await get('/api/aslung-exports?id='+entry.id,'bob'));
+   const filename=Object.keys(zip.files).find(name=>name.startsWith(partial)&&name.endsWith('.json'));
+   assert.deepEqual((await dataFile(zip,filename)).map(row=>row.id),ids);
+   assert.equal(Object.keys(zip.files).filter(name=>name.endsWith('.json')).length,entry.target_count);
+  }
+  d.prepare('DELETE FROM grants WHERE device_id=? AND email=?').run(partial,'bob@test.invalid');
+  assert.equal((await get(dataPath({...polling,cursor:firstPage.next_cursor}),'bob')).status,403);
+  assert.equal((await get('/api/aslung-exports?id='+exportIds[0],'bob')).status,403);
+  console.log('PASS: local six-rule backfill, real MySQL pagination, progress, missing coefficients, pinned query and ZIP results, background exports, and permission revocation.');
  }
 }catch(e){console.error(logs);throw e;}finally{child.kill('SIGTERM');if(child.exitCode===null)await new Promise(r=>child.once('exit',r));await database?.end();d.close();const clean=resolve(dir);if(!clean.startsWith(root+sep)||clean===root)throw new Error('Unsafe test cleanup');rmSync(clean,{recursive:true,force:true});}
