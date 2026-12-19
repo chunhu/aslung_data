@@ -26,7 +26,20 @@ test('cleanup previews send selected IDs and inclusive date filters; all preview
 });
 test('local history import displays a form and submits the selected devices and content kind',async()=>{
  const f=load('ProcessingHistoryImport.tsx'),calls=[],props={devices:['AL-1','AL-2'],isEnglish:false,storageMode:"local",onChange:()=>{},api:async(url,init)=>{calls.push(JSON.parse(init.body));return {created:2,reused:0,raw_jobs:2,processed_jobs:0,skipped:0,skipped_examples:[]};}};
- let tree=f.render(props);find(tree,n=>n.type===f.Selector).props.onChange(['AL-1','AL-2']);
+ let tree=f.render(props);
+ const options=find(tree,n=>n.type==='select').props.children;
+ assert.deepEqual(options.map(option=>[option.props.value,option.props.children]),[
+  ['both','原始量測＋清理與校正成果'],
+  ['raw','僅原始量測（不需係數）'],
+  ['processed','僅清理與校正成果'],
+ ]);
+ const rules=find(tree,n=>n.type==='ol').props.children;
+ const limit=find(tree,n=>n.type==='input'&&n.props.type==='number');
+ assert.equal(limit.props.value,'3');
+ assert.equal(rules.length,6);
+ assert.equal(rules[5].props.id,limit.props['aria-describedby']);
+ assert.match(rules[5].props.children,/預設為 3.*平均值相差不超過 up_limit/);
+ find(tree,n=>n.type===f.Selector).props.onChange(['AL-1','AL-2']);
  f.states[1]='2025-01-01';f.states[2]='2025-01-02';f.states[3]='raw';tree=f.render(props);
  find(tree,n=>n.type==='button'&&n.props.children==='建立歷史封存工作').props.onClick();await settle();assert.deepEqual(calls[0].devices,['AL-1','AL-2']);assert.equal(calls[0].kind,'raw');assert.equal(calls[0].action,'historical');
  const disabled=load('ProcessingHistoryImport.tsx');assert.equal(find(disabled.render({...props,storageMode:undefined}),n=>n.type==='button'&&n.props.children==='建立歷史封存工作').props.disabled,true);
