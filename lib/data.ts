@@ -9,14 +9,15 @@ export function getPool():mysql.Pool {
   return sharedMysqlPool((options:mysql.PoolOptions)=>mysql.createPool(options));
 }
 
-export async function fetchPage(id: string, start: string, end: string, cursor: string, limit = 1000) {
+export async function fetchPage(id: string, start: string, end: string, cursor: string, limit = 1000, rawBounds?: {endExclusive:boolean}) {
   const p = getPool();
   
-  const startTime = new Date(start).toISOString().slice(0, 19).replace('T', ' ');
-  const endTime = new Date(end).toISOString().slice(0, 19).replace('T', ' ');
+  const sqlTime = (value: string) => new Date(value).toISOString().slice(0, rawBounds ? 23 : 19).replace('T', ' ');
+  const startTime = sqlTime(start);
+  const endTime = sqlTime(end);
 
   let cursorTime = "";
-  let cursorId = 0;
+  let cursorId: number|string = 0;
   if (cursor) {
     try {
       const c = JSON.parse(Buffer.from(cursor, 'base64').toString('utf8'));
@@ -28,11 +29,11 @@ export async function fetchPage(id: string, start: string, end: string, cursor: 
   }
 
   let sql = `
-    SELECT ${MYSQL_RAW_PROJECTION}
+    SELECT ${MYSQL_RAW_PROJECTION}${rawBounds ? ', CAST(time AS CHAR) AS __aslung_cursor_time, CAST(id AS CHAR) AS __aslung_cursor_id' : ''}
     FROM rawdata
     WHERE uid = ?
       AND time >= ?
-      AND time <= ?
+      AND time ${rawBounds?.endExclusive ? '<' : '<='} ?
   `;
   const params: any[] = [id, startTime, endTime];
 
@@ -54,17 +55,17 @@ export async function fetchPage(id: string, start: string, end: string, cursor: 
         [rows] = await p.query(sql, params) as [any[], any];
       } catch (retryErr: any) {
         console.error("MySQL Retry Error:", retryErr);
-        throw new AppError(502, "無法連線至 EC2 MySQL 資料庫或查詢失敗。");
+        throw new AppError(502, "無法連線至設定的 MySQL 資料庫或查詢失敗。");
       }
     } else {
       console.error("MySQL Error:", err);
-      throw new AppError(502, "無法連線至 EC2 MySQL 資料庫或查詢失敗。");
+      throw new AppError(502, "無法連線至設定的 MySQL 資料庫或查詢失敗。");
     }
   }
 
   const data = rows.map(r => {
     const t = r.time instanceof Date ? r.time : new Date(r.time + 'Z');
-    const { time, ...rest } = r;
+    const { time, __aslung_cursor_time, __aslung_cursor_id, ...rest } = r;
     return {
       timestamp: t.toISOString(),
       ...rest,
@@ -75,8 +76,8 @@ export async function fetchPage(id: string, start: string, end: string, cursor: 
   let next_cursor = null;
   if (has_more) {
     const last = rows[rows.length - 1];
-    const lastTimeStr = last.time instanceof Date ? last.time.toISOString().slice(0, 19).replace('T', ' ') : last.time;
-    next_cursor = Buffer.from(JSON.stringify({ time: lastTimeStr, id: last.id })).toString('base64');
+    const lastTimeStr = rawBounds ? last.__aslung_cursor_time : last.time instanceof Date ? sqlTime(last.time.toISOString()) : last.time;
+    next_cursor = Buffer.from(JSON.stringify({ time: lastTimeStr, id: rawBounds ? last.__aslung_cursor_id : last.id })).toString('base64');
   }
 
   return {

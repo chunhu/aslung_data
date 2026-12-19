@@ -24,7 +24,7 @@ async function handleGET(req:Request){try{
         upload_status:upload?.status||null,upload_error:upload?.last_error||'',upload_attempts:upload?.attempts||0,upload_retry_at:upload?.retry_at||null}},{headers:noStore});
     }
     const download=q.get('download')==='1';
-    requireDataMode(me,job.data_kind==='raw'?'archived':'processed',download);
+    requireDataMode(me,job.data_kind==='raw'?'raw':'processed',download);
     if(job.status!=='COMPLETED')throw new AppError(409,'工作尚未完成。');
     // A precomputed Ghost Peak result can depend on samples outside the displayed interval.
     // Members must also hold permission for those actual context samples.

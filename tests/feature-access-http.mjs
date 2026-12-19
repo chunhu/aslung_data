@@ -1,7 +1,8 @@
-// Run after pnpm build. Disposable SQLite, no real SMTP/MySQL requests.
+// Run after pnpm build. Optionally point ASLUNG_TEST_RAW_MYSQL_PORT at an isolated
+// localhost MySQL with the aslung_raw_test schema and fixture credentials.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdirSync,mkdtempSync,existsSync,symlinkSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,existsSync,symlinkSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve,sep} from 'node:path';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -9,12 +10,17 @@ import {createServer} from 'node:net';
 import {setTimeout as delay} from 'node:timers/promises';
 import {gzipSync} from 'node:zlib';
 import JSZip from 'jszip';
+import mysql from 'mysql2/promise';
 import {tokenHash} from '../lib/passwords.mjs';
 import {saveFeaturePolicy,saveSharedGroup,featureAdminState} from '../lib/feature-access.mjs';
 import {ensurePostSchema,savePost} from '../lib/posts.mjs';
 import {fileManagementAction} from '../lib/file-access.mjs';
 import {ensureProcessingSchema,processingRoot,resultPath} from '../lib/processing-jobs.mjs';
 const root=resolve(process.env.ASLUNG_TEST_ROOT||(process.platform==='win32'?'K:/CodexCache/aslung_data/feature-tests':tmpdir()));mkdirSync(root,{recursive:true});
+const mysqlPort=process.env.ASLUNG_TEST_RAW_MYSQL_PORT;
+const mysqlEnv=mysqlPort?{MYSQL_HOST:'127.0.0.1',MYSQL_PORT:mysqlPort,MYSQL_USER:'aslung_fixture',MYSQL_PASSWORD:'fixture-local-only',MYSQL_DATABASE:'aslung_raw_test'}:{MYSQL_HOST:''};
+const database=mysqlPort?await mysql.createConnection({host:mysqlEnv.MYSQL_HOST,port:Number(mysqlPort),user:mysqlEnv.MYSQL_USER,password:mysqlEnv.MYSQL_PASSWORD,database:mysqlEnv.MYSQL_DATABASE}):null;
+if(database)await database.query(readFileSync(new URL('../deploy/mysql-test/rawdata.sql',import.meta.url),'utf8'));
 const dir=mkdtempSync(join(root,'feature-http-'));process.env.DATABASE_PATH=join(dir,'test.sqlite');process.env.CALIBRATION_RESULT_DIR=join(dir,'calibration-results');
 const {getConnection}=await import('../lib/store.mjs'),d=getConnection(),admin={email:'admin@test.invalid',role:'admin'},cookies={};
 for(const [name,role] of [['admin','admin'],['alice','member'],['bob','member'],['basic','basic'],['viewer','viewer']]){
@@ -36,7 +42,7 @@ d.prepare('INSERT INTO files(id,name,size,mime_type,description,uploader_email,s
 fileManagementAction(d,admin,{action:'permissionSave',resource_type:'folder',resource_id:category,subject_type:'group',subject_id:group.id,permissions:{view:true,download:false,manage:false,grant:false}});
 const probe=createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));
 const origin=`http://127.0.0.1:${port}`,cwd=resolve('.next/standalone');for(const [name,source] of [['public','public'],['.next/static','.next/static']])if(!existsSync(join(cwd,name)))symlinkSync(resolve(source),join(cwd,name),'junction');
-const child=spawn(process.execPath,[join(cwd,'server.js')],{cwd,windowsHide:true,env:{...process.env,NODE_ENV:'production',HOSTNAME:'127.0.0.1',PORT:String(port),APP_ORIGIN:origin,MYSQL_HOST:''},stdio:['ignore','pipe','pipe']});let logs='';child.stdout.on('data',s=>logs+=s);child.stderr.on('data',s=>logs+=s);
+const child=spawn(process.execPath,[join(cwd,'server.js')],{cwd,windowsHide:true,env:{...process.env,...mysqlEnv,NODE_ENV:'production',HOSTNAME:'127.0.0.1',PORT:String(port),APP_ORIGIN:origin,CALIBRATION_STORAGE:'local',MYSQL_SSL_CA:'',SMTP_HOST:''},stdio:['ignore','pipe','pipe']});let logs='';child.stdout.on('data',s=>logs+=s);child.stderr.on('data',s=>logs+=s);
 const get=(path,user)=>fetch(origin+path,{headers:user?{Cookie:cookies[user]}:{}});
 const post=(path,p,user='admin',requestOrigin=origin)=>fetch(origin+path,{method:'POST',headers:{Origin:requestOrigin,'Content-Type':'application/json',Cookie:cookies[user]},body:JSON.stringify(p)});
 try{
@@ -80,28 +86,29 @@ try{
  const modes=async user=>(await (await get('/api/manage?scope=data',user)).json()).dataModes;
  const tokenGet=(params)=>fetch(origin+dataPath(params),{headers:{Authorization:'Bearer aslung_feature_test'}});
  assert.deepEqual(await modes('bob'),['raw']);
- assert.equal((await get(dataPath(),'bob')).status,503,'default reaches the raw source');
+ assert.equal((await get(dataPath(),'bob')).status,200,'default uses the local archive without a group grant or MySQL');
  assert.equal((await get(dataPath({calibration:'unknown'}),'bob')).status,400);
- for(const calibration of ['both','personal','archived','processed']){
+ for(const calibration of ['both','personal','processed']){
   const res=await get(dataPath({calibration,download:'1',format:'csvzip'}),'bob');
   assert.equal(res.status,403);
   assert.deepEqual((await res.json()).dataModes,['raw']);
  }
  const target=await (await post('/api/feature-access',{action:'groupSave',name:'Mode testers',emails:['alice@test.invalid','bob@test.invalid','viewer@test.invalid']})).json();
  assert.ok(target.id);
- const grantModes={action:'dataModesSave',id:target.id,revision:1,modes:['both','personal','archived','processed']};
+ const grantModes={action:'dataModesSave',id:target.id,revision:1,modes:['both','personal','processed']};
  assert.equal((await post('/api/feature-access',grantModes,'alice')).status,403);
  assert.equal((await post('/api/feature-access',grantModes)).status,200);
  assert.equal((await post('/api/feature-access',grantModes)).status,409);
- assert.deepEqual(await modes('bob'),['raw','both','personal','archived','processed']);
- assert.deepEqual(await modes('viewer'),['raw','both','archived','processed']);
+ assert.deepEqual(await modes('bob'),['raw','both','personal','processed']);
+ assert.deepEqual(await modes('viewer'),['raw','both','processed']);
  assert.equal((await get(dataPath({calibration:'personal'}),'bob')).status,403,'personal still requires approved ownership');
- assert.equal((await get(dataPath({calibration:'both'}),'bob')).status,503,'permitted mode reaches MySQL');
+ assert.equal((await get(dataPath({calibration:'both'}),'bob')).status,database?200:503,'permitted mode reaches MySQL');
  assert.equal((await get(dataPath({calibration:'archived',aslung_id:'ungranted'}),'bob')).status,403);
  for(const calibration of ['archived','processed']){
   const response=await tokenGet({calibration});
   assert.equal(response.status,200);
   const first=await response.json();
+  assert.equal(first.calibration,calibration==='archived'?'raw':'processed');
   assert.equal(first.data.length,1000);
   const pinned={calibration,calibration_snapshot:first.calibration_snapshot};
   const page=await (await get(dataPath({...pinned,cursor:first.next_cursor}),'bob')).json();
@@ -125,4 +132,69 @@ try{
   }
  }
  console.log('PASS: group data modes for query, pinned pagination, both ZIP formats, viewer, processing jobs and immediate token revocation.');
-}catch(e){console.error(logs);throw e;}finally{child.kill('SIGTERM');if(child.exitCode===null)await new Promise(r=>child.once('exit',r));d.close();const clean=resolve(dir);if(!clean.startsWith(root+sep)||clean===root)throw new Error('Unsafe test cleanup');rmSync(clean,{recursive:true,force:true});}
+ if(database){
+  const mixed='AL-MIX-'+randomUUID().slice(0,8);
+  const instant=second=>`2026-11-01T00:00:0${second}.000Z`;
+  const params={aslung_id:mixed,start:instant(0),end:instant(4),calibration:'raw'};
+  d.prepare('INSERT INTO devices(id,name) VALUES(?,?)').run(mixed,'Mixed raw sources');
+  d.prepare("INSERT INTO grants(grant_type,device_id,email,start,end) VALUES('device',?,?,?,?)").run(mixed,'bob@test.invalid',params.start,params.end);
+  const archive=(lower,upper,finished,values,available=true)=>{
+   const key=randomUUID();
+   d.prepare("INSERT INTO processing_jobs(id,device,start,end,recipe,factors,cache_key,status,actor,created_at,finished_at,data_kind) VALUES(?,?,?,?,'{}','[]',?,'COMPLETED',?,?,?,'raw')")
+    .run(key,mixed,instant(lower),instant(upper),key,admin.email,from,instant(finished));
+   if(available)writeFileSync(resultPath(processingRoot(),key),gzipSync(values.map(([id,second,PM1_G3])=>JSON.stringify({id,timestamp:instant(second),aslung_id:mixed,PM1_G3})).join('\n')+'\n'));
+  };
+  const inserted=Array.from({length:1001},(_,index)=>[`2026-11-01 00:00:00.${String(index).padStart(6,'0')}`,index]);
+  inserted.push(['2026-11-01 00:00:01.000000',-1],['2026-11-01 00:00:02.000000',-2],['2026-11-01 00:00:03.000000',3],
+    ['2026-11-01 00:00:04.000000',4],['2026-11-01 00:00:04.000001',-4]);
+  const [insert]=await database.query('INSERT INTO rawdata(uid,time,ch1,sample_digest,sample_row) VALUES ?',
+    [inserted.map(([time,value],index)=>[mixed,time,value,Buffer.from(mixed.padEnd(32)),index])]);
+  const firstId=Number(insert.insertId);
+  archive(1,3,5,[[firstId+1001,1,101],[firstId+1002,2,102]]);
+  archive(2,3,6,[[firstId+1002,2,202]]);
+  archive(3,5,7,[],false);
+  const first=await (await get(dataPath(params),'bob')).json();
+  assert.equal(first.data.length,1000);
+  const rest=await (await get(dataPath({...params,cursor:first.next_cursor}),'bob')).json();
+  assert.equal(rest.has_more,false);
+  const expected=[...Array.from({length:1001},(_,index)=>index),101,202,3,4];
+  const queried=[...first.data,...rest.data];
+  assert.equal(new Set(queried.map(row=>row.id)).size,expected.length);
+  assert.deepEqual(queried.map(row=>row.PM1_G3),expected);
+  assert.equal((await get(dataPath({...params,end:instant(5)}),'bob')).status,403);
+  const pinned={...params,calibration_snapshot:first.calibration_snapshot,download:'1'};
+  const openZip=async response=>{
+   assert.equal(response.status,200);
+   return JSZip.loadAsync(await response.arrayBuffer());
+  };
+  const dataFile=async (zip,filename)=>JSON.parse(await zip.file(filename).async('string')).data;
+  const json=await openZip(await get(dataPath({...pinned,format:'jsonzip'}),'bob'));
+  assert.deepEqual((await dataFile(json,Object.keys(json.files)[0])).map(row=>row.id),queried.map(row=>row.id));
+  const csv=await openZip(await get(dataPath({...pinned,format:'csvzip'}),'bob'));
+  assert.equal((await csv.file(Object.keys(csv.files)[0]).async('string')).trim().split('\r\n').length,expected.length+1);
+  const mixedTarget={id:mixed,start:params.start,end:params.end,snapshot:first.calibration_snapshot};
+  for(const targets of [[mixedTarget],[mixedTarget,{id:device,start:from,end:'2026-11-01T23:59:59.000Z'}]]){
+   const queued=await post('/api/aslung-exports',{format:'jsonzip',mode:'raw',targets},'bob');
+   assert.equal(queued.status,202);
+   const {id}=await queued.json();
+   let job;
+   for(let n=0;n<85;n++){
+    const state=await (await get('/api/aslung-exports','bob')).json();
+    job=state.jobs.find(entry=>entry.id===id);
+    if(['completed','failed'].includes(job?.status))break;
+    await delay(100);
+   }
+   assert.equal(job?.status,'completed',job?.error);
+   const background=await openZip(await get('/api/aslung-exports?id='+id,'bob'));
+   const filename=Object.keys(background.files).find(name=>name.startsWith(mixed)&&name.endsWith('.json'));
+   assert.deepEqual((await dataFile(background,filename)).map(row=>row.id),queried.map(row=>row.id));
+   assert.equal(Object.keys(background.files).filter(name=>name.endsWith('.json')).length,targets.length);
+  }
+  archive(0,1,8,[[firstId,0,5000]]);
+  const pinnedRest=await (await get(dataPath({...params,cursor:first.next_cursor}),'bob')).json();
+  assert.deepEqual(pinnedRest.data,rest.data,'publishing a new archive does not switch sources mid-query');
+  const refreshed=await (await get(dataPath(params),'bob')).json();
+  assert.deepEqual(refreshed.data.map(row=>row.PM1_G3),[5000,101,202,3,4]);
+  console.log('PASS: mixed local archive + MySQL query, microsecond pagination, permissions, direct CSV/JSON, single and batch background downloads, and no duplicate IDs.');
+ }
+}catch(e){console.error(logs);throw e;}finally{child.kill('SIGTERM');if(child.exitCode===null)await new Promise(r=>child.once('exit',r));await database?.end();d.close();const clean=resolve(dir);if(!clean.startsWith(root+sep)||clean===root)throw new Error('Unsafe test cleanup');rmSync(clean,{recursive:true,force:true});}

@@ -11,8 +11,9 @@ class DataModeAccessError extends AppError {
   }
 }
 export function requireDataMode(member:{email:string;role:string}, mode:string|null, download:boolean){
-  const known = DATA_MODES.find(option=>option.id===(mode??DEFAULT_DATA_MODE));
-  if(!known)throw new AppError(400,"資料模式僅支援 raw、both、personal、processed 或 archived。");
+  const requested = mode === 'archived' ? DEFAULT_DATA_MODE : (mode ?? DEFAULT_DATA_MODE);
+  const known = DATA_MODES.find(option=>option.id===requested);
+  if(!known)throw new AppError(400,"資料模式僅支援 raw、both、personal 或 processed。");
   let modes:DataMode[];
   try{
     modes=dataModeAccess(getConnection(),member).modes;

@@ -12,6 +12,13 @@ type ExportOptions = {
     mapRow?:(row:Record<string,unknown>)=>Record<string,unknown>;
     emit?:(chunks:AsyncIterable<string>,snapshot:string,ranges:Range[])=>Promise<void>;
 };
+async function dataRequest<T>(work:()=>Promise<T>):Promise<T>{
+  try{return await work();}
+  catch(error){
+    if(error instanceof AppError||!(error as any)?.status)throw error;
+    throw new AppError((error as any).status,(error as Error).message);
+  }
+}
 export async function serveAslungData(url:URL,m:any,options:ExportOptions={}):Promise<Response> {
   const id = required(url.searchParams.get("aslung_id"), 80);
   const start = instant(url.searchParams.get("start"));
@@ -26,20 +33,35 @@ export async function serveAslungData(url:URL,m:any,options:ExportOptions={}):Pr
       throw new AppError(403,"資料授權範圍已變更，請重新建立下載工作。");
   if(m.role!=="admin"&&Date.parse(end)-Date.parse(start)>31*86400000)
       throw new AppError(400,"一般會員查詢與下載不可超過 31 天。");
-  const pageFor = (cursor: string, limit = 1000) => segmentId
+  let pageFor = (cursor: string, limit = 1000) => segmentId
     ? fetchRangesPage(ranges, cursor, limit,
         (s: string, e: string, c: string, size: number) => fetchPage(id, s, e, c, size))
     : fetchPage(id, start, end, cursor, limit);
 
-  if(calibrationMode==='processed'||calibrationMode==='archived'){
+  if(calibrationMode==='processed'){
       const {processedDataResponse}=await import('@/lib/processed-query.mjs');
       const {getConnection}=await import('@/lib/store.mjs');
-      try{return await processedDataResponse(getConnection(),{url,id,start,end,ranges,segmentId,exportOptions:options,dataKind:calibrationMode==='archived'?'raw':'processed',authorize:async(job:any)=>{
-          if(m.role!=='admin'&&calibrationMode==='processed')await permitted(m,id,job.context_start||job.start,job.context_end||job.end);
-      }});}catch(e){if(e instanceof AppError)throw e;throw new AppError((e as any).status||500,(e as Error).message);}
+      return dataRequest(()=>processedDataResponse(getConnection(),{url,id,start,end,ranges,segmentId,exportOptions:options,authorize:async(job:any)=>{
+          if(m.role!=='admin')await permitted(m,id,job.context_start||job.start,job.context_end||job.end);
+      }}));
   }
   let calibrationSnapshot="";
+  let csvColumns: (()=>Promise<string[]>)|undefined;
   let transform=(rows:Record<string,unknown>[])=>rows;
+  if(calibrationMode==='raw'){
+      if(options.authorizeOnly)return new Response(null,{status:204});
+      const {prepareRawArchiveQuery}=await import('@/lib/raw-archive-query.mjs');
+      const {getConnection}=await import('@/lib/store.mjs');
+      const requested=url.searchParams.get('calibration_snapshot');
+      // Old archive-only requests are accepted as raw. Their snapshots did not include MySQL gaps.
+      const snapshot=url.searchParams.get('calibration')==='archived'&&requested?.startsWith('raw:')?null:requested;
+      const query=await dataRequest(()=>prepareRawArchiveQuery(getConnection(),{id,start,end,ranges,snapshot,
+          cursor:url.searchParams.get('cursor')||'',
+          fetchMysql:(s:string,e:string,c:string,limit:number,endExclusive:boolean)=>fetchPage(id,s,e,c,limit,{endExclusive})}));
+      calibrationSnapshot=query.snapshot;
+      pageFor=(cursor,limit=1000)=>dataRequest(()=>query.page(cursor,limit));
+      csvColumns=()=>dataRequest(query.csvColumns);
+  }
   if(calibrationMode==='personal'){
       const {personalQueryRecords}=await import('@/lib/personal-calibration.mjs');
       const {calibrateRows}=await import('@/lib/calibration.mjs');
@@ -81,7 +103,7 @@ export async function serveAslungData(url:URL,m:any,options:ExportOptions={}):Pr
           throw new AppError(413,'資料量超過單次匯出上限，請縮短期間。');
       }
       const csv=format==='csv'||format==='csvzip';
-      const chunks=csv?csvChunks(rows()):jsonChunks(rows(),{aslung_id:id,segment_id:segmentId,start,end,authorized_ranges:ranges,calibration:calibrationMode,calibration_snapshot:calibrationSnapshot});
+      const chunks=csv?csvChunks(rows(),await csvColumns?.()):jsonChunks(rows(),{aslung_id:id,segment_id:segmentId,start,end,authorized_ranges:ranges,calibration:calibrationMode,calibration_snapshot:calibrationSnapshot});
       if(options.emit){await options.emit(chunks,calibrationSnapshot,ranges);return new Response(null,{status:204});}
       return csv?await csvZipResponse(chunks,exportName(id,start,end)):await jsonZipResponse(chunks,exportName(id,start,end));
   }
