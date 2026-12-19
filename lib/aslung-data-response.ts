@@ -120,7 +120,16 @@ export async function serveAslungData(url:URL,m:any,options:ExportOptions={}):Pr
 }
 
 async function handleGET(request:Request){
-    try{return await serveAslungData(new URL(request.url),await identity(request),{crossSite:request.headers.get('sec-fetch-site')==='cross-site'});}
+    try{
+        const url=new URL(request.url),member=await identity(request);
+        const crossSite=request.headers.get('sec-fetch-site')==='cross-site';
+        const response=await serveAslungData(url,member,{crossSite});
+        if(response.status===202&&!crossSite&&member.user_id&&!url.searchParams.has('calibration_snapshot')&&url.searchParams.get('download')!=='1'){
+            const {trackCalibrationQuery}=await import('@/lib/aslung-export-jobs');
+            trackCalibrationQuery(member,url,await response.clone().json());
+        }
+        return response;
+    }
     catch(e){return failDataRequest(e);}
 }
 

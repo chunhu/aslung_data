@@ -227,6 +227,14 @@ try{
   assert.equal(pending.status,202);
   const waiting=await pending.json();
   assert.deepEqual(waiting.backfill,{total:2,completed:1,running:0,queued:1});
+  const backgroundQueries=async user=>(await (await get('/api/aslung-exports',user)).json()).jobs.filter(job=>job.format==='calibration');
+  const [calibrationQuery]=await backgroundQueries('bob');
+  assert.equal(calibrationQuery.target_count,2);
+  assert.equal(calibrationQuery.completed_targets,1);
+  assert.equal(JSON.parse(calibrationQuery.calibration_target).snapshot,waiting.calibration_snapshot);
+  assert.equal((await get(dataPath(calParams),'bob')).status,202);
+  assert.equal((await backgroundQueries('bob')).length,1);
+  assert.equal((await backgroundQueries('viewer')).length,0);
   const polling={...calParams,calibration_snapshot:waiting.calibration_snapshot};
   assert.equal((await get(dataPath({...polling,download:'1',format:'jsonzip'}),'bob')).status,202);
   const selected={id:partial,start:calStart,end:calEnd,snapshot:waiting.calibration_snapshot};
@@ -277,6 +285,16 @@ try{
    assert.deepEqual((await dataFile(zip,filename)).map(row=>row.id),ids);
    assert.equal(Object.keys(zip.files).filter(name=>name.endsWith('.json')).length,entry.target_count);
   }
+  let tracked;
+  for(let tries=0;tries<100;tries++){
+   [tracked]=await backgroundQueries('bob');
+   if(tracked.status==='completed')break;
+   await delay(100);
+  }
+  assert.equal(tracked.status,'completed',tracked.error);
+  assert.equal(tracked.progress,100);
+  assert.equal(d.prepare('SELECT count(*) n FROM aslung_export_notices WHERE job_id=?').get(tracked.id).n,1);
+  assert.equal((await get('/api/aslung-exports?id='+tracked.id,'bob')).status,409,'calibration query did not generate a ZIP');
   d.prepare('DELETE FROM grants WHERE device_id=? AND email=?').run(partial,'bob@test.invalid');
   assert.equal((await get(dataPath({...polling,cursor:firstPage.next_cursor}),'bob')).status,403);
   assert.equal((await get('/api/aslung-exports?id='+exportIds[0],'bob')).status,403);

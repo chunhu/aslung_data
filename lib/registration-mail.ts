@@ -16,6 +16,18 @@ export function registrationMailer() {
     connectionTimeout:10000, greetingTimeout:10000, socketTimeout:15000
   });
   return {
+    async calibrationReady(email:string,jobId:string) {
+      const link=new URL('/login',origin);
+      const delivery=await transport.sendMail({
+        from:settings.smtp_from,
+        to:{name:'',address:email},
+        messageId:`<aslung-calibration-${jobId}@aslung.local>`,
+        subject:'ASLUNG — 清理與校正已完成 / Calibration is ready',
+        text:`您查詢的 ASLUNG 量測已完成清理、校正與封存。請登入後，在「資料查詢 → 背景工作」開啟結果。\n${link.href}\n\nYour ASLUNG measurements have been cleaned, calibrated, and archived. Sign in and open the result under Data Query → Background jobs.\n${link.href}`,
+      });
+      if(Array.isArray(delivery?.accepted)&&delivery.accepted.length===0)
+        throw Object.assign(new Error('SMTP rejected the recipient'),{responseCode:550});
+    },
     async exportReady(email:string,jobId:string,expiresAt:Date) {
       const link=new URL('/login',origin);
       link.searchParams.set('export',jobId);

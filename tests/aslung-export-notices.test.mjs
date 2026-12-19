@@ -14,8 +14,8 @@ function fixture(t){
     CREATE TABLE aslung_export_jobs(id TEXT PRIMARY KEY,owner TEXT,status TEXT,finished INTEGER,spec TEXT);
     INSERT INTO aslung_export_jobs VALUES ('older','owner','completed',1,'{}');`);
   ensureAslungExportNotices(db);
-  const complete=(id,finished=now)=>{
-    db.prepare("INSERT INTO aslung_export_jobs VALUES (?,'owner','queued',NULL,?)").run(id,'{"mode":"raw"}');
+  const complete=(id,finished=now,spec={mode:'raw'})=>{
+    db.prepare("INSERT INTO aslung_export_jobs VALUES (?,'owner','queued',NULL,?)").run(id,JSON.stringify(spec));
     db.prepare("UPDATE aslung_export_jobs SET status='completed',finished=? WHERE id=?").run(finished,id);
   };
   const state=id=>db.prepare('SELECT state FROM aslung_export_notices WHERE job_id=?').get(id)?.state;
@@ -69,6 +69,24 @@ test('only one worker sends a completed notice and inactive accounts are skipped
   assert.equal(state('disabled'),'cancelled');
 });
 
+test('a completed calibration query registers one notice for its owner',async t=>{
+  const {db,complete,state}=fixture(t);
+  const spec={format:'calibration',mode:'processed',targets:[{id:'AL-0514',snapshot:'processed:test'}]};
+  complete('calibration',now,spec);
+  let sends=0;
+  const send=async job=>{
+    sends++;
+    assert.equal(job.format,'calibration');
+    assert.equal(job.owner,'owner');
+    assert.equal(job.email,'owner@example.test');
+    assert.deepEqual(JSON.parse(job.spec),spec);
+  };
+  await deliverAslungExportNotice(db,{now,retentionMs,send});
+  await deliverAslungExportNotice(db,{now,retentionMs,send});
+  assert.equal(sends,1);
+  assert.equal(state('calibration'),'sent');
+});
+
 test('completion mail contains the sign-in download link and deadline without attaching the ZIP',async t=>{
   const original=process.env.APP_ORIGIN;
   process.env.APP_ORIGIN='https://aslung.example.test';
@@ -92,4 +110,10 @@ test('completion mail contains the sign-in download link and deadline without at
   assert.match(messages[0].text,new RegExp(`https://aslung\\.example\\.test/login\\?export=${id}`));
   assert.match(messages[0].text,/2026-12-23 12:10/);
   assert.equal(messages[0].attachments,undefined);
+  await module.exports.registrationMailer().calibrationReady('owner@example.test',id);
+  assert.equal(messages[1].to.address,'owner@example.test');
+  assert.equal(messages[1].messageId,`<aslung-calibration-${id}@aslung.local>`);
+  assert.match(messages[1].text,/資料查詢 → 背景工作/);
+  assert.match(messages[1].text,/https:\/\/aslung\.example\.test\/login/);
+  assert.equal(messages[1].attachments,undefined);
 });

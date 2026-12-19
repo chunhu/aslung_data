@@ -17,7 +17,7 @@ import {getConnection} from './store.mjs';
 
 type Range = {start:string;end:string};
 type Target = {id:string;segment:string|null;start:string;end:string;snapshot:string|null};
-type ExportSpec = {mode:string;format:'csvzip'|'jsonzip';targets:Target[]};
+type ExportSpec = {mode:string;format:'csvzip'|'jsonzip'|'calibration';targets:Target[]};
 type Delivered = {target:Target;ranges:Range[];filename:string};
 type Member = {user_id:string;email:string;role:string;name?:string;allowMaintainerNameMatch?:boolean};
 type Job = {id:string;owner:string;spec:string;status:string;created:number;finished:number|null;file:string|null;manifest:string|null;lease:string;tries:number};
@@ -55,7 +55,8 @@ function root(){return join(dirname(resolve(process.env.DATABASE_PATH||'data/asl
 function queryUrl(spec:ExportSpec,target:Target){
   const url=new URL('http://aslung.local/api/data');
   url.search=new URLSearchParams({
-    aslung_id:target.id,start:target.start,end:target.end,calibration:spec.mode,download:'1',format:spec.format,
+    aslung_id:target.id,start:target.start,end:target.end,calibration:spec.mode,
+    ...(spec.format==='calibration'?{}:{download:'1',format:spec.format}),
     ...(target.segment?{segment_id:target.segment}:{}),
     ...(target.snapshot?{calibration_snapshot:target.snapshot}:{}),
   }).toString();
@@ -84,8 +85,10 @@ export function enqueueAslungExport(member:Member,input:any){
   const id=randomUUID(),now=Date.now();
   const db=store();
   const result=db.prepare(`INSERT INTO aslung_export_jobs(id,owner,spec,target_count,created)
-    SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM aslung_export_jobs WHERE owner=? AND status IN ('queued','running'))<3
-    AND (SELECT COUNT(*) FROM aslung_export_jobs WHERE status IN ('queued','running'))<100`)
+    SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM aslung_export_jobs WHERE owner=? AND status IN ('queued','running')
+      AND json_extract(spec,'$.format')<>'calibration')<3
+    AND (SELECT COUNT(*) FROM aslung_export_jobs WHERE status IN ('queued','running')
+      AND json_extract(spec,'$.format')<>'calibration')<100`)
     .run(id,member.user_id,JSON.stringify({mode,format:input.format,targets}),targets.length,now,member.user_id);
   if(!result.changes)throw new AppError(429,'目前有太多下載工作，請等候現有工作完成。');
   return {id};
@@ -93,9 +96,26 @@ export function enqueueAslungExport(member:Member,input:any){
 
 export function listAslungExports(member:Member){
   return store().prepare(`SELECT id,status,stage,created,started,finished,progress,rows_done,completed_targets,target_count,error,
-    json_extract(spec,'$.format') AS format,json_extract(spec,'$.mode') AS mode
+    json_extract(spec,'$.format') AS format,json_extract(spec,'$.mode') AS mode,
+    CASE WHEN json_extract(spec,'$.format')='calibration' THEN json_extract(spec,'$.targets[0]') END AS calibration_target
     FROM aslung_export_jobs WHERE owner=? AND (finished IS NULL OR finished>?) ORDER BY created DESC LIMIT 30`)
     .all(member.user_id,Date.now()-RETENTION_MS);
+}
+
+export function trackCalibrationQuery(member:Member,url:URL,result:{calibration_snapshot:string;backfill:{completed:number;total:number}}){
+  if(!member.user_id)return;
+  const target=targetOf({id:url.searchParams.get('aslung_id'),segment:url.searchParams.get('segment_id'),
+    start:url.searchParams.get('start'),end:url.searchParams.get('end'),snapshot:result.calibration_snapshot},member);
+  const spec:ExportSpec={mode:'processed',format:'calibration',targets:[target]};
+  const {completed,total}=result.backfill;
+  store().prepare(`INSERT INTO aslung_export_jobs(id,owner,spec,target_count,completed_targets,progress,stage,created)
+    SELECT ?,?,?,?,?,?,'calibrating',?
+    WHERE NOT EXISTS(SELECT 1 FROM aslung_export_jobs WHERE owner=? AND status IN ('queued','running')
+      AND json_extract(spec,'$.format')='calibration' AND json_extract(spec,'$.targets[0].id')=?
+      AND json_extract(spec,'$.targets[0].segment') IS ? AND json_extract(spec,'$.targets[0].start')=?
+      AND json_extract(spec,'$.targets[0].end')=?)`)
+    .run(randomUUID(),member.user_id,JSON.stringify(spec),total,completed,Math.floor(100*completed/total),Date.now(),
+      member.user_id,target.id,target.segment,target.start,target.end);
 }
 
 function getOwner(id:string):Member{
@@ -109,7 +129,8 @@ function claim(){
   db.prepare(`UPDATE aslung_export_jobs SET status='failed',stage='failed',finished=?,error='下載處理中斷，請重新建立工作。'
     WHERE status='running' AND lease_until<=? AND tries>=2`).run(now,now);
   return db.prepare(`UPDATE aslung_export_jobs SET status='running',stage='reading',lease=?,lease_until=?,
-    started=COALESCE(started,?),tries=tries+1,progress=CASE WHEN stage='calibrating' THEN progress ELSE 0 END,rows_done=0,completed_targets=0
+    started=COALESCE(started,?),tries=tries+1,progress=CASE WHEN stage='calibrating' THEN progress ELSE 0 END,rows_done=0,
+    completed_targets=CASE WHEN json_extract(spec,'$.format')='calibration' THEN completed_targets ELSE 0 END
     WHERE id=(SELECT id FROM aslung_export_jobs WHERE ((status='queued' AND retry_at<=?) OR (status='running' AND lease_until<=?))
       AND NOT EXISTS(SELECT 1 FROM aslung_export_jobs WHERE status='running' AND lease_until>?) ORDER BY created LIMIT 1)
     RETURNING *`).get(randomUUID(),now+LEASE_MS,now,now,now,now) as Job|undefined;
@@ -136,7 +157,7 @@ function fileEntry(path:string,onBytes:(bytes:number)=>void){
 }
 
 async function prepareCalibratedTargets(spec:ExportSpec,member:Member){
-  let ready=0,pending=false;
+  let ready=0,pending=false,counts:{completed:number;total:number}|undefined;
   const errors = new Map<Target,AppError>();
   for(const target of spec.targets){
     try{
@@ -145,6 +166,7 @@ async function prepareCalibratedTargets(spec:ExportSpec,member:Member){
       target.snapshot=result.calibration_snapshot;
       if(response.status===202){
         pending=true;
+        counts=result.backfill;
         ready+=result.backfill.completed/result.backfill.total;
       }else ready++;
     }catch(error){
@@ -153,7 +175,7 @@ async function prepareCalibratedTargets(spec:ExportSpec,member:Member){
     }
   }
   if(errors.size===spec.targets.length)throw errors.values().next().value;
-  return {pending,progress:Math.floor(30*ready/spec.targets.length),errors};
+  return {pending,progress:Math.floor((spec.format==='calibration'?100:30)*ready/spec.targets.length),counts,errors};
 }
 
 async function generate(job:Job){
@@ -175,8 +197,17 @@ async function generate(job:Job){
   try{
     const calibration=spec.mode==='processed'?await prepareCalibratedTargets(spec,getOwner(job.owner)):null;
     if(calibration?.pending){
-      db.prepare(`UPDATE aslung_export_jobs SET status='queued',stage='calibrating',spec=?,progress=?,retry_at=?,lease=NULL,lease_until=0,tries=0
-        WHERE id=? AND lease=? AND status='running'`).run(JSON.stringify(spec),calibration.progress,Date.now()+5000,job.id,job.lease);
+      const counts=spec.format==='calibration'?calibration.counts:undefined;
+      db.prepare(`UPDATE aslung_export_jobs SET status='queued',stage='calibrating',spec=?,progress=?,retry_at=?,lease=NULL,lease_until=0,tries=0,
+        completed_targets=COALESCE(?,completed_targets),target_count=COALESCE(?,target_count)
+        WHERE id=? AND lease=? AND status='running'`).run(JSON.stringify(spec),calibration.progress,Date.now()+5000,
+          counts?.completed??null,counts?.total??null,job.id,job.lease);
+      return;
+    }
+    if(spec.format==='calibration'){
+      db.prepare(`UPDATE aslung_export_jobs SET status='completed',stage='completed',finished=?,progress=100,
+        completed_targets=target_count WHERE id=? AND lease=? AND status='running' AND lease_until>?`)
+        .run(Date.now(),job.id,job.lease,Date.now());
       return;
     }
     if(calibration)db.prepare("UPDATE aslung_export_jobs SET spec=?,progress=? WHERE id=? AND lease=? AND status='running'")
@@ -298,11 +329,17 @@ export function initAslungExportWorker(){
     mailBusy=true;
     try{
       await deliverAslungExportNotice(store(),{retentionMs:RETENTION_MS,send:async (job:{
-        email:string;role:string;mode:string;id:string;expiresAt:Date;
+        email:string;role:string;mode:string;id:string;owner:string;format:string;spec:string;expiresAt:Date;
       })=>{
-        try{requireDataMode(job,job.mode,true);}
-        catch(error){if(error instanceof AppError&&error.status===403)return false;throw error;}
-        await registrationMailer().exportReady(job.email,job.id,job.expiresAt);
+        try{
+          if(job.format==='calibration'){
+            const spec:ExportSpec=JSON.parse(job.spec);
+            await serveAslungData(queryUrl(spec,spec.targets[0]),getOwner(job.owner),{authorizeOnly:true});
+          }else requireDataMode(job,job.mode,true);
+        }catch(error){if(error instanceof AppError&&[403,404,409].includes(error.status))return false;throw error;}
+        const mailer=registrationMailer();
+        if(job.format==='calibration')await mailer.calibrationReady(job.email,job.id);
+        else await mailer.exportReady(job.email,job.id,job.expiresAt);
         return true;
       }});
     }catch{
