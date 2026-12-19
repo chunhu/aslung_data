@@ -8,5 +8,7 @@ export async function register() {
     initPersonalCron();
     const {initFleetSyncCron}=await import('./lib/fleet-sync-cron');
     initFleetSyncCron();
+    const {initAslungExportWorker}=await import("./lib/aslung-export-jobs");
+    initAslungExportWorker();
   }
 }

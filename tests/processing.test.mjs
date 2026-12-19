@@ -94,7 +94,7 @@ test('MySQL worker reads bounded keyset pages and real context without writing r
   let calls=0;const pool={query:async({sql,values,timeout})=>{
     assert.match(sql,/^SELECT /);assert.ok(!sql.includes('AL-1'));assert.equal(values[0],'AL-1');assert.equal(timeout,60000);
     calls++;
-    assert.match(sql,/SELECT rawdata\.\*/);assert.match(sql,/ch7 AS battery/);assert.match(sql,/ch37 AS `Num_10_GSA`/);
+    assert.match(sql,/SELECT rawdata\.\*/);assert.match(sql,/ch7 AS `battery`/);assert.match(sql,/ch37 AS `Num_10_GSA`/);
     const raw=(i)=>({id:i,aslung_id:'AL-1',time:new Date(Date.UTC(2024,0,1,0,0,i)),PM1_G3:8,battery:'4.1',ch15:'extra-channel',gps:'25,121'});
     if(calls===1){assert.match(sql,/LIMIT 25/);return [[raw(-1),raw(-2)]];}
     if(calls===2){assert.match(sql,/LIMIT 2000/);return [Array.from({length:2000},(_,i)=>raw(i))];}
@@ -315,7 +315,7 @@ test('measurement API exposes completed results, paginates a pinned file and ret
   class AppError extends Error{constructor(status,message){super(message);this.status=status;}}
   const server={AppError,identity:async()=>me,fail:e=>Response.json({error:e.message},{status:e.status||500}),required:v=>v,instant:v=>new Date(v).toISOString(),authorizedDataRanges:async(m,id,start,end)=>[{start,end}],permitted:async()=>{permissionChecks++;if(!allow)throw new AppError(403,'denied');}};
   const deps={'@/lib/export-name.mjs':exportNames,'@/lib/activity-server':activityAuditMock,'@/lib/http-security.mjs':activityHttpSecurity,'node:stream':activityNodeStream,'@/lib/server':server,'@/lib/data-mode-server':dataModeServerFixture(server),'@/lib/permissions.mjs':permissions,'@/lib/download-segments.mjs':{},'@/lib/data':{fetchPage:()=>{throw new Error('must not query MySQL');}},'@/lib/processed-query.mjs':{processedDataResponse},'@/lib/store.mjs':{getConnection:()=>d}};
-  const code=ts.transpileModule(readFileSync(new URL('../app/api/data/route.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+  const code=ts.transpileModule(readFileSync(new URL('../lib/aslung-data-response.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
   const module={exports:{}};new Function('require','module','exports',code)(key=>{assert.ok(key in deps,key);return deps[key];},module,module.exports);
   try{
     jobs.enqueueProcessing(d,{...request,start:sample(0).timestamp,end:sample(1250).timestamp});const job=jobs.claimProcessing(d);

@@ -12,6 +12,7 @@ import {
   initializeRegistrationSchema, registerMember, resendVerification, reviewRegistration, verifyRegistration,
 } from '../lib/registration.mjs';
 import {updateDisposableEmailBlocklist} from '../scripts/disposable-email.mjs';
+import {listDisposableEmailRecords, recordDisposableEmailBlock} from '../lib/disposable-email-records.mjs';
 
 const initial=() => getDisposableEmailPolicy().snapshot;
 const commit = digit => digit.repeat(40);
@@ -79,6 +80,13 @@ test('scheduled refresh publishes valid snapshots atomically and preserves the l
   assert.equal(getDisposableEmailPolicy().snapshot.commit, commit('1'));
   const unchanged = await updateDisposableEmailBlocklist({directory, fetcher: github(commit('1'), null, {onFile: () => assert.fail('same commit should not download again')})});
   assert.equal(unchanged.lastUpdate.ok, true);
+  const history=listDisposableEmailRecords('updates',0);
+  assert.equal(history.active.commit,commit('1'));
+  assert.deepEqual(history.rows.map(row=>row.reason),[
+    'unchanged','large-change','invalid-list','github-connection','published','busy',
+  ]);
+  assert.equal(history.rows[1].candidate,commit('2'));
+  assert.equal(history.rows[1].commit,commit('1'));
   writeFileSync(join(directory, 'snapshot.json'), '{"domains":[]}');
   assert.equal(getDisposableEmailPolicy().source, 'previous');
   assert.equal(getDisposableEmailPolicy().snapshot.commit, base.commit);
@@ -112,6 +120,10 @@ test('newly listed addresses cannot register, get a fresh token, verify or be ap
   assert.throws(()=>verifyRegistration(d,mails[1].token), e=>e.status===400 && /可長期收信/.test(e.message));
   assert.throws(()=>reviewRegistration(d,'verified@'+domain,'approve','admin@example.test'), e=>e.status===400 && /可長期收信/.test(e.message));
   assert.deepEqual(d.prepare('SELECT registration_status FROM member_profiles ORDER BY email').all().map(row=>row.registration_status),['pending_review','pending_email']);
+  const blocked=listDisposableEmailRecords('blocked',0);
+  assert.deepEqual(blocked.rows.map(row=>row.stage),['approve','verify','resend','register']);
+  assert.ok(blocked.rows.every(row=>row.commit===commit('3')&&row.createdAt));
+  assert.ok(!JSON.stringify(blocked).includes(domain));
 
   const allow = validateAllowlist([{domain, enabled:true, reason:'Known legitimate fixture', updatedAt:new Date().toISOString()}]);
   writeFileSync(join(directory, 'allowlist.json'), JSON.stringify(allow));
@@ -119,4 +131,19 @@ test('newly listed addresses cannot register, get a fresh token, verify or be ap
   verifyRegistration(d,mails[1].token);
   reviewRegistration(d,'verified@'+domain,'approve','admin@example.test');
   assert.equal(d.prepare("SELECT active FROM members WHERE nickname='verified'").get().active,1);
+});
+
+test('block records are private, sorted newest first and paginated with a stable cursor', t => {
+  fixture(t);
+  assert.deepEqual(listDisposableEmailRecords('blocked',0).rows,[]);
+  for(let i=0;i<51;i++)recordDisposableEmailBlock('register',commit('4'));
+  const first=listDisposableEmailRecords('blocked',0);
+  assert.equal(first.rows.length,50);
+  assert.equal(first.next,first.rows.at(-1).id);
+  assert.ok(first.rows[0].id>first.rows.at(-1).id);
+  recordDisposableEmailBlock('approve',commit('4'));
+  const older=listDisposableEmailRecords('blocked',first.next);
+  assert.equal(older.rows.length,1);
+  assert.ok(older.rows[0].id<first.next);
+  assert.equal(older.next,null);
 });

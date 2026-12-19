@@ -1,0 +1,264 @@
+import {randomUUID} from 'node:crypto';
+import {createReadStream, createWriteStream} from 'node:fs';
+import {mkdir, readdir, rm, stat} from 'node:fs/promises';
+import {dirname, join, resolve} from 'node:path';
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
+import JSZip from 'jszip';
+import {exportTimestamp, MYSQL_FIELD_MAPPINGS, EXPORT_TIMESTAMP_FORMAT} from './aslung-fields.mjs';
+import {serveAslungData} from './aslung-data-response';
+import {csvChunks} from './csv-zip.mjs';
+import {requireDataMode} from './data-mode-server';
+import {exportName} from './export-name.mjs';
+import {AppError, instant} from './server';
+import {getConnection} from './store.mjs';
+
+type Range = {start:string;end:string};
+type Target = {id:string;segment:string|null;start:string;end:string;snapshot:string|null};
+type ExportSpec = {mode:string;format:'csvzip'|'jsonzip';targets:Target[]};
+type Delivered = {target:Target;ranges:Range[];filename:string};
+type Member = {user_id:string;email:string;role:string;allowMaintainerNameMatch?:boolean};
+type Job = {id:string;owner:string;spec:string;status:string;created:number;finished:number|null;file:string|null;manifest:string|null;lease:string;tries:number};
+const DAY=86_400_000, LEASE_MS=120_000, MAX_BYTES=2*1024**3, MAX_DISK_BYTES=10*1024**3;
+const ID=/^[a-f0-9-]{36}$/;
+const ready=new WeakSet<object>();
+
+function store(){
+  const db=getConnection();
+  if(!ready.has(db)){
+    db.exec(`CREATE TABLE IF NOT EXISTS aslung_export_jobs(
+      id TEXT PRIMARY KEY, owner TEXT NOT NULL, spec TEXT NOT NULL, target_count INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'queued', stage TEXT NOT NULL DEFAULT 'queued',
+      created INTEGER NOT NULL, started INTEGER, finished INTEGER,
+      progress INTEGER NOT NULL DEFAULT 0, rows_done INTEGER NOT NULL DEFAULT 0,
+      completed_targets INTEGER NOT NULL DEFAULT 0, error TEXT,
+      lease TEXT, lease_until INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0,
+      file TEXT, bytes INTEGER NOT NULL DEFAULT 0, manifest TEXT
+    );
+    CREATE INDEX IF NOT EXISTS aslung_export_jobs_owner ON aslung_export_jobs(owner,created DESC);
+    CREATE INDEX IF NOT EXISTS aslung_export_jobs_queue ON aslung_export_jobs(status,created);`);
+    ready.add(db);
+  }
+  return db;
+}
+function root(){return join(dirname(resolve(process.env.DATABASE_PATH||'data/aslung.sqlite')),'aslung-exports');}
+function queryUrl(spec:ExportSpec,target:Target){
+  const url=new URL('http://aslung.local/api/data');
+  url.search=new URLSearchParams({
+    aslung_id:target.id,start:target.start,end:target.end,calibration:spec.mode,download:'1',format:spec.format,
+    ...(target.segment?{segment_id:target.segment}:{}),
+    ...(target.snapshot?{calibration_snapshot:target.snapshot}:{}),
+  }).toString();
+  return url;
+}
+function targetOf(value:any, member:Member):Target{
+  if(!value||typeof value.id!=='string'||!/^[A-Za-z0-9_-]{1,80}$/.test(value.id)||
+    (value.segment!=null&&(typeof value.segment!=='string'||!/^[-A-Za-z0-9_]{1,80}$/.test(value.segment)))||
+    (value.snapshot!=null&&(typeof value.snapshot!=='string'||value.snapshot.length>1000)))
+    throw new AppError(400,'無效的設備、追蹤區段或校正版本。');
+  const start=instant(value.start),end=instant(value.end);
+  if(start>end)throw new AppError(400,'開始時間不能晚於結束時間。');
+  if(member.role!=='admin'&&Date.parse(end)-Date.parse(start)>31*DAY)
+    throw new AppError(400,'一般會員查詢與下載不可超過 31 天。');
+  return {id:value.id,segment:value.segment||null,start,end,snapshot:value.snapshot||null};
+}
+
+export function enqueueAslungExport(member:Member,input:any){
+  if(!member.user_id)throw new AppError(403,'帳號識別不可用。');
+  if(!input||!['csvzip','jsonzip'].includes(input.format)||!Array.isArray(input.targets)||!input.targets.length||input.targets.length>5000)
+    throw new AppError(400,'請選擇 CSV 或 JSON 與有效的下載區段。');
+  const mode=requireDataMode(member,input.mode??null,true);
+  const targets:Target[]=input.targets.map((value:unknown)=>targetOf(value,member));
+  const distinct=new Set(targets.map(target=>JSON.stringify([target.id,target.segment])));
+  if(distinct.size!==targets.length)throw new AppError(400,'下載工作包含重複區段。');
+  const id=randomUUID(),now=Date.now();
+  const db=store();
+  const result=db.prepare(`INSERT INTO aslung_export_jobs(id,owner,spec,target_count,created)
+    SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM aslung_export_jobs WHERE owner=? AND status IN ('queued','running'))<3
+    AND (SELECT COUNT(*) FROM aslung_export_jobs WHERE status IN ('queued','running'))<100`)
+    .run(id,member.user_id,JSON.stringify({mode,format:input.format,targets}),targets.length,now,member.user_id);
+  if(!result.changes)throw new AppError(429,'目前有太多下載工作，請等候現有工作完成。');
+  return {id};
+}
+
+export function listAslungExports(member:Member){
+  return store().prepare(`SELECT id,status,stage,created,started,finished,progress,rows_done,completed_targets,target_count,error,
+    json_extract(spec,'$.format') AS format,json_extract(spec,'$.mode') AS mode
+    FROM aslung_export_jobs WHERE owner=? AND (finished IS NULL OR finished>?) ORDER BY created DESC LIMIT 30`)
+    .all(member.user_id,Date.now()-DAY);
+}
+
+function getOwner(id:string):Member{
+  const row=store().prepare(`SELECT m.user_id,m.email,m.role,p.registered_at FROM members m
+    LEFT JOIN member_profiles p ON p.email=m.email WHERE m.user_id=? AND m.active=1`).get(id) as (Member&{registered_at:string|null})|undefined;
+  if(!row)throw new AppError(403,'帳號已停用或不存在。');
+  return {...row,allowMaintainerNameMatch:!row.registered_at};
+}
+function claim(){
+  const now=Date.now(),db=store();
+  db.prepare(`UPDATE aslung_export_jobs SET status='failed',stage='failed',finished=?,error='下載處理中斷，請重新建立工作。'
+    WHERE status='running' AND lease_until<=? AND tries>=2`).run(now,now);
+  return db.prepare(`UPDATE aslung_export_jobs SET status='running',stage='reading',lease=?,lease_until=?,
+    started=COALESCE(started,?),tries=tries+1,progress=0,rows_done=0,completed_targets=0
+    WHERE id=(SELECT id FROM aslung_export_jobs WHERE (status='queued' OR (status='running' AND lease_until<=?))
+      AND NOT EXISTS(SELECT 1 FROM aslung_export_jobs WHERE status='running' AND lease_until>?) ORDER BY created LIMIT 1)
+    RETURNING *`).get(randomUUID(),now+LEASE_MS,now,now,now) as Job|undefined;
+}
+
+async function cleanup(){
+  const db=store(), cutoff=Date.now()-DAY;
+  const entries=await readdir(root()).catch(error=>{if(error.code==='ENOENT')return [];throw error;});
+  const referenced=new Set((db.prepare(`SELECT id,lease,file FROM aslung_export_jobs
+    WHERE (status='running' AND lease_until>?) OR (status='completed' AND finished>?)`).all(Date.now(),cutoff) as
+    {id:string;lease:string;file:string|null}[]).map(row=>row.file??row.id+'_'+row.lease));
+  for(const entry of entries){
+    if(!/^[a-f0-9-]{36}_[a-f0-9-]{36}(?:\.zip)?$/.test(entry)||referenced.has(entry))continue;
+    const path=join(root(),entry),info=await stat(path).catch(()=>null);
+    if(info&&info.mtimeMs<cutoff)await rm(path,{recursive:true,force:true});
+  }
+  db.prepare('DELETE FROM aslung_export_jobs WHERE finished<=?').run(cutoff);
+}
+const nowText=(value:number)=>new Date(value).toISOString();
+function fileEntry(path:string,onBytes:(bytes:number)=>void){
+  return Readable.from((async function*(){
+    for await(const chunk of createReadStream(path)){onBytes(chunk.byteLength);yield chunk;}
+  })());
+}
+
+async function generate(job:Job){
+  const db=store(),spec:ExportSpec=JSON.parse(job.spec);
+  const workName=job.id+'_'+job.lease,working=join(root(),workName);
+  const resultName=workName+'.zip',artifact=join(root(),resultName);
+  let bytes=0,packedBytes=0,rows=0,completed=0,lastRecord=0,published=false,leaseLost=false;
+  function persist(stage:string,progress:number){
+    const now=Date.now();
+    const record=db.prepare(`UPDATE aslung_export_jobs SET stage=?,progress=MAX(progress,?),rows_done=?,
+      completed_targets=?,lease_until=? WHERE id=? AND lease=? AND status='running' AND lease_until>?`)
+      .run(stage,progress,rows,completed,now+LEASE_MS,job.id,job.lease,now);
+    if(!record.changes)throw new Error('Export lease expired');
+    lastRecord=now;
+  }
+  let stage='reading';
+  const heartbeat=setInterval(()=>{try{persist(stage,0);}catch{leaseLost=true;}},10_000);
+  heartbeat.unref();
+  try{
+    await mkdir(working,{recursive:true,mode:0o700});
+    const zip=new JSZip(),manifest:Delivered[]=[],fields=new Set<string>(),skipped:string[]=[],names=new Set<string>();
+    const extension=spec.format==='csvzip'?'csv':'json';
+    for(const [index,target] of spec.targets.entries()){
+      persist(stage,Math.floor(94*index/spec.targets.length));
+      const base=exportName(target.id,target.start,target.end,{segmentId:spec.targets.length>1?target.segment??'device-'+(index+1):undefined});
+      let filename=base+'.'+extension;
+      for(let duplicate=1;names.has(filename.toLowerCase());duplicate++)filename=base+'_'+duplicate+'.'+extension;
+      names.add(filename.toLowerCase());
+      const path=join(working,String(index));
+      const lower=Date.parse(target.start),span=Math.max(1,Date.parse(target.end)-lower);
+      const rowsBeforeTarget=rows;
+      try{await serveAslungData(queryUrl(spec,target),getOwner(job.owner),{
+        mapRow(row){
+          if(leaseLost)throw new Error('Export lease expired');
+          rows++;
+          for(const key of Object.keys(row))fields.add(key);
+          if(Date.now()-lastRecord>=750){
+            const fraction=Math.max(0,Math.min(0.99,(Date.parse(String(row.timestamp))-lower)/span||0));
+            persist(stage,Math.floor(94*(index+fraction)/spec.targets.length));
+          }
+          return {...row,timestamp:exportTimestamp(row.timestamp)};
+        },
+        async emit(chunks,snapshot,ranges){
+          await pipeline(Readable.from((async function*(){
+            for await(const chunk of chunks){
+              bytes+=Buffer.byteLength(chunk);
+              if(bytes>MAX_BYTES)throw new AppError(413,'匯出資料超過 ZIP 容量上限，請縮短區間或分批匯出。');
+              yield chunk;
+            }
+          })()),createWriteStream(path,{flags:'wx',mode:0o600}));
+          zip.file(filename,fileEntry(path,size=>{
+            if(leaseLost)throw new Error('Export lease expired');
+            packedBytes+=size;
+            if(Date.now()-lastRecord>=750)persist(stage,95+Math.floor(4*packedBytes/Math.max(1,bytes)));
+          }));
+          manifest.push({target:{...target,snapshot:snapshot||null},ranges,filename});
+        }
+      });}catch(error){
+        if(spec.targets.length===1||rows!==rowsBeforeTarget||!(error instanceof AppError)||![404,409].includes(error.status))throw error;
+        skipped.push(`${filename} · ${error.message}`);
+      }
+      completed++;
+    }
+    if(!manifest.length)throw new AppError(409,'所選區段目前沒有可下載的資料。');
+    stage='packing';
+    persist(stage,95);
+    const mapping=MYSQL_FIELD_MAPPINGS.flatMap(row=>{
+      const present=[...new Set([row.output,row.mysql])].filter(field=>fields.has(field));
+      return present.length?[{...row,downloaded_fields:present.join(' / ')}]:[];
+    });
+    let mappingCsv='';
+    for await(const chunk of csvChunks(Readable.from(mapping),['mysql','output','downloaded_fields','format'])) mappingCsv+=chunk;
+    zip.file('field_mapping.csv',mappingCsv);
+    zip.file('download_manifest.txt',[
+      'ASLUNG 下載報告 / Export manifest',
+      `資料模式 / Data mode: ${spec.mode}`,
+      `量測時間 / Measurement timestamps: UTC+0 ${EXPORT_TIMESTAMP_FORMAT}`,
+      `量測筆數 / Rows: ${rows}`,
+      ...manifest.map(entry=>`${entry.filename} · ${entry.ranges.map(range=>range.start+' ~ '+range.end).join('; ')}`),
+      ...skipped.map(entry=>'略過 / Skipped: '+entry),
+    ].join('\r\n')+'\r\n');
+    await pipeline(zip.generateNodeStream({streamFiles:true,compression:'DEFLATE',compressionOptions:{level:1}}),
+      createWriteStream(artifact,{flags:'wx',mode:0o600}));
+    const file=await stat(artifact),finished=Date.now();
+    const total=db.prepare("SELECT COALESCE(SUM(bytes),0) AS total FROM aslung_export_jobs WHERE status='completed' AND finished>?").get(finished-DAY);
+    if(Number(total?.total)+file.size>MAX_DISK_BYTES)throw new AppError(503,'下載暫存空間已滿，請稍後重試。');
+    const result=db.prepare(`UPDATE aslung_export_jobs SET status='completed',stage='completed',progress=100,rows_done=?,
+      completed_targets=?,finished=?,file=?,bytes=?,manifest=? WHERE id=? AND lease=? AND status='running' AND lease_until>?`)
+      .run(rows,completed,finished,resultName,file.size,JSON.stringify(manifest),job.id,job.lease,finished);
+    published=!!result.changes;
+  }catch(error){
+    const message=error instanceof AppError?error.message:'背景下載失敗，請重新建立工作。';
+    if(!(error instanceof AppError))console.error('[ASLUNG background export]',error instanceof Error?error.name:'unknown error');
+    db.prepare(`UPDATE aslung_export_jobs SET status='failed',stage='failed',error=?,finished=?
+      WHERE id=? AND lease=? AND status='running'`).run(message,Date.now(),job.id,job.lease);
+  }finally{
+    clearInterval(heartbeat);
+    await rm(working,{recursive:true,force:true});
+    if(!published)await rm(artifact,{force:true});
+  }
+}
+
+export async function aslungExportFile(member:Member,id:string){
+  if(!ID.test(id))throw new AppError(404,'找不到下載工作。');
+  const job=store().prepare('SELECT * FROM aslung_export_jobs WHERE id=? AND owner=?').get(id,member.user_id) as Job|undefined;
+  if(!job)throw new AppError(404,'找不到下載工作。');
+  if(job.status!=='completed'||!job.file||!job.manifest)throw new AppError(409,'下載檔尚未完成。');
+  if(!job.finished||job.finished<=Date.now()-DAY)throw new AppError(410,'下載檔已過期。');
+  const spec:ExportSpec=JSON.parse(job.spec),manifest:Delivered[]=JSON.parse(job.manifest);
+  for(const entry of manifest){
+    await serveAslungData(queryUrl(spec,entry.target),member,{authorizeOnly:true,expectedRanges:entry.ranges});
+  }
+  const path=join(root(),job.file);
+  const file=await stat(path).catch(()=>null);
+  if(!file?.isFile())throw new AppError(410,'下載檔已不存在。');
+  const first=spec.targets[0],filename=exportName(spec.targets.length===1?first.id:'ASLUNG',first.start,first.end)+'.zip';
+  return new Response(Readable.toWeb(createReadStream(path)) as ReadableStream,{
+    headers:{'Content-Type':'application/zip','Content-Disposition':`attachment; filename="${filename}"`,
+      'Content-Length':String(file.size),'Cache-Control':'private, no-store'},
+  });
+}
+
+export function initAslungExportWorker(){
+  const registry=globalThis as typeof globalThis&{aslungExportWorker?:ReturnType<typeof setInterval>};
+  if(registry.aslungExportWorker)return;
+  let busy=false,cleanedAt=0;
+  registry.aslungExportWorker=setInterval(async()=>{
+    if(busy)return;
+    busy=true;
+    try{
+      if(Date.now()-cleanedAt>60*60_000){await cleanup();cleanedAt=Date.now();}
+      const job=claim();
+      if(job)await generate(job);
+    }catch{
+      console.error('[ASLUNG background export] Worker could not complete its current operation');
+    }finally{busy=false;}
+  },2000);
+  registry.aslungExportWorker.unref();
+}

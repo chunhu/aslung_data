@@ -2,9 +2,9 @@
 import ArchiveManagement from "@/components/ArchiveManagement";
 import FileManager from "@/components/FileManager";
 import ActivityView from "@/components/ActivityView";
+import DisposableEmailRecordsView from "@/components/DisposableEmailRecordsView";
 import WafEventsView from "@/components/WafEventsView";
-import JSZip from "jszip";
-import {exportName} from '@/lib/export-name.mjs';
+import AslungExportJobs, {useAslungExportJobs} from "@/components/AslungExportJobs";
 import MemberProfileFields, {type MemberProfile} from "@/components/MemberProfileFields";
 import RegistrationReviews from "@/components/RegistrationReviews";
 import FeatureAccessSettings from "@/components/FeatureAccessSettings";
@@ -134,11 +134,7 @@ async function request(url: string, init?: RequestInit) {
 }
 
 type DataMode = (typeof DATA_MODES)[number]["id"];
-async function dataDownloadError(response:Response){
-  const body=await response.json().catch(()=>null);
-  const message=response.status===401?"登入已過期或失效，請重新登入系統。":body?.error??`下載失敗 (${response.status})`;
-  return Object.assign(new Error(message),{status:response.status,dataModes:body?.dataModes});
-}
+
 
 function formatFileSize(bytes: number) {
   if (!bytes) return "0 B";
@@ -222,19 +218,6 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
     format?: string;
   } | null>(null);
 
-  const [batchModalOpen, setBatchModalOpen] = useState(false);
-  const [batchRunning, setBatchRunning] = useState(false);
-  const [batchProgress, setBatchProgress] = useState(0);
-  const [batchLogs, setBatchLogs] = useState<Array<{
-    id: string;
-    status: "waiting" | "fetching" | "success" | "skipped" | "error";
-    message?: string;
-    count?: number;
-    validRange?: string;
-  }>>([]);
-  const [batchBlobUrl, setBatchBlobUrl] = useState<string>("");
-  useEffect(()=>{if(batchBlobUrl)return()=>URL.revokeObjectURL(batchBlobUrl);},[batchBlobUrl]);
-  const [batchZipFilename, setBatchZipFilename] = useState<string>("");
   const [tz, setTz] = useState<string>("Asia/Taipei");
   const [tzOpen, setTzOpen] = useState(false);
   const [editDevice, setEditDevice] = useState<any>(null);
@@ -583,7 +566,6 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
    setState(previous=>previous?{...previous,dataModes:modes}:previous);
    setCalibrationMode(DEFAULT_DATA_MODE);
    setPage(null);setQueried(null);setClippingWarning(null);
-   setBatchBlobUrl("");setBatchZipFilename("");
    return true;
  }
  async function query(params:{id:string;start:string;end:string;segment_id?:string;calibration?:string;calibration_snapshot?:string},cursor=""){
@@ -649,30 +631,30 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
     return { status: "OK" as const, validStart: zoned(qStartStr), validEnd: zoned(qEndStr), ranges: overlaps };
   }, [zoned]);
 
-  function addCalibrationQuery(q:URLSearchParams){
-    q.set("calibration",calibrationMode);
-    if(page?.calibration===calibrationMode&&page.calibration_snapshot&&queried?.id===q.get("aslung_id")&&queried?.start===q.get("start")&&queried?.end===q.get("end"))q.set("calibration_snapshot",page.calibration_snapshot);
-  }
-  async function executeDirectDownload(deviceId: string, sIso: string, eIso: string, format: string, segmentId?: string) {
+  async function queueDownload(format:string,targets:{id:string;segment?:string;start:string;end:string}[]){
     setBusy(true);
-    try {
-      const q = new URLSearchParams({ aslung_id: deviceId, start: sIso, end: eIso, format: (format === "csv" || format === "csvzip") ? "csvzip" : "jsonzip", download: "1", ...(segmentId ? {segment_id:segmentId} : {}) });
-      addCalibrationQuery(q);
-      const r = await fetch("/api/data?" + q);
-      if (!r.ok) throw await dataDownloadError(r);
-      const href = URL.createObjectURL(await r.blob());
-      const a = document.createElement("a");
-      a.href = href;
-      a.download = exportName(deviceId,sIso,eIso)+".zip";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(href), 1000);
-      toast.success("下載完成");
-    } catch (e) {
-      restoreDefaultDataMode(e);
-      toast.error((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    try{
+      await request('/api/aslung-exports',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+          format:format==='csv'||format==='csvzip'?'csvzip':'jsonzip',mode:calibrationMode,
+          targets:targets.map(target=>({
+            ...target,snapshot:page?.calibration===calibrationMode&&queried?.id===target.id&&
+              queried.segment_id===target.segment&&queried.start===target.start&&queried.end===target.end
+              ?page.calibration_snapshot:undefined,
+          })),
+        }),
+      });
+      refreshExportJobs();
+      toast.success(isEn?'Download job queued':'已加入背景下載工作');
+    }catch(error){
+      restoreDefaultDataMode(error);
+      toast.error((error as Error).message);
+    }finally{setBusy(false);}
+  }
+
+  function executeDirectDownload(id:string,start:string,end:string,format:string,segment?:string){
+    return queueDownload(format,[{id,start,end,segment}]);
   }
 
   function handleExecuteQuery() {
@@ -733,183 +715,34 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
           return;
         }
       }
-      void download(format);
+      void executeDirectDownload(p.id,p.start,p.end,format,p.segment_id);
     } catch (e: any) {
       toast.error(e.message);
     }
   }
 
-  async function startBatchDownload(format: string) {
-    if (batchRunning) return;
-    const targets = downloadDevices.filter(device => selectedDeviceIds.includes(device.selection_id!));
-    if (!start || !end) {
-      toast.error("請選擇完整開始時間與結束時間。");
-      return;
-    }
-    const sIso = zoned(start);
-    const eIso = zoned(end);
-    if (sIso > eIso) {
-      toast.error("結束時間必須晚於開始時間。");
-      return;
-    }
-    if (!admin && new Date(eIso).getTime() - new Date(sIso).getTime() > 31 * 86400000) {
-      toast.error("為維持效能，一般會員批次下載區間不可超過 31 天。請縮短日期範圍。");
-      return;
-    }
-    if (!targets.length) {
-      toast.error("請至少勾選一台可存取的設備。");
-      return;
-    }
-
-    setBatchModalOpen(true);
-    setBatchRunning(true);
-    setBatchProgress(0);
-    setBatchBlobUrl("");
-    setBatchZipFilename("");
-
-    const initialLogs = targets.map(d => ({
-      id: `${d.grant_lab_id || ""}：${d.id} #${d.segment_id}`,
-      status: "waiting" as const,
-      message: d.description || d.name || ""
-    }));
-    setBatchLogs(initialLogs);
-
-    const zip = new JSZip();
-    let manifestText = "==================================================\r\n";
-    manifestText += "  ASLUNG 設備資料批次匯出清單報告 / Batch Export Manifest\r\n";
-    manifestText += "==================================================\r\n";
-    manifestText += `匯出時間 / Exported at: ${localTime(new Date().toISOString())}\r\n`;
-    manifestText += `顯示時區 / Display timezone: ${tz}\r\n`;
-    manifestText += `使用者帳號 / User: ${state?.me.email} (${state?.me.name})\r\n`;
-    manifestText += `所選查詢區間 / Selected query period: ${start} ～ ${end}\r\n`;
-    manifestText += `匯出格式 / Format: ${format.toUpperCase()}\r\n`;
-    manifestText += `資料模式 / Data mode: ${calibrationMode}\r\n\r\n`;
-    manifestText += "設備匯出明細 / Export details:\r\n";
-
-    let successCount = 0;
-    let skippedCount = 0;
-
-    for (let i = 0; i < targets.length; i++) {
-      const dev = targets[i];
-      setBatchLogs(prev => prev.map((l, idx) => idx === i ? { ...l, status: "fetching" } : l));
-
-      const check = checkDeviceRange(dev, start, end);
-      if (check.status === "OUT_OF_RANGE") {
-        skippedCount++;
-        const msg = dev.tracking_ranges && dev.tracking_ranges.length > 0 ? "所選期間未擺放於該站點" : "無有效授權紀錄";
-        const englishReason=dev.tracking_ranges&&dev.tracking_ranges.length>0?'Device was not deployed at this site during the selected period':'No valid authorization record';
-        manifestText += `${i + 1}. ${dev.id} [${dev.grant_lab_id || "-"} / segment ${dev.segment_id}]: 略過 / SKIPPED (${msg} / ${englishReason})\r\n`;
-        setBatchLogs(prev => prev.map((l, idx) => idx === i ? { ...l, status: "skipped", message: msg } : l));
-      } else {
-        const devStart = check.status === "PARTIAL" ? check.clippedStart : sIso;
-        const devEnd = check.status === "PARTIAL" ? check.clippedEnd : eIso;
-        const rangeDescription = (check.ranges || [{start:devStart,end:devEnd}])
-          .map(range => `${localTime(range.start)} ~ ${localTime(range.end)}`).join("；");
-        try {
-          const q = new URLSearchParams({ aslung_id: dev.id, segment_id: dev.segment_id!, start: devStart, end: devEnd, format: (format === "csv" || format === "csvzip") ? "csvzip" : "jsonzip", download: "1" });
-          addCalibrationQuery(q);
-          const res = await fetch("/api/data?" + q);
-          if (!res.ok) throw await dataDownloadError(res);
-          let content: string;
-          if (["csv", "csvzip", "json", "jsonzip"].includes(format)) {
-            const archive = await JSZip.loadAsync(await res.arrayBuffer());
-            const entryExtension = (format === "csv" || format === "csvzip") ? ".csv" : ".json";
-            const csvFile = Object.values(archive.files).find(file => !file.dir && file.name.endsWith(entryExtension));
-            if (!csvFile) throw new Error("伺服器壓縮檔缺少資料檔案。");
-            content = await csvFile.async("string");
-          } else content = await res.text();
-          const lines = content.trim().split("\n");
-          const recordCount = (format === "csv" || format === "csvzip") ? Math.max(0, lines.length - 1) : (JSON.parse(content).data?.length || 0);
-          if (recordCount === 0 && (format === "csv" || format === "csvzip")) {
-            skippedCount++;
-            manifestText += `${i + 1}. ${dev.id} [${dev.grant_lab_id || "-"} / segment ${dev.segment_id}]: 略過 / SKIPPED (有效期間內無回報數據 / No measurements in authorized intervals)\r\n`;
-            setBatchLogs(prev => prev.map((l, idx) => idx === i ? { ...l, status: "skipped", message: "此期間無數據" } : l));
-          } else {
-            successCount++;
-            const fName = `${exportName(dev.id,devStart,devEnd,{segmentId:dev.segment_id})}.${(format === "csv" || format === "csvzip") ? "csv" : "json"}`;
-            zip.file(fName, content);
-            manifestText += `${i + 1}. ${dev.id} [${dev.grant_lab_id || "-"} / segment ${dev.segment_id}]: 成功 / SUCCESS (匯出筆數 / Rows: ${recordCount}; 有效授權區間 / Authorized intervals: ${rangeDescription}; 檔案 / File: ${fName})\r\n`;
-            setBatchLogs(prev => prev.map((l, idx) => idx === i ? { ...l, status: "success", count: recordCount, validRange: rangeDescription } : l));
-          }
-        } catch (e: any) {
-          if (e.status===401||restoreDefaultDataMode(e)) {
-            setBatchLogs(prev=>prev.map((log,idx)=>idx<i?log:{
-              ...log,status:idx===i?"error":"skipped",message:e.message
-            }));
-            setBatchRunning(false);
-            toast.error(e.message);
-            return;
-          }
-          skippedCount++;
-          manifestText += `${i + 1}. ${dev.id} [${dev.grant_lab_id || "-"} / segment ${dev.segment_id}]: 錯誤 / ERROR (伺服器訊息 / Server message: ${e.message})\r\n`;
-          setBatchLogs(prev => prev.map((l, idx) => idx === i ? { ...l, status: "error", message: e.message } : l));
-        }
-      }
-      setBatchProgress(Math.round(((i + 1) / targets.length) * 100));
-    }
-
-    manifestText += `\r\n總計 / Summary: ${successCount} 個區段成功 / successful segments; ${skippedCount} 個區段略過或失敗 / skipped or failed segments.\r\n==================================================\r\n`;
-    manifestText += "\r\n資料模式與校正狀態說明 / Data modes and calibration status\r\n";
-    manifestText += "raw：原始值，不執行校正。 / Raw measurements; no calibration applied.\r\n";
-    manifestText += "both：原始值＋即時計算係數，不執行六項清理規則。 / Raw values plus coefficient-only calculation; six-rule cleaning is not applied.\r\n";
-    manifestText += "processed：讀取已完成的六項清理與校正成果，PM 分析通常使用 *_final。 / Completed six-rule results; usually use *_final for PM analysis.\r\n\r\n";
-    manifestText += "NO_FACTOR：該設備、通道與量測時間找不到適用的校正係數，無法計算該通道的校正值。其他通道可能仍有係數。 / No applicable calibration coefficient was found for this device, channel and measurement time. That channel cannot be calibrated; other channels may still have coefficients.\r\n";
-    manifestText += "可能原因：來源未匯入或已停用、該通道沒有係數、量測時間不在係數適用期間。請管理員檢查來源、通道及日期。 / Possible causes: source not imported or disabled, missing channel coefficients, or measurement time outside the coefficient period. Ask an administrator to check the source, channel and dates.\r\n";
-    manifestText += "原始值保留；沒有係數的校正值留空，不當作 0，也不以原始值冒充校正值。 / Raw values are preserved. Unavailable calibrated values remain blank, not zero, and are not replaced by raw values.\r\n";
-    manifestText += "CALIBRATED：單純係數計算成功。 / Coefficient calculation succeeded.\r\n";
-    manifestText += "INVALID_RAW：原始值缺漏、無法解析或不是有限數值。 / Raw input is missing, unparseable or non-finite.\r\n";
-    manifestText += "CONFLICT（即時計算）／FACTOR_CONFLICT（六項規則）：多筆係數同時適用，未套用校正。 / Multiple coefficients match; calibration was not applied.\r\n";
-    manifestText += "INVALID_RESULT（即時計算）／INVALID_CALIBRATED（六項規則）：計算結果不是有限數值。 / Calculation produced a non-finite result.\r\n";
-    manifestText += "六項規則的原因記錄在 _quality；各欄位狀態可能不同。 / Six-rule processing reasons are recorded per channel in _quality.\r\n";
-    manifestText += "匯出成功只表示檔案成功產生，不代表每筆或每個通道均有有效校正值。CSV 空白、JSON null 及畫面「—」不代表 0。 / Export success means a file was produced, not that every row or channel has valid calibrated data. Blank CSV cells, JSON null and displayed dashes do not mean zero.\r\n";
-    zip.file("download_manifest.txt", manifestText);
-
-    try {
-      const blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: {level: 1} });
-      const blobUrl = URL.createObjectURL(blob);
-      const zipName = exportName('ASLUNG',sIso,eIso)+'.zip';
-      setBatchBlobUrl(blobUrl);
-      setBatchZipFilename(zipName);
-      setBatchRunning(false);
-
-      if (successCount > 0) {
-        const a = document.createElement("a");
-        a.href = blobUrl;
-        a.download = zipName;
-        a.click();
-        toast.success(`批次打包完成！已下載 ${successCount} 台設備資料。`);
-      } else {
-        toast.warning("所選區間內設備無量測回報數據，已產出清單報告。");
-      }
-    } catch (e: any) {
-      setBatchRunning(false);
-      toast.error("ZIP 封裝失敗：" + e.message);
-    }
-  }
-
-  async function download(format: string) {
-    setBusy(true);
-    try {
-      const p = parameters();
-      const q = new URLSearchParams({ aslung_id: p.id, start: p.start, end: p.end, format: (format === "csv" || format === "csvzip") ? "csvzip" : "jsonzip", download: "1", ...(p.segment_id ? {segment_id:p.segment_id} : {}) });
-      addCalibrationQuery(q);
-      const r = await fetch("/api/data?" + q);
-      if (!r.ok) throw await dataDownloadError(r);
-      const href = URL.createObjectURL(await r.blob());
-      const a = document.createElement("a");
-      a.href = href;
-      a.download = exportName(p.id,p.start,p.end)+".zip";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(href), 1000);
-      toast.success("下載完成");
-    } catch (e) {
-      restoreDefaultDataMode(e);
-      toast.error((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+  function startBatchDownload(format:string){
+    if(busy)return;
+    try{
+      if(!start||!end)throw new Error("請選擇完整開始時間與結束時間。");
+      const from=zoned(start),to=zoned(end);
+      if(from>to)throw new Error("結束時間必須晚於開始時間。");
+      const selected=downloadDevices.filter(device=>selectedDeviceIds.includes(device.selection_id!));
+      const targets=selected.flatMap(device=>{
+        const check=checkDeviceRange(device,start,end);
+        if(check.status==="OUT_OF_RANGE")return [];
+        return [{id:device.id,segment:device.segment_id,
+          start:check.status==="PARTIAL"?check.clippedStart:from,end:check.status==="PARTIAL"?check.clippedEnd:to}];
+      });
+      if(!targets.length)throw new Error("所選期間沒有可下載的追蹤區段。");
+      if(targets.length<selected.length)toast.warning(`略過 ${selected.length-targets.length} 個所選時間內無授權的區段。`);
+      void queueDownload(format,targets);
+    }catch(error){toast.error((error as Error).message);}
   }
  useEffect(()=>{if(resourceOnly(state?.me))return;const context=(document as any).modelContext;if(!context?.registerTool)return;const lifecycle=new AbortController();void Promise.resolve(context.registerTool({name:"query_aslung_data",title:"查詢 ASLUNG 量測資料",description:"依授權設備與 UTC 期間查詢一頁量測資料，並更新頁面結果。",inputSchema:{type:"object",properties:{aslung_id:{type:"string"},start:{type:"string"},end:{type:"string"}},required:["aslung_id","start","end"],additionalProperties:false},annotations:{readOnlyHint:true,untrustedContentHint:true},execute:async(input:any)=>{if(!input||typeof input.aslung_id!=="string"||!Number.isFinite(Date.parse(input.start))||!Number.isFinite(Date.parse(input.end))||Date.parse(input.start)>Date.parse(input.end))throw new Error("無效查詢參數");if(!devices.some(d=>d.id===input.aslung_id))throw new Error("未授權的設備");setSection("data");setId(input.aslung_id);const local=(v:string)=>formatInTimeZone(new Date(v), tz, "yyyy-MM-dd'T'HH:mm");setStart(local(input.start));setEnd(local(input.end));return query({id:input.aslung_id,start:new Date(input.start).toISOString(),end:new Date(input.end).toISOString()});}},{signal:lifecycle.signal})).catch(()=>{});return()=>lifecycle.abort();},[devices,state?.me.role]);
+ const {jobs:exportJobs,error:exportJobsError,refresh:refreshExportJobs}=useAslungExportJobs(
+   request, canExportData(state?.me)&&state?.featureAccess?.data!==false?state?.me.email:undefined, isEn
+ );
  const labels: Record<string, string> = {
   "feature-access":isEn?"Feature access":"功能存取設定","access-denied":isEn?"No available features":"尚無可用功能",
   realtime: isEn ? "Realtime Status" : "即時線上狀態",
@@ -919,6 +752,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
   "candidate-sync":isEn?"EC2 Sync Status":"EC2 同步狀態",
   "nas-backup":isEn?"NAS Offsite Backup":"NAS 異地備份",
   homepage:isEn?"Homepage settings":"首頁設定",
+  "disposable-email-records":isEn?"Disposable email records":"拋棄式信箱紀錄",
   activity:isEn?"Usage records":"使用紀錄",
   waf:isEn?"WAF detection records":"WAF 偵測紀錄",
   members: isEn ? "Members" : "會員管理",
@@ -937,7 +771,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
   articles: isEn ? "Articles" : "文章專區",
   connection: isEn ? "Data Integration" : "資料串接"
  };
- const nav=[{id:"waf",name:labels.waf,icon:ShieldCheck},{id:"archives",name:labels.archives,icon:Database},{id:"candidate-sync",name:labels["candidate-sync"],icon:RefreshCw},{id:"nas-backup",name:labels["nas-backup"],icon:Database},{id:"feature-access",name:labels["feature-access"],icon:ShieldCheck},{id:"homepage",name:labels.homepage,icon:ShieldCheck},{id:"personal",name:isEn?"My devices and calibration":"我的設備與校正",icon:UserCheck},{id:"news",name:isEn?"Latest news":"最新消息",icon:BellRing},{id:"articles",name:isEn?"Articles":"文章專區",icon:FileText},{id:"realtime",name:labels.realtime,icon:RadioTower},{id:"data",name:labels.data,icon:Activity},{id:"devices",name:labels.devices,icon:Database},{id:"maintenance",name:labels.maintenance,icon:Wrench},{id:"calibration",name:labels.calibration,icon:FileSpreadsheet},{id:"garmin",name:labels.garmin,icon:Activity},{id:"hobo",name:"LI-COR / HOBO",icon:CloudDownload},{id:"activity",name:labels.activity,icon:FileText},{id:"members",name:labels.members,icon:Users},{id:"permissions",name:labels.permissions,icon:ShieldCheck},{id:"locations",name:labels.locations,icon:MapPin},{id:"labs",name:labels.labs,icon:Building2},{id:"maintainers",name:labels.maintainers,icon:UserCheck},{id:"alerts",name:labels.alerts,icon:BellRing},{id:"files",name:labels.files,icon:FolderDown},{id:"connection",name:labels.connection,icon:Code2}];
+ const nav=[{id:"waf",name:labels.waf,icon:ShieldCheck},{id:"disposable-email-records",name:labels["disposable-email-records"],icon:ShieldCheck},{id:"archives",name:labels.archives,icon:Database},{id:"candidate-sync",name:labels["candidate-sync"],icon:RefreshCw},{id:"nas-backup",name:labels["nas-backup"],icon:Database},{id:"feature-access",name:labels["feature-access"],icon:ShieldCheck},{id:"homepage",name:labels.homepage,icon:ShieldCheck},{id:"personal",name:isEn?"My devices and calibration":"我的設備與校正",icon:UserCheck},{id:"news",name:isEn?"Latest news":"最新消息",icon:BellRing},{id:"articles",name:isEn?"Articles":"文章專區",icon:FileText},{id:"realtime",name:labels.realtime,icon:RadioTower},{id:"data",name:labels.data,icon:Activity},{id:"devices",name:labels.devices,icon:Database},{id:"maintenance",name:labels.maintenance,icon:Wrench},{id:"calibration",name:labels.calibration,icon:FileSpreadsheet},{id:"garmin",name:labels.garmin,icon:Activity},{id:"hobo",name:"LI-COR / HOBO",icon:CloudDownload},{id:"activity",name:labels.activity,icon:FileText},{id:"members",name:labels.members,icon:Users},{id:"permissions",name:labels.permissions,icon:ShieldCheck},{id:"locations",name:labels.locations,icon:MapPin},{id:"labs",name:labels.labs,icon:Building2},{id:"maintainers",name:labels.maintainers,icon:UserCheck},{id:"alerts",name:labels.alerts,icon:BellRing},{id:"files",name:labels.files,icon:FolderDown},{id:"connection",name:labels.connection,icon:Code2}];
  const chosen=downloadDevices.find(d=>d.selection_id===id); let columns=Array.from(new Set((page?.data??[]).flatMap(Object.keys)));if(columns.includes("timestamp"))columns=["timestamp",...columns.filter(c=>c!=="timestamp")];
  
  const parseAndImportCsv = async (text: string) => {
@@ -1025,11 +859,11 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
  <main className="workspace">{signedIn && <header className="topbar"><div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1"><SidebarVisibilityButton isEnglish={isEn}/><span className="breadcrumb min-w-0 truncate whitespace-nowrap"><span className="hidden sm:inline">工作空間 <span>/</span> </span><strong>{labels[section]}</strong></span></div><div className="top-meta flex items-center gap-2 sm:gap-3 shrink-0"><div className="hidden sm:flex"><FontSizeAdjuster /></div><LanguageSwitcher /><div className="hidden lg:flex timezone"><Select value={tz} onValueChange={v => { setTz(v); localStorage.setItem("aslung_tz", v); }}><SelectTrigger className="w-56 h-8 text-xs bg-white/50 border-slate-200"><SelectValue/></SelectTrigger><SelectContent>{allTimeZones.map(t => <SelectItem key={t.tz} value={t.tz}>{t.label}</SelectItem>)}</SelectContent></Select></div></div></header>}
   <div className="main-inner"><div className="page-heading"><div><p className="eyebrow">{isEn?"Environmental Observation Data Hub":"環境觀測資料平台"}</p><h1>{labels[section]}</h1><p className="subheading">{{garmin:isEn?"Connect Garmin accounts, manage keys and query imported health and activity data.":"會員新增自己的 Garmin 連線，依授權同步、查詢與下載健康及活動資料。",waf:isEn?"Review WAF protection modes, blocked requests and sanitized detection events.":"確認 WAF 防護模式，查詢阻擋結果與已過濾的偵測摘要。",archives:isEn?"Find archives by device and date, reconcile monthly data, backfill and clean up.":"依設備與日期管理封存、每月補齊、補傳偵測及單台／批量清除。","candidate-sync":isEn?"Monitor live EC2 to VMware MySQL incremental sync progress and lag.":"即時觀看 AWS EC2 至 VMware 候選資料庫的增量同步進度、水位與延遲狀態。","nas-backup":isEn?"Configure scheduled offsite backups for QNAP NAS and monitor backup runs.":"在網頁設定每日排程與 QNAP NAS 異地備份參數，追蹤 SQLite、MySQL 增量與本機封存備份紀錄。",homepage:isEn?"Edit public homepage content, section names and visibility.":"編輯公開首頁的區塊名稱、中英文內容與顯示狀態。",activity:isEn?"Review sign-ins, visits and important operations.":"查詢登入、瀏覽與重要操作紀錄。",news:isEn?"Website announcements and updates.":"網站公告與最新動態。",articles:isEn?"Articles and shared knowledge.":"研究文章與知識分享。",realtime:"檢視所有授權設備的最後回報狀態與數值。",data:"選擇設備與期間，查詢並下載您有權限的量測資料。",personal:isEn?"Bind your own devices and manage private calibration parameters.":"申請個人設備綁定、管理專屬校正來源與歷史版本。",devices:"集中掌握設備狀態、部署與負責人，透過批次操作與歷程追蹤日常異動。",members:"管理可登入工作空間的會員帳號。",maintenance:"追蹤每台設備的維修、保養、校正與處理歷程。",calibration:"管理多個 Google 校正表單來源、每日同步、適用期間與參數版本。",hobo:"匯入 HOBO 感測器量測資料、定期同步，並依設備與日期查詢或下載。",permissions:"指定每位會員可存取的設備與資料期間。",locations:"追蹤設備分配至各實驗室或國外的擺放位置歷史紀錄。",labs:"管理實驗室、國外站點與各監測地點的基本資料與座標。",maintainers:"管理儀器負責人與維護人員聯絡信箱，支援 Google 試算表同步。",alerts:admin?"自訂定時檢查設備狀態，當設備斷線超過門檻時自動發送通知信給維護者。":"檢視被授權及您所列管設備的連線監控狀態與斷線通知日誌。",files:isEn?"Organize folders and member groups with separate permissions and validity periods.":"透過資料夾、會員群組與有效期間，分別管理檢視、下載、管理及授權權限。",connection:isEn ? "Connect to AWS EC2 data source, query JSON API, and view complete documentation." : "透過 JSON 交換資料，連接 AWS EC2 量測資料來源與完整的 API 使用指南。"}[section]}</p></div>{signedIn&&state&&<Button variant="outline" disabled={loading} onClick={()=>void load()}><RefreshCw size={15} className={loading?"animate-spin":""}/>重新整理</Button>}</div>
  {!signedIn?<section className="panel welcome"><div className="welcome-icon"><ShieldCheck size={38}/></div><p className="eyebrow">安全資料存取</p><h2>登入您的 ASLUNG 工作空間</h2><p>使用 Email 與密碼登入，查看您的設備與資料授權。<br/>管理員可建立 ASLUNG ID、開通會員與指定資料期間。</p><Button asChild size="lg"><a href={signInUrl} target="_top">使用 Email 登入</a></Button><div className="welcome-foot"><LockKeyhole size={14}/>帳號由管理員建立；請使用您的 Email 與密碼登入。</div></section>:error?<section className="panel"><Blank title="無法開啟工作空間" description={error} icon={LockKeyhole}/><div className="text-center pb-8"><Button onClick={()=>void load()}>重試</Button></div></section>:(!state||state.scope!==dataScope)?<div className="panel p-8 space-y-5"><Skeleton className="h-9 w-48"/><Skeleton className="h-32 w-full"/></div>:section==="access-denied"||state.featureAccess?.[section]===false?<section className="panel"><Blank title="尚無可用功能" description="此帳號目前沒有可進入的功能，請聯絡管理員設定存取權限。" icon={LockKeyhole}/></section>:<>
- {!["waf","archives","candidate-sync","nas-backup","feature-access","news","articles","files","devices","maintenance","calibration","hobo","connection","activity","homepage"].includes(section)&&<div className="stats"><div><span>{admin?"可存取設備":"可存取與列管設備"}</span><strong>{(admin?(state?.summary?.devices??devices.length):devices.length).toString().padStart(2,"0")}</strong><Database/></div><div><span>{admin?"有效會員":"帳號權限"}</span><strong>{admin?(state?.summary?.members??members.filter(m=>m.active&&m.role==="member").length).toString().padStart(2,"0"):"會員"}</strong><Users/></div><div><span>{admin?"資料授權":"授權期間"}</span><strong>{admin?(state?.summary?.grants??grants.length).toString().padStart(2,"0"):"依設備設定"}</strong><ShieldCheck/></div><div><span>網站造訪次數</span><strong className="source-stat" title={`累計造訪：${state?.siteStats?.totalVisits ?? 0} 次，今日：${state?.siteStats?.todayVisits ?? 0} 次`}>{(state?.siteStats?.totalVisits ?? 0).toLocaleString()} <span className="text-xs font-normal text-slate-500">次</span></strong><span className="status ok" title="今日造訪人次">今日 {state?.siteStats?.todayVisits ?? 0} 次</span></div></div>
+ {!["waf","disposable-email-records","archives","candidate-sync","nas-backup","feature-access","news","articles","files","devices","maintenance","calibration","hobo","connection","activity","homepage"].includes(section)&&<div className="stats"><div><span>{admin?"可存取設備":"可存取與列管設備"}</span><strong>{(admin?(state?.summary?.devices??devices.length):devices.length).toString().padStart(2,"0")}</strong><Database/></div><div><span>{admin?"有效會員":"帳號權限"}</span><strong>{admin?(state?.summary?.members??members.filter(m=>m.active&&m.role==="member").length).toString().padStart(2,"0"):"會員"}</strong><Users/></div><div><span>{admin?"資料授權":"授權期間"}</span><strong>{admin?(state?.summary?.grants??grants.length).toString().padStart(2,"0"):"依設備設定"}</strong><ShieldCheck/></div><div><span>網站造訪次數</span><strong className="source-stat" title={`累計造訪：${state?.siteStats?.totalVisits ?? 0} 次，今日：${state?.siteStats?.todayVisits ?? 0} 次`}>{(state?.siteStats?.totalVisits ?? 0).toLocaleString()} <span className="text-xs font-normal text-slate-500">次</span></strong><span className="status ok" title="今日造訪人次">今日 {state?.siteStats?.todayVisits ?? 0} 次</span></div></div>
 }
  {(["news","articles"].includes(section))&&<PostsView key={section} api={request} kind={section==="news"?"news":"article"} admin={admin} timezone={tz} isEnglish={isEn}/>}
  {section==="realtime"&&<>{admin&&<RealtimeCacheSettings seconds={alertSettings?.realtime_cache_secs??120} busy={busy} onSave={seconds=>mutate({action:"realtimeCacheUpdate",seconds})}/>}<MyMaintainedDevices key={state?.me.email} api={request} isEnglish={isEn} formatTime={localTime} onConfigure={admin?()=>setSection("members"):undefined}/>{admin&&<RealtimeDiscovery api={request} formatTime={localTime} registeredIds={devices.map(d=>d.id)} onRegister={id=>{setEditDevice(null);setLiveQrId(id);setModal("device");}} onResults={rows=>{setRealtimeSearch("");discoveredDeviceIds.current=rows.map(r=>String(r.aslung_id));const knownIds=new Set(devices.map(d=>d.id));setRealtimeData(previous=>previous?previous.filter(r=>knownIds.has(r.aslung_id)):null);setDiscoveredRealtime(rows);}}/>}<p className="mb-3 text-xs text-slate-500">僅顯示目前可查看的設備；未部署且超過一年未回報的設備不顯示。{combinedRealtime.length>visibleRealtime.length?` 本次已隱藏 ${combinedRealtime.length-visibleRealtime.length} 台。`:""}</p><section className="panel results">{calibrationMode==="both"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Raw values are preserved. *_calibrated columns contain calibrated values; status and version columns show how each value was processed. NO_FACTOR means no applicable coefficient. Exactly at the breakpoint uses segment 2. Negative results are preserved.":"原始值保留不變；*_calibrated 為校正值，另附狀態與版本。NO_FACTOR 表示沒有適用係數；等於分段點採第二段。負值保留，不自動歸零。"}</p>}<div className="results-heading"><div><h2>設備即時線上狀態</h2><p className="flex items-center gap-2"><span>顯示授權設備的最新一筆量測紀錄（{realtimeInterval > 0 ? `每 ${formatRealtimeInterval(realtimeInterval)}自動更新` : "已暫停自動更新"}）。</span>{realtimeRefreshedAt && <span className="text-[11px] text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded font-mono">最後更新：{formatInTimeZone(realtimeRefreshedAt, tz, "HH:mm:ss")}</span>}</p></div><div className="flex gap-2 items-center flex-wrap"><Input placeholder="搜尋 ID 或位置" className="w-44 bg-white h-9 text-xs" value={realtimeSearch} onChange={e=>setRealtimeSearch(e.target.value)} /><div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-2.5 h-9 rounded-md text-xs text-slate-600"><Clock size={13} className="text-slate-500 shrink-0" /><span className="whitespace-nowrap">{admin ? "預設更新時間：" : "更新頻率："}</span><select value={realtimeInterval} className="bg-transparent font-medium text-slate-800 outline-none cursor-pointer pr-1" aria-label={admin ? "預設更新時間" : "個人更新頻率"} title={admin ? "修改全站預設更新時間" : "只影響此帳號在本瀏覽器的畫面"} disabled={busy || !state} onChange={e => { void updateRealtimeInterval(Number(e.target.value)); }}>{(admin ? ADMIN_REALTIME_INTERVALS : MEMBER_REALTIME_INTERVALS).map(seconds => <option key={seconds} value={seconds}>每 {formatRealtimeInterval(seconds)}</option>)}<option value="0">暫停自動更新</option></select></div><Button variant="outline" size="sm" className="h-9" disabled={realtimeLoading} onClick={() => { void fetchRealtime(true); }}><RefreshCw size={14} className={realtimeLoading ? "animate-spin" : ""} />{realtimeLoading ? "更新中…" : "更新"}</Button></div></div>{!realtimeData&&!discoveredRealtime.length?<div className="p-8"><Skeleton className="h-32 w-full"/></div>:visibleRealtime.length===0?<Blank title="尚無可顯示的即時資料" description={admin?"可能尚無量測紀錄，或未部署設備已超過一年未回報。管理員可搜尋未建檔設備。":"目前沒有有效授權的設備，或設備在授權期間內尚無可讀的量測紀錄。"}/>:(()=>{const filtered=visibleRealtime.filter(r=>{if(!admin){if(["member","viewer"].includes(state.me.role)&&!state.realtimeDeviceIds?.includes(r.aslung_id))return false;const dev=devices.find(d=>d.id===r.aslung_id);if(!dev)return false;if(!["member","viewer"].includes(state.me.role)&&dev.grant_source==="lab"&&!dev.is_active_at_lab&&!dev.is_maintained)return false;}if(!realtimeSearch)return true;const s=realtimeSearch.toLowerCase();const loc=currentDeployments.get(r.aslung_id)?.lab_id||"";return String(r.aslung_id).toLowerCase().includes(s)||loc.toLowerCase().includes(s);});return <div className="table-scroll"><Table><TableHeader><TableRow><TableHead className="w-12 text-center font-semibold">序號</TableHead><TableHead>狀態</TableHead><TableHead>目前位置</TableHead><TableHead>timestamp</TableHead><TableHead>aslung_id</TableHead><TableHead>PM1_G3</TableHead><TableHead>PM2.5_G3</TableHead><TableHead>PM10_G3</TableHead><TableHead>temperature</TableHead><TableHead>rh</TableHead><TableHead>co2</TableHead><TableHead>{isEn?"Battery":"電池"} (battery)</TableHead><TableHead>PM1_GSA</TableHead><TableHead>PM2.5_GSA</TableHead><TableHead>PM10_GSA</TableHead></TableRow></TableHeader><TableBody>{filtered.length===0?<TableRow><TableCell colSpan={15} className="text-center py-8 text-slate-500">沒有符合搜尋條件的設備</TableCell></TableRow>:filtered.map((r,i)=>{const isOffline=Date.now()-new Date(r.timestamp).getTime()>3600000;const dev=devices.find(d=>d.id===r.aslung_id);const loc=currentDeployments.get(r.aslung_id)?.lab_id||<span className="text-slate-400">{dev?"未部署":"未建檔"}</span>;return <TableRow key={i}><TableCell className="text-center font-mono text-xs text-slate-500">{i+1}</TableCell><TableCell><span className={isOffline?"status pending":"status ok"}>{isOffline?"已斷線":"連線中"}</span></TableCell><TableCell>{loc}</TableCell><TableCell className="mono font-medium">{localTime(String(r.timestamp))}</TableCell><TableCell className="mono font-medium"><div className="flex items-center gap-1.5"><span>{String(r.aslung_id)}</span>{admin&&!dev&&<><span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-sans text-[10px] text-amber-800">未建檔</span><Button size="xs" variant="outline" onClick={()=>{setEditDevice(null);setLiveQrId(String(r.aslung_id));setModal("device");}}>補登設備</Button></>}{!admin&&dev?.is_maintained&&<span className="text-[10px] px-1.5 py-0.5 rounded font-sans font-medium bg-amber-50 text-amber-800 border border-amber-200">列管</span>}{!admin&&dev?.is_granted&&<span className="text-[10px] px-1.5 py-0.5 rounded font-sans font-medium bg-blue-50 text-blue-800 border border-blue-200">授權</span>}</div></TableCell><TableCell>{String(r.PM1_G3??"—")}</TableCell><TableCell>{String(r["PM2.5_G3"]??"—")}</TableCell><TableCell>{String(r.PM10_G3??"—")}</TableCell><TableCell>{String(r.temperature??"—")}</TableCell><TableCell>{String(r.rh??"—")}</TableCell><TableCell>{String(r.co2??"—")}</TableCell><TableCell>{String(r.battery??"—")}</TableCell><TableCell>{String(r.PM1_GSA??"—")}</TableCell><TableCell>{String(r["PM2.5_GSA"]??"—")}</TableCell><TableCell>{String(r.PM10_GSA??"—")}</TableCell></TableRow>})}</TableBody></Table></div>})()}</section></>}
- {section==="data"&&<><section className="panel query-panel"><div className="panel-title flex flex-wrap items-center justify-between gap-3"><div><span><Search size={18}/> 查詢條件</span><small className="ml-2">時間以所選時區 ({tz}) 計算</small></div><div className="flex flex-wrap items-center gap-2"><DataFieldGuideLink isEnglish={isEn}/>{!admin&&<Button type="button" variant="outline" size="sm" className="h-8 gap-1 text-teal-700 border-teal-300 hover:bg-teal-50" onClick={()=>{setRequestType("lab");setRequestAslungId("");setRequestLabId("");setRequestReason("");setModal("requestGrant")}}><KeyRound size={14}/>{isEn ? "Request Data Access" : "申請資料授權"}{grantRequests.filter(r=>r.status==="PENDING").length>0&&<span className="ml-1 px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">{grantRequests.filter(r=>r.status==="PENDING").length}</span>}</Button>}</div></div><form onSubmit={e=>{e.preventDefault();handleExecuteQuery();}} className="query-form"><div><Label>ASLUNG ID</Label><p className="mb-1 text-xs text-slate-500">{isEn ? `${new Set(downloadDevices.map(d=>d.id)).size} devices / ${downloadDevices.length} tracking segments` : `${new Set(downloadDevices.map(d=>d.id)).size} 台設備／${downloadDevices.length} 個追蹤區段`}</p><DeviceMultiSelect options={deviceDownloadOptions} value={selectedDeviceIds} onValueChange={selectDownloadDevices} disabled={busy || batchRunning} isEnglish={isEn}/></div><div><Label htmlFor="start">開始時間</Label><Input id="start" type="datetime-local" required value={start} onChange={e=>setStart(e.target.value)}/></div><div><Label htmlFor="end">結束時間</Label><Input id="end" type="datetime-local" required value={end} onChange={e=>setEnd(e.target.value)}/></div><div><Label htmlFor="data-calibration">{isEn?"Calibration":"資料校正"}</Label><select id="data-calibration" className="h-11 w-full rounded-md border bg-white px-3 text-sm" disabled={busy||batchRunning} value={calibrationMode} onChange={e=>{setCalibrationMode(e.target.value as DataMode);setPage(null);setQueried(null);setQueryFeedback(null);}}>{availableDataModes.map(mode=><option key={mode.id} value={mode.id}>{isEn?mode.en:mode.zh}</option>)}</select></div><Button key={batchSelection ? "batch-submit" : "single-submit"} disabled={busy||batchRunning||!id||(batchSelection&&!canExportData(state?.me))} type="submit" className="h-11"><Search size={16}/>{busy?"處理中…":batchSelection?"打包下載 CSV (ZIP)":"查詢資料"}</Button></form>{!batchSelection&&queryFeedback&&<div role={queryFeedback.kind==="error"?"alert":"status"} aria-live={queryFeedback.kind==="error"?"assertive":"polite"} className={cn("mt-4 rounded-lg border px-4 py-3 text-sm leading-6 whitespace-pre-wrap break-words",queryFeedback.kind==="error"?"border-red-200 bg-red-50 text-red-900":"border-teal-200 bg-teal-50 text-teal-900")}><p className="font-semibold">{queryFeedback.kind==="error"?(isEn?"Query failed":"查詢未完成"):queryFeedback.kind==="loading"?(isEn?"Querying…":"查詢中…"):(isEn?"Query complete":"查詢完成")}</p><p>{queryFeedback.message}</p></div>}<p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">{isEn?"Automatic scheduling covers the last three completed days. For older historical data that has not been calibrated, ask an administrator to manually create a job for the required period under Archived data management → Manual backfill / recalculate. Once complete, select Completed cleaning + calibration to query or download the results.":"自動排程僅處理最近三個完整日。較早且尚未校正的歷史資料，請由管理員至「封存資料管理 → 手動補封存／重新計算」，建立指定期間的工作；完成後，再選擇「已完成清理與校正（六項規則）」查詢或下載。"}</p>{batchSelection ? (
+ {section==="data"&&<><section className="panel query-panel"><div className="panel-title flex flex-wrap items-center justify-between gap-3"><div><span><Search size={18}/> 查詢條件</span><small className="ml-2">時間以所選時區 ({tz}) 計算</small></div><div className="flex flex-wrap items-center gap-2"><DataFieldGuideLink isEnglish={isEn}/>{!admin&&<Button type="button" variant="outline" size="sm" className="h-8 gap-1 text-teal-700 border-teal-300 hover:bg-teal-50" onClick={()=>{setRequestType("lab");setRequestAslungId("");setRequestLabId("");setRequestReason("");setModal("requestGrant")}}><KeyRound size={14}/>{isEn ? "Request Data Access" : "申請資料授權"}{grantRequests.filter(r=>r.status==="PENDING").length>0&&<span className="ml-1 px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">{grantRequests.filter(r=>r.status==="PENDING").length}</span>}</Button>}</div></div><form onSubmit={e=>{e.preventDefault();handleExecuteQuery();}} className="query-form"><div><Label>ASLUNG ID</Label><p className="mb-1 text-xs text-slate-500">{isEn ? `${new Set(downloadDevices.map(d=>d.id)).size} devices / ${downloadDevices.length} tracking segments` : `${new Set(downloadDevices.map(d=>d.id)).size} 台設備／${downloadDevices.length} 個追蹤區段`}</p><DeviceMultiSelect options={deviceDownloadOptions} value={selectedDeviceIds} onValueChange={selectDownloadDevices} disabled={busy} isEnglish={isEn}/></div><div><Label htmlFor="start">開始時間</Label><Input id="start" type="datetime-local" required value={start} onChange={e=>setStart(e.target.value)}/></div><div><Label htmlFor="end">結束時間</Label><Input id="end" type="datetime-local" required value={end} onChange={e=>setEnd(e.target.value)}/></div><div><Label htmlFor="data-calibration">{isEn?"Calibration":"資料校正"}</Label><select id="data-calibration" className="h-11 w-full rounded-md border bg-white px-3 text-sm" disabled={busy} value={calibrationMode} onChange={e=>{setCalibrationMode(e.target.value as DataMode);setPage(null);setQueried(null);setQueryFeedback(null);}}>{availableDataModes.map(mode=><option key={mode.id} value={mode.id}>{isEn?mode.en:mode.zh}</option>)}</select></div><Button key={batchSelection ? "batch-submit" : "single-submit"} disabled={busy||!id||(batchSelection&&!canExportData(state?.me))} type="submit" className="h-11"><Search size={16}/>{busy?"處理中…":batchSelection?"打包下載 CSV (ZIP)":"查詢資料"}</Button></form>{!batchSelection&&queryFeedback&&<div role={queryFeedback.kind==="error"?"alert":"status"} aria-live={queryFeedback.kind==="error"?"assertive":"polite"} className={cn("mt-4 rounded-lg border px-4 py-3 text-sm leading-6 whitespace-pre-wrap break-words",queryFeedback.kind==="error"?"border-red-200 bg-red-50 text-red-900":"border-teal-200 bg-teal-50 text-teal-900")}><p className="font-semibold">{queryFeedback.kind==="error"?(isEn?"Query failed":"查詢未完成"):queryFeedback.kind==="loading"?(isEn?"Querying…":"查詢中…"):(isEn?"Query complete":"查詢完成")}</p><p>{queryFeedback.message}</p></div>}<p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">{isEn?"Automatic scheduling covers the last three completed days. For older historical data that has not been calibrated, ask an administrator to manually create a job for the required period under Archived data management → Manual backfill / recalculate. Once complete, select Completed cleaning + calibration to query or download the results.":"自動排程僅處理最近三個完整日。較早且尚未校正的歷史資料，請由管理員至「封存資料管理 → 手動補封存／重新計算」，建立指定期間的工作；完成後，再選擇「已完成清理與校正（六項規則）」查詢或下載。"}</p>{batchSelection ? (
   <div className="permission-note bg-teal-50/70 border border-teal-200 text-teal-900 p-3 rounded-lg text-xs space-y-1 mt-3">
     <div className="flex items-center gap-1.5 font-bold">
       <FolderDown size={15} className="text-teal-700" />
@@ -1066,11 +900,12 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
     ) : null}
   </div>
 ) : null}</section>
+  {canExportData(state?.me)&&<AslungExportJobs jobs={exportJobs} error={exportJobsError} en={isEn} formatTime={localTime}/>}
   <section className="panel results">{calibrationMode==="archived"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Reads original archived measurements from verified local files, without querying source MySQL or recalculating values. Missing periods are reported; overlapping revisions use the latest completed version. Query and download pin the same versions.":"讀取本機已封存的原始量測，不連線來源 MySQL、不重新計算數值。缺少期間會明確提示，重疊版本只採最新完成版本；查詢與下載固定使用同一份版本。"}</p>}{calibrationMode==="processed"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Read completed background results directly. *_final contains the six-rule result; raw values, quality flags and job IDs are retained. Missing periods are reported; no raw-value fallback. Query and download use the same pinned result versions.":"直接讀取背景已完成的結果；*_final 為六項規則後的最終值，保留原始值、清理原因與工作版本。區間未完成會列出缺漏，不以原始值補齊；查詢與下載使用同一份結果版本。"}</p>}<div className="results-heading"><div><h2>量測資料 <span>{page?.data.length??0} 筆／本頁</span></h2><p>{queried?queried.id+" · "+localTime(queried.start)+" ～ "+localTime(queried.end):"查詢後顯示所選期間的量測紀錄"}</p></div><div className="flex gap-2">
-  <Button key={batchSelection ? "batch-csv" : "single-csv"} variant="outline" disabled={!canExportData(state?.me)||busy||batchRunning||(!batchSelection&&(!page||!queried))} onClick={()=>handleExecuteDownload("csvzip")}>
+  <Button key={batchSelection ? "batch-csv" : "single-csv"} variant="outline" disabled={!canExportData(state?.me)||busy||(!batchSelection&&(!page||!queried))} onClick={()=>handleExecuteDownload("csvzip")}>
     <Download size={15}/>{batchSelection ? "批次 CSV ZIP" : "CSV ZIP"}
   </Button>
-  <Button key={batchSelection ? "batch-json" : "single-json"} variant="outline" disabled={!canExportData(state?.me)||busy||batchRunning||(!batchSelection&&(!page||!queried))} onClick={()=>handleExecuteDownload("jsonzip")}>
+  <Button key={batchSelection ? "batch-json" : "single-json"} variant="outline" disabled={!canExportData(state?.me)||busy||(!batchSelection&&(!page||!queried))} onClick={()=>handleExecuteDownload("jsonzip")}>
     <FileJson size={15}/>{batchSelection ? "批次 JSON ZIP" : "JSON ZIP"}
   </Button>
 </div></div>
@@ -1103,6 +938,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
  {section==="nas-backup"&&admin&&<NasBackupView api={request} isEnglish={isEn} formatTime={localTime}/>}
  {section==="homepage"&&admin&&<HomepageSettings api={request} isEnglish={isEn} formatTime={localTime}/>}
  {section==="waf"&&admin&&<WafEventsView api={request} isEnglish={isEn} formatTime={localTime}/> }
+ {section==="disposable-email-records"&&admin&&<DisposableEmailRecordsView api={request} isEnglish={isEn} formatTime={localTime}/>}
  {section==="activity"&&admin&&<ActivityView api={request} isEnglish={isEn} formatTime={localTime}/>}
  {section==="members"&&admin&&<><RegistrationReviews members={members} mailConfigured={!!alertSettings?.smtp_host&&!!alertSettings?.smtp_from} onMailSettings={()=>setModal("alertSettings")} busy={busy} isEnglish={isEn} onReview={(email,decision,note)=>mutate({action:"memberReview",email,decision,note})} onGrant={email=>{setGrantEmail(email);setGrantType("lab");setGrantLab("");setGrantDevice("");setGrantId(null);setModal("grant");}}/><section className="panel"><div className="list-heading"><h2>會員帳號 <span className="count">{members.length}</span></h2><div className="flex gap-2">{selectedMembers.size > 0 && <Button variant="destructive" onClick={()=>{setConfirmation({action:"memberDeleteBulk",emails:Array.from(selectedMembers),title:`刪除所選 ${selectedMembers.size} 位會員？`,description:`將一併刪除所選 ${selectedMembers.size} 位會員的帳號資料、登入憑證與設備授權紀錄，且無法復原。確認刪除？`});}}><Trash2 size={16} className="mr-1"/>大量刪除 ({selectedMembers.size})</Button>}<Button onClick={()=>{setEditMember(null);setModal("member")}}><Plus size={16}/>新增會員</Button></div></div><Table><TableHeader><TableRow><TableHead className="w-12 text-center font-semibold">序號</TableHead><TableHead className="w-10"><input type="checkbox" checked={members.filter(m=>m.email!==state?.me.email).length>0 && selectedMembers.size===members.filter(m=>m.email!==state?.me.email).length} onChange={e=>{if(e.target.checked) setSelectedMembers(new Set(members.filter(m=>m.email!==state?.me.email).map(m=>m.email))); else setSelectedMembers(new Set());}} /></TableHead><TableHead>會員姓名</TableHead><TableHead>帳號 (暱稱)</TableHead><TableHead>Email</TableHead><TableHead>角色</TableHead><TableHead>狀態</TableHead><TableHead>{isEn?"Alert emails":"告警收信"}</TableHead><TableHead>登入次數</TableHead><TableHead>最後登入時間</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{members.map((m,idx)=>{const isMe=m.email===state?.me.email; return <TableRow key={m.email}><TableCell className="text-center font-mono text-xs text-slate-500">{idx+1}</TableCell><TableCell><input type="checkbox" disabled={isMe} checked={selectedMembers.has(m.email)} onChange={e=>{const s=new Set(selectedMembers); if(e.target.checked) s.add(m.email); else s.delete(m.email); setSelectedMembers(s);}} /></TableCell><TableCell className="font-semibold">{m.name}{isMe&&<span className="ml-1 text-[11px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-normal">您</span>}</TableCell><TableCell className="font-medium">{m.nickname || <span className="text-slate-400">-</span>}</TableCell><TableCell>{m.email.endsWith("@local.aslung")?<span className="text-slate-400">無</span>:m.email}</TableCell><TableCell>{roleLabel(m.role,isEn)}</TableCell><TableCell><span className={m.active?"status ok":"status pending"}>{m.registration_status==="pending_email"?"待驗證 Email":m.registration_status==="pending_review"?"待審核":m.registration_status==="rejected"?"未通過":m.active?"已開通":"已停用"}</span></TableCell><TableCell><label className="inline-flex items-center gap-2 whitespace-nowrap text-xs"><input type="checkbox" aria-label={`${m.email} ${isEn?"alert emails":"告警收信"}`} disabled={busy} checked={m.alert_email_enabled!==0} onChange={e=>void mutate({action:"alertEmailPreference",email:m.email,enabled:e.target.checked})}/>{m.alert_email_enabled!==0?(isEn?"Enabled":"接收"):(isEn?"Disabled":"不接收")}</label></TableCell><TableCell className="font-mono text-sm">{m.login_count || 0} 次</TableCell><TableCell className="text-xs text-slate-500">{m.last_login_at ? localTime(m.last_login_at) : <span className="text-slate-400">從未登入</span>}</TableCell><TableCell><div className="flex gap-2 items-center"><Button variant="ghost" size="icon-xs" title="編輯" onClick={()=>{setEditMember(m); setModal("member")}}><Pencil size={15}/></Button>{(!m.registration_status||m.registration_status==="approved")&&<Button size="sm" variant="outline" onClick={()=>setLinkMember(m)}>{isEn?"Maintainer links":"維護身分關聯"}</Button>}{!isMe && (!m.registration_status||m.registration_status==="approved") && <Button variant="outline" size="sm" onClick={()=>setAccessMember(m)}>{isEn?"Role and access":"角色與權限"}</Button>}{m.role!=="admin"&&(!m.registration_status||m.registration_status==="approved")&&<Button variant="outline" size="sm" onClick={()=>setConfirmation({action:"memberStatus",email:m.email,active:!m.active,title:m.active?"停用會員？":"恢復會員？",description:m.active?"此會員將無法查詢或下載資料，既有授權仍保留。":"此會員可重新使用已指派的設備授權。"})}>{m.active?"停用":"恢復"}</Button>}{!isMe && <Button variant="ghost" size="icon-xs" title="刪除會員" className="text-red-500 hover:text-red-600 hover:bg-red-50 ml-1" onClick={()=>setConfirmation({action:"memberDelete",email:m.email,title:`刪除會員「${m.name}」？`,description:`確定要刪除會員「${m.name}」(${m.nickname||m.email})？此操作將一併移除該會員的所有設備資料授權與登入紀錄，且無法復原。確認刪除？`})}><Trash2 size={15}/></Button>}</div></TableCell></TableRow>;})}</TableBody></Table><p className="panel-footnote">管理員建立帳號後，請自行將帳號暱稱與初始密碼交給會員；此操作不會寄送邀請信。會員可於登入後變更密碼及補填合作資料。自行註冊的申請請由上方清單審核。</p></section></>}
   {section==="locations"&&admin&&(()=>{const filteredLocations=locations.filter(l=>(l.aslung_id+" "+l.lab_id+" "+(l.maintainer||"")).toLowerCase().includes(search.toLowerCase()));return <section className="panel"><div className="list-heading"><div className="flex items-center gap-4"><h2>設備追蹤 <span className="count">{locations.length}</span></h2><Input className="w-64 h-9 bg-white" placeholder="搜尋 ID、地點或負責人..." value={search} onChange={e=>setSearch(e.target.value)} /></div><div className="flex gap-2"><input id="loc-csv-upload" type="file" accept=".csv,.tsv,.txt" className="hidden" onChange={handleLocationCsvUpload} />{selectedLocations.size > 0 && <Button variant="destructive" onClick={()=>{setConfirmation({action:"locationDeleteBulk",ids:Array.from(selectedLocations),title:`刪除所選 ${selectedLocations.size} 筆追蹤紀錄？`,description:`將一併刪除所選 ${selectedLocations.size} 筆設備擺放位置歷史紀錄，且無法復原。確認刪除？`})}}><Trash2 size={16} className="mr-1"/>大量刪除 ({selectedLocations.size})</Button>}<Button variant="secondary" onClick={()=>setModal("locationSync")}><CloudDownload size={16} className="mr-1"/>同步 Google 試算表</Button><Button variant="outline" onClick={()=>setModal("locationImport")}><FileSpreadsheet size={16} className="mr-1"/>貼上 / 匯入試算表</Button><Button onClick={()=>{setEditLocation(null);setModal("location")}}><Plus size={16}/>新增紀錄</Button></div></div>{!filteredLocations.length?<Blank title={search?"沒有符合的追蹤紀錄":"尚無位置追蹤紀錄"} description={search?"請嘗試其他關鍵字。":"新增第一筆設備擺放位置。"} icon={MapPin}/>:<Table><TableHeader><TableRow><TableHead className="w-12 text-center font-semibold">序號</TableHead><TableHead><input type="checkbox" checked={selectedLocations.size === filteredLocations.length && filteredLocations.length > 0} onChange={e => { if(e.target.checked) setSelectedLocations(new Set(filteredLocations.map(l=>l.id))); else setSelectedLocations(new Set()); }} /></TableHead><TableHead>Lab ID (地點)</TableHead><TableHead>ASLUNG ID</TableHead><TableHead>負責人 / 維護者</TableHead><TableHead>開始時間</TableHead><TableHead>結束時間</TableHead><TableHead>狀態</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{filteredLocations.map((l,idx)=><TableRow key={l.id}><TableCell className="text-center font-mono text-xs text-slate-500">{idx+1}</TableCell><TableCell><input type="checkbox" checked={selectedLocations.has(l.id)} onChange={e => { const s = new Set(selectedLocations); if(e.target.checked) s.add(l.id); else s.delete(l.id); setSelectedLocations(s); }} /></TableCell><TableCell className="font-semibold">{l.lab_id}</TableCell><TableCell className="mono">{l.aslung_id}</TableCell><TableCell>{(()=>{const m=maintainers.find(x=>x.name===l.maintainer);if(!l.maintainer)return <span className="text-slate-400">—</span>;if(!m)return <span className="font-medium text-slate-700"><MaintainerName name={l.maintainer}/></span>;return <div className="flex items-center gap-1.5"><span className="font-semibold text-slate-800"><MaintainerName name={m.name}/></span>{m.email&&<a href={`mailto:${m.email}`} title={`寄信給 ${m.name} (${m.email})`} className="text-teal-600 hover:text-teal-800 transition-colors inline-flex items-center"><Mail size={13}/></a>}</div>;})()}</TableCell><TableCell>{localTime(l.start_time)}</TableCell><TableCell>{l.end_time?localTime(l.end_time):"—"}</TableCell><TableCell><span className={l.active?"status ok":"status pending"}>{l.active?"使用中":"已移出"}</span></TableCell><TableCell><div className="flex gap-2"><Button size="sm" variant="outline" onClick={()=>{setEditLocation(l); setModal("location")}}>編輯</Button><Button size="sm" variant="outline" onClick={()=>{setConfirmation({action:"locationDelete",id:l.id,title:"刪除此紀錄？",description:"確認後將無法復原。"})}}>刪除</Button></div></TableCell></TableRow>)}</TableBody></Table>}</section>})()}
@@ -2061,79 +1897,5 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
     </DialogContent>
   </Dialog>
 
-  {/* Batch Download Progress Modal */}
-  <Dialog open={batchModalOpen} onOpenChange={v => { if (!batchRunning) setBatchModalOpen(v); }}>
-    <DialogContent className="bg-white sm:max-w-lg max-h-[85vh] overflow-hidden flex flex-col">
-      <DialogHeader>
-        <DialogTitle className="flex items-center gap-2">
-          <FolderDown size={20} className="text-teal-600" />
-          批次打包下載所選設備
-        </DialogTitle>
-        <DialogDescription className="text-xs">
-          共 {devices.length} 台設備 · 查詢區間：{start} ～ {end}
-        </DialogDescription>
-      </DialogHeader>
-
-      <div className="space-y-4 py-2 flex-1 overflow-y-auto">
-        <div className="space-y-1.5">
-          <div className="flex justify-between text-xs text-slate-600 font-medium">
-            <span>{batchRunning ? "正在逐台擷取數據並打包中..." : "批次處理完成"}</span>
-            <span className="font-mono font-bold">{batchProgress}%</span>
-          </div>
-          <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
-            <div
-              className="bg-teal-600 h-2.5 rounded-full transition-all duration-300"
-              style={{ width: `${batchProgress}%` }}
-            />
-          </div>
-        </div>
-
-        <div className="border rounded-lg max-h-56 overflow-y-auto divide-y bg-slate-50 text-xs">
-          {batchLogs.map((log) => (
-            <div key={log.id} className="p-2.5 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="font-mono font-bold text-slate-800">{log.id}</span>
-                {log.validRange && <span className="text-[10px] text-slate-500 font-mono">({log.validRange})</span>}
-              </div>
-              <div>
-                {log.status === "waiting" && <span className="text-slate-400">等待中</span>}
-                {log.status === "fetching" && <span className="text-teal-600 font-medium flex items-center gap-1"><RefreshCw size={12} className="animate-spin" />下載中...</span>}
-                {log.status === "success" && <span className="text-emerald-700 font-semibold flex items-center gap-1"><CheckCircle2 size={13} /> {log.count} 筆</span>}
-                {log.status === "skipped" && <span className="text-slate-400 text-[11px]">{log.message || "略過"}</span>}
-                {log.status === "error" && <span className="text-red-600 font-medium">{log.message || "錯誤"}</span>}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <DialogFooter className="border-t pt-3 flex justify-between items-center sm:justify-between">
-        <span className="text-[11px] text-slate-400">每台設備獨立存為一個檔案並封裝成 ZIP</span>
-        <div className="flex gap-2">
-          {batchBlobUrl && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                const a = document.createElement("a");
-                a.href = batchBlobUrl;
-                a.download = batchZipFilename || "ASLUNG_Export.zip";
-                a.click();
-              }}
-            >
-              <Download size={14} className="mr-1" /> 再次下載 ZIP
-            </Button>
-          )}
-          <Button
-            size="sm"
-            disabled={batchRunning}
-            onClick={() => setBatchModalOpen(false)}
-          >
-            {batchRunning ? "處理中…" : "關閉"}
-          </Button>
-        </div>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>
 </WorkspaceSidebarProvider></MaintainerNamesProvider>;
 }

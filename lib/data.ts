@@ -1,5 +1,6 @@
 import { AppError } from "./server";
 import mysql from "mysql2/promise";
+import {MYSQL_RAW_PROJECTION} from "./aslung-fields.mjs";
 
 import {mysqlConfigured,sharedMysqlPool} from './mysql-options.mjs';
 
@@ -27,19 +28,7 @@ export async function fetchPage(id: string, start: string, end: string, cursor: 
   }
 
   let sql = `
-    SELECT
-      rawdata.*,
-      id,
-      uid AS aslung_id,
-      time,
-      ch1 AS PM1_G3, ch2 AS \`PM2.5_G3\`, ch3 AS PM10_G3,
-      ch4 AS temperature, ch5 AS rh, ch6 AS co2, ch7 AS battery,
-      ch8 AS acc_x, ch9 AS acc_y, ch10 AS acc_z,
-      ch11 AS gps, ch12 AS gps_speed, ch13 AS gps_direction, ch14 AS gps_height,
-      ch21 AS air_pressure, ch22 AS noise1, ch23 AS noise2, ch24 AS noise3,
-      ch29 AS PM1_GSA, ch30 AS \`PM2.5_GSA\`, ch31 AS PM10_GSA,
-      ch32 AS \`Num_0.3_GSA\`, ch33 AS \`Num_0.5_GSA\`, ch34 AS \`Num_1.0_GSA\`,
-      ch35 AS \`Num_2.5_GSA\`, ch36 AS \`Num_5.0_GSA\`, ch37 AS \`Num_10_GSA\`
+    SELECT ${MYSQL_RAW_PROJECTION}
     FROM rawdata
     WHERE uid = ?
       AND time >= ?

@@ -52,7 +52,7 @@ test('real API authorization enforces segment/device identity and downloads ever
     await assert.rejects(server.authorizedDataRanges(member,'AL-0609',start,end,'2'),e=>e.status===403);
     await server.permitted(member,'AL-0609','2026-01-02T12:00:00Z','2026-01-02T13:00:00Z');
     const calls=[];
-    const route=loadTs('../app/api/data/route.ts',{
+    const route=loadTs('../lib/aslung-data-response.ts',{
       '@/lib/download-segments.mjs':segments,
       '@/lib/activity-server':activityAuditMock,'@/lib/http-security.mjs':activityHttpSecurity,'node:stream':activityNodeStream,'@/lib/server':{...server,identity:async()=>member},
       '@/lib/permissions.mjs':permissions,'@/lib/data-mode-server':dataModeServerFixture(server),

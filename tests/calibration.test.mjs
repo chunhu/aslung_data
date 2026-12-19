@@ -231,7 +231,7 @@ test('data API pins calibration versions across downloads and pagination, while 
   const server={identity:async()=>({role}),AppError,required:v=>v,instant:v=>new Date(v).toISOString(),
       permitted:async()=>{if(denied)throw new AppError(403,'denied');},authorizedDataRanges:async()=>[{start:'2024-01-01T00:00:00.000Z',end:'2024-01-02T00:00:00.000Z'}],
       fail:e=>Response.json({error:e.message},{status:e.status||500})};
-  const api=load('../app/api/data/route.ts',{
+  const api=load('../lib/aslung-data-response.ts',{
     '@/lib/download-segments.mjs':{fetchRangesPage:async(ranges,cursor,limit,fetch)=>fetch(ranges[0].start,ranges[0].end,cursor,limit)},
     '@/lib/calibration.mjs':c,'@/lib/store.mjs':{getConnection:()=>d},
     '@/lib/csv-zip.mjs':zipExports,

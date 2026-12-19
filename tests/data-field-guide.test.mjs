@@ -6,11 +6,11 @@ import * as jsx from 'react/jsx-runtime';
 import {renderToStaticMarkup} from 'react-dom/server';
 import ts from 'typescript';
 import {fieldGuideHtml,writeFieldGuides} from '../scripts/generate-data-field-guide.mjs';
+import {MYSQL_CHANNEL_ALIASES} from '../lib/aslung-fields.mjs';
 
 test('both offline guides match their source and contain every raw alias and scientific quality flag',async()=>{
   await writeFieldGuides({check:true});
-  const raw=readFileSync(new URL('../lib/processing-raw.mjs',import.meta.url),'utf8').split('export function processingPool')[0];
-  const aliases=[...raw.matchAll(/AS\s+(?:`([^`]+)`|([A-Za-z0-9_.]+))/g)].map(m=>m[1]||m[2]);
+  const aliases=Object.values(MYSQL_CHANNEL_ALIASES);
   const scientific=readFileSync(new URL('../lib/measurement-processing.mjs',import.meta.url),'utf8');
   const flags=[...scientific.matchAll(/flag\([^\n;]+/g)].flatMap(match=>[...match[0].matchAll(/'([A-Z_]+)'/g)].map(m=>m[1]));
   assert.ok(flags.includes('GHOST_PEAK'));assert.ok(aliases.includes('battery'));
@@ -18,7 +18,10 @@ test('both offline guides match their source and contain every raw alias and sci
     const html=fieldGuideHtml(lang);
     for(const code of [...aliases,...flags,'_processing_job_id','_processing_up_limit','_background_status','_quality','INSUFFICIENT_CONTEXT','INVALID_RESULT','six-rules-2','all-fields-1'])assert.ok(html.includes(code),`${lang}: ${code}`);
     assert.match(html,new RegExp(`href="./ASLUNG_Data_Fields_${lang}.html" download=`));
-    assert.match(html,/window.print\(\)/);assert.match(html,/@media print/);
+    assert.match(html,/data-print-document/);assert.match(html,/@media print/);
+    assert.match(html,/ch1<\/code><\/td><td><code>PM1_G3/);
+    assert.match(html,/ch2<\/code><\/td><td><code>PM2\.5_G3/);
+    assert.match(html,/YYYY\/MM\/DD HH:MM:SS/);assert.match(html,/datetime \(UTC\+0\)/);
     assert.ok(!/\b(?:src|href)="https?:/.test(html),'offline guide must not depend on external assets');
   }
 });

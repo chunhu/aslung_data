@@ -31,6 +31,8 @@
 
 Ubuntu 部署會安裝每日更新排程。伺服器管理員可從 Ubuntu 執行以下指令查狀態，或為確定誤擋的網域新增、移除例外。理由與修改時間會保存在本機。允許例外只適用於指定的完整網域。
 
+系統管理員可在「網站管理 → 拋棄式信箱紀錄」查看名單更新結果及攔截發生的階段。明細從新版啟用後開始累積，保留 90 天。攔截明細只保存時間、階段及名單版本。
+
 ~~~bash
 compose=(sudo docker compose --env-file .env.ubuntu -f compose.yaml -f compose.ubuntu.yaml)
 "${compose[@]}" exec -T app node scripts/disposable-email.mjs status

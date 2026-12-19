@@ -1,10 +1,11 @@
+import {MYSQL_FIELD_MAPPINGS,EXPORT_TIMESTAMP_FORMAT} from '../lib/aslung-fields.mjs';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 
 // One source for the online page and the downloadable, self-contained HTML.
 const raw=[
-  ['timestamp','量測時間；匯出為 UTC ISO 8601，結尾 Z 代表 UTC。畫面依所選時區顯示。','Measurement time exported as UTC ISO 8601; Z indicates UTC. The app displays the selected timezone.'],
+  ['timestamp','量測時間；網站背景下載顯示 UTC（UTC+0）。查詢 API 使用 ISO 8601，畫面依所選時區顯示。','Measurement time in UTC (UTC+0) for background downloads. The query API uses ISO 8601. The app displays the selected timezone.'],
   ['id','原始量測記錄編號，用於追查與分頁，不是設備編號。','Original measurement record ID used for traceability and pagination; not the device ID.'],
   ['aslung_id / uid','設備編號；aslung_id 是原始 uid 的易讀欄位名稱。','Device ID. aslung_id is the readable alias of the original uid.'],
   ['PM1_G3 / PM2.5_G3 / PM10_G3','G3 感測器的三個原始 PM 通道，分別對應 ch1／ch2／ch3。','Three raw G3 PM channels, corresponding to ch1 / ch2 / ch3.'],
@@ -85,7 +86,11 @@ export function fieldGuideHtml(language){
   ['原始值＋即時計算係數 / both','只套用係數，新增 *_calibrated、*_calibration_status、版本與記錄 ID；支援原始數值及十進位數字字串，原始內容保留。不執行六項清理規則，不產生 *_final；此模式保留負校正結果。','Applies coefficients only; adds *_calibrated, *_calibration_status and coefficient IDs. Accepts numbers and decimal numeric strings while preserving raw input. Does not apply the six cleaning rules or produce *_final. Negative calibrated results are retained in this mode.'],
   ['已完成清理與校正 / processed','讀取背景已完成的六項規則成果，含原始值、*_clean、*_calibrated、*_final 與品質資訊。未完成期間會列出缺漏，不用原始值補齊。','Reads completed background six-rule results, including raw, *_clean, *_calibrated, *_final and quality fields. Missing periods are reported rather than filled with raw values.'],
 ])}</section>
-<section id="raw"><h2>${t('2. 原始量測欄位','2. Raw measurement fields')}</h2><p>${t('除明確說明的處理欄位外，各欄位沿用設備原始單位與格式；勿僅由欄名推定電壓、速度、濃度或座標的單位與編碼。','Unless specified as a processing field, values retain the device units and format. Do not infer voltage, speed, concentration or coordinate units/encoding solely from a column name.')}</p>${table(raw)}</section>
+<section id="raw"><h2>${t('2. 原始量測欄位','2. Raw measurement fields')}</h2><p>${t('除明確說明的處理欄位外，各欄位沿用設備原始單位與格式；勿僅由欄名推定電壓、速度、濃度或座標的單位與編碼。','Unless specified as a processing field, values retain the device units and format. Do not infer voltage, speed, concentration or coordinate units/encoding solely from a column name.')}</p>${table(raw)}
+<h3>${t('MySQL 與下載欄位對照','MySQL to export mapping')}</h3>
+<p>${t('下載 ZIP 內的 field_mapping.csv 只列這次輸出的已知對應。id 是量測記錄編號，uid 才是設備編號。','The ZIP includes field_mapping.csv with known mappings present in this export. id identifies a measurement record and uid identifies a device.')}</p>
+<div class="table-wrap"><table><thead><tr><th>MySQL</th><th>${t('下載欄位','Export field')}</th><th>${t('格式','Format')}</th></tr></thead>
+<tbody>${MYSQL_FIELD_MAPPINGS.map(({mysql,output,format})=>`<tr><td><code>${escape(mysql)}</code></td><td><code>${escape(output)}</code></td><td>${escape(format)}</td></tr>`).join('')}</tbody></table></div></section>
 <section id="stages"><h2>${t('3. 清理、校正與最終值','3. Cleaned, calibrated and final values')}</h2><p>${t('下列 * 代表完整 PM 通道名稱，例如 PM1_G3、PM2.5_G3 或 PM10_GSA。G3 與 GSA 分開處理；沒有適用係數的通道仍可有清理值，但沒有校正值或最終值。','Here * represents a full PM channel name, such as PM1_G3, PM2.5_G3 or PM10_GSA. G3 and GSA are processed separately. A channel without an applicable coefficient may have a cleaned value but no calibrated or final value.')}</p>${table(stages)}
 <h3>${t('閱讀範例','Reading example')}</h3><pre>PM1_G3 = 12
 PM1_G3_clean = 12
@@ -95,7 +100,7 @@ PM1_G3_final = 15</pre><p>${t('假設同組 PM2.5 校正值為 15，且其他排
 <section id="rules"><h2>${t('5. 六項處理規則','5. Six processing rules')}</h2><ol>${rules.map(rule=>`<li>${escape(rule[en?1:0])}</li>`).join('')}</ol><p>${t('清理以排除衍生欄位數值表示，不刪除原始量測列。PM125 與 UNMAPPED 通道只供係數查詢，不套用到上述 PM 計算；Factor_* 欄位不參與計算。','Cleaning excludes derived values without deleting original measurement rows. PM125 and UNMAPPED coefficient channels are lookup-only. Factor_* columns are not used in calculation.')}</p></section>
 <section id="flags"><h2>${t('6. 完整六項規則的品質旗標','6. Six-rule quality flags')}</h2>${table(flags)}<h3>${t('單純係數模式的 *_calibration_status','Coefficient-only *_calibration_status')}</h3>${table(coefficientFlags)}</section>
 <section id="downloads"><h2>${t('7. 時間、檔名與歷史成果','7. Time, filenames and historical results')}</h2><ul>
-<li>${t('匯出 timestamp 使用 UTC。例如 2026-09-30T16:00:00.000Z，臺灣時間為 2026/10/01 00:00:00。查詢表單依畫面選定時區輸入。','Exported timestamps use UTC. For example, 2026-09-30T16:00:00.000Z is 2026-10-01 00:00:00 in Taiwan. Enter query times in the timezone selected in the app.')}</li>
+<li>${t(`網站背景下載的 timestamp 使用 UTC+0，以 ${EXPORT_TIMESTAMP_FORMAT} 顯示。例如 2026/09/30 16:00:00 對應臺灣時間 2026/10/01 00:00:00。查詢與既有下載 API 保留 UTC ISO 8601 格式。`,`Background downloads use UTC+0 timestamps formatted as ${EXPORT_TIMESTAMP_FORMAT}. For example, 2026/09/30 16:00:00 is 2026/10/01 00:00:00 in Taiwan. The query and direct download APIs retain UTC ISO 8601.`)}</li>
 <li>${t('背景每日工作採 [開始,結束)，不含結束時刻；資料查詢包含結束時間。查詢終點若剛好為次日零時，也會涵蓋該時刻，可能需要次日的成果。','Daily jobs use [start,end), excluding the end instant; data queries include the end instant. A query ending exactly at next-day midnight also includes that instant and may require the next day’s result.')}</li>
 <li>${t('下載檔名依臺灣日期，例如 AL-1143_20261001.zip；跨日為 AL-1143_20261001_20261031.zip。ZIP 內有 CSV 或 JSON，UTF-8 CSV 含 BOM，可用支援 UTF-8 的試算表工具開啟。','Download names use Taiwan dates, such as AL-1143_20261001.zip or AL-1143_20261001_20261031.zip. ZIP contains CSV or JSON; CSV uses UTF-8 with BOM.')}</li>
 <li>${t('一台設備的所選期間可合併成一份資料檔；批量下載放在同一個 ZIP，不需要逐日下載。同設備多個授權區段以 segment-編號區別。','A selected period for one device can be merged into one data file. Batch downloads share one ZIP; daily downloads are not required. Multiple authorized segments for the same device retain segment IDs to avoid filename collisions.')}</li>

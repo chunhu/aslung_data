@@ -212,7 +212,7 @@ test('measurement API applies only private factors, pins export versions and sti
     class AppError extends Error{constructor(status,message){super(message);this.status=status;}}
     const server={identity:async()=>actor,required:v=>v,instant:v=>new Date(v).toISOString(),AppError,
         permitted:async()=>{if(denied)throw new AppError(403,'No data access');},authorizedDataRanges:async()=>[{start:'2026-01-01T00:00:00Z',end:'2026-01-02T00:00:00Z'}],fail:e=>Response.json({error:e.message},{status:e.status||500})};
-    const api=load('../app/api/data/route.ts',{
+    const api=load('../lib/aslung-data-response.ts',{
       '@/lib/activity-server':activityAuditMock,'@/lib/http-security.mjs':activityHttpSecurity,'node:stream':activityNodeStream,'@/lib/server':server,'@/lib/data-mode-server':dataModeServerFixture(server),
       '@/lib/store.mjs':{getConnection:()=>d},'@/lib/personal-calibration.mjs':p,'@/lib/calibration.mjs':c,'@/lib/permissions.mjs':permissions,
       '@/lib/csv-zip.mjs':zip,'@/lib/export-name.mjs':exportNames,'@/lib/download-segments.mjs':{},

@@ -7,6 +7,7 @@ import {
   disposableEmailDirectory, getDisposableEmailPolicy, makeBlocklistSnapshot,
   MAX_BLOCKLIST_BYTES, normalizeEmailDomain, readPolicyFile, validateAllowlist,
 } from '../lib/disposable-email.mjs';
+import {recordDisposableEmailUpdate} from '../lib/disposable-email-records.mjs';
 
 const REPO = 'disposable-email-domains/disposable-email-domains';
 const REF = `https://api.github.com/repos/${REPO}/git/ref/heads/main`;
@@ -39,24 +40,44 @@ async function withPolicyLock(directory, operation) {
   }
 }
 
+class DownloadError extends Error {
+  constructor(reason, message) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
 async function downloadText(url, maxBytes, fetcher) {
-  const response = await fetcher(url, {
-    redirect: 'error',
-    signal: AbortSignal.timeout(30_000),
-    headers: {'User-Agent': 'ASLUNG-disposable-email-update'},
-  });
-  if (!response.ok || !response.body || Number(response.headers.get('Content-Length')) > maxBytes) {
-    await response.body?.cancel();
-    throw new Error('GitHub response was unsuccessful or exceeded the size limit');
+  try {
+    const response = await fetcher(url, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(30_000),
+      headers: {'User-Agent': 'ASLUNG-disposable-email-update'},
+    });
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      throw new DownloadError('github-http', 'GitHub response was unsuccessful');
+    }
+    if (Number(response.headers.get('Content-Length')) > maxBytes) {
+      await response.body.cancel();
+      throw new DownloadError('github-size', 'GitHub response exceeded the size limit');
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.byteLength;
+      if (size > maxBytes) throw new DownloadError('github-size', 'GitHub response exceeded the size limit');
+      chunks.push(chunk);
+    }
+    try {
+      return new TextDecoder('utf-8', {fatal: true}).decode(Buffer.concat(chunks));
+    } catch {
+      throw new DownloadError('github-encoding', 'GitHub response is not valid UTF-8');
+    }
+  } catch (error) {
+    if (error instanceof DownloadError) throw error;
+    throw new DownloadError('github-connection', 'GitHub connection failed: ' + error.message);
   }
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of response.body) {
-    size += chunk.byteLength;
-    if (size > maxBytes) throw new Error('GitHub response exceeded the size limit');
-    chunks.push(chunk);
-  }
-  return new TextDecoder('utf-8', {fatal: true}).decode(Buffer.concat(chunks));
 }
 
 function plainSnapshot({lookup, ...snapshot}) {
@@ -81,42 +102,67 @@ function statusOf(directory, now = Date.now()) {
 }
 
 export async function updateDisposableEmailBlocklist({directory = disposableEmailDirectory(), fetcher = fetch} = {}) {
-  return withPolicyLock(directory, async () => {
-    const policy = getDisposableEmailPolicy(directory);
-    const previous = policy.snapshot;
-    const checkedAt = new Date().toISOString();
+  let stage = 'lock';
+  let candidate = null;
+  let unchanged = false;
+  try {
+    const status = await withPolicyLock(directory, async () => {
+      const policy = getDisposableEmailPolicy(directory);
+      const previous = policy.snapshot;
+      const checkedAt = new Date().toISOString();
 
-    try {
-      const ref = JSON.parse(await downloadText(REF, 16 * 1024, fetcher));
-      const commit = ref.object?.sha;
-      if (ref.object?.type !== 'commit' || typeof commit !== 'string' || !/^[a-f0-9]{40}$/.test(commit))
-        throw new Error('GitHub returned an invalid upstream commit');
+      try {
+        stage = 'invalid-ref';
+        const ref = JSON.parse(await downloadText(REF, 16 * 1024, fetcher));
+        const commit = ref?.object?.sha;
+        if (ref?.object?.type !== 'commit' || typeof commit !== 'string' || !/^[a-f0-9]{40}$/.test(commit))
+          throw new Error('GitHub returned an invalid upstream commit');
+        candidate = commit;
 
-      let next;
-      if (policy.source === 'active' && previous.commit === commit) {
-        next = {...plainSnapshot(previous), checkedAt};
-      } else {
-        const url = `https://raw.githubusercontent.com/${REPO}/${commit}/disposable_email_blocklist.conf`;
-        next = makeBlocklistSnapshot(await downloadText(url, MAX_BLOCKLIST_BYTES, fetcher), commit, checkedAt);
-        if (previous) {
-          const nextDomains = new Set(next.domains);
-          const removed = previous.domains.filter(domain => !nextDomains.has(domain)).length;
-          const added = next.domains.filter(domain => !previous.lookup.has(domain)).length;
-          if (added + removed > previous.domains.length * 0.20)
-            throw new Error('Blocklist changed by more than 20%; review it before publishing a new seed');
+        let next;
+        unchanged = policy.source === 'active' && previous?.commit === commit;
+        if (unchanged) {
+          next = {...plainSnapshot(previous), checkedAt};
+        } else {
+          stage = 'invalid-list';
+          const url = `https://raw.githubusercontent.com/${REPO}/${commit}/disposable_email_blocklist.conf`;
+          next = makeBlocklistSnapshot(await downloadText(url, MAX_BLOCKLIST_BYTES, fetcher), commit, checkedAt);
+          if (previous) {
+            const nextDomains = new Set(next.domains);
+            const removed = previous.domains.filter(domain => !nextDomains.has(domain)).length;
+            const added = next.domains.filter(domain => !previous.lookup.has(domain)).length;
+            if (added + removed > previous.domains.length * 0.20) {
+              stage = 'large-change';
+              throw new Error('Blocklist changed by more than 20%; review it before publishing a new seed');
+            }
+          }
         }
-      }
 
-      if (previous && previous.sha256 !== next.sha256)
-        writeJson(directory, 'previous.json', plainSnapshot(previous));
-      writeJson(directory, 'snapshot.json', next);
-      writeJson(directory, 'update-status.json', {ok: true, attemptedAt: checkedAt});
-      return statusOf(directory);
-    } catch (error) {
-      writeJson(directory, 'update-status.json', {ok: false, attemptedAt: checkedAt, message: error.message});
-      throw error;
-    }
-  });
+        stage = 'storage';
+        if (previous && previous.sha256 !== next.sha256)
+          writeJson(directory, 'previous.json', plainSnapshot(previous));
+        writeJson(directory, 'snapshot.json', next);
+        writeJson(directory, 'update-status.json', {ok: true, attemptedAt: checkedAt});
+        return statusOf(directory);
+      } catch (error) {
+        writeJson(directory, 'update-status.json', {ok: false, attemptedAt: checkedAt, message: error.message});
+        throw error;
+      }
+    });
+    recordDisposableEmailUpdate(directory, {
+      createdAt: new Date().toISOString(), success: true, reason: unchanged ? 'unchanged' : 'published',
+      commit: status.commit, candidate,
+    });
+    return status;
+  } catch (error) {
+    const reason = error instanceof DownloadError ? error.reason :
+      stage === 'lock' ? (error.errcode === 5 ? 'busy' : 'storage') : stage;
+    recordDisposableEmailUpdate(directory, {
+      createdAt: new Date().toISOString(), success: false, reason,
+      commit: getDisposableEmailPolicy(directory).snapshot?.commit, candidate,
+    });
+    throw error;
+  }
 }
 
 async function setAllowlistEntry(directory, command, rawDomain, reason) {

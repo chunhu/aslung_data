@@ -237,14 +237,14 @@ test('server bundles initialize only one background timer',()=>{
 
 test('startup hook starts scheduling without a browser and skips build workers',async()=>{
   const runtime=process.env.NEXT_RUNTIME,phase=process.env.NEXT_PHASE;
-  let starts=0;
-  const hook=loadTs('../instrumentation.ts',{'./lib/alerts':{initAlertCron(){starts++;}},'./lib/calibration-cron':{initCalibrationCron(){}},'./lib/personal-cron':{initPersonalCron(){}},'./lib/fleet-sync-cron':{initFleetSyncCron(){}}});
+  let starts=0,exportsStarted=0;
+  const hook=loadTs('../instrumentation.ts',{'./lib/alerts':{initAlertCron(){starts++;}},'./lib/calibration-cron':{initCalibrationCron(){}},'./lib/personal-cron':{initPersonalCron(){}},'./lib/fleet-sync-cron':{initFleetSyncCron(){}},'./lib/aslung-export-jobs':{initAslungExportWorker(){exportsStarted++;}}});
   try {
     process.env.NEXT_RUNTIME='nodejs';
     process.env.NEXT_PHASE='phase-production-build';
-    await hook.register();assert.equal(starts,0);
+    await hook.register();assert.equal(starts,0);assert.equal(exportsStarted,0);
     process.env.NEXT_PHASE='phase-production-server';
-    await hook.register();assert.equal(starts,1);
+    await hook.register();assert.equal(starts,1);assert.equal(exportsStarted,1);
   }finally{
     if(runtime===undefined)delete process.env.NEXT_RUNTIME;else process.env.NEXT_RUNTIME=runtime;
     if(phase===undefined)delete process.env.NEXT_PHASE;else process.env.NEXT_PHASE=phase;
