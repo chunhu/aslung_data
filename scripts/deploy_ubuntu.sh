@@ -157,6 +157,11 @@ mode=$("${compose[@]}" config --format json |
 status=$(sudo docker inspect --format '{{.State.Status}}' "$worker")
 [[ $status == running ]] || fail "Garmin worker 狀態為 $status，請查看校正 worker 日誌。"
 
+if sudo docker exec "$app" test -f /app/scripts/disposable-email.mjs; then
+    project=$(sudo docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$app")
+    bash scripts/install_disposable_email_timer.sh "$project"
+fi
+
 printf '驗證通過：HTTPS、WAF On、Garmin worker 運行。\n網站：https://%s/login\n' "$site"
 printf '全新資料庫可執行下列指令建立首位管理員：\n'
 printf 'sudo docker compose --env-file .env.ubuntu -f compose.yaml -f compose.ubuntu.yaml exec app node scripts/create-admin.mjs\n'

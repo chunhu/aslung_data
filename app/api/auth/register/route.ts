@@ -5,6 +5,7 @@ import {registrationMailer} from '@/lib/registration-mail';
 import {writeGuard,AppError,fail} from '@/lib/server';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
+const verification={prepare:()=>registrationMailer().verify};
 export async function POST(request:Request) {
   try {
     writeGuard(request);
@@ -19,8 +20,8 @@ export async function POST(request:Request) {
     const ip=clientIp(request)||'unknown';
     rateLimitRegistration(d,'ip:'+ip,20);
     if(input.action==='verify')verifyRegistration(d,input.token);
-    else if(input.action==='resend')await resendVerification(d,input,registrationMailer().verify);
-    else if(input.action===undefined||input.action==='register')await registerMember(d,input,registrationMailer().verify);
+    else if(input.action==='resend')await resendVerification(d,input,verification);
+    else if(input.action===undefined||input.action==='register')await registerMember(d,input,verification);
     else throw new AppError(400,'無效的操作 / Invalid action.');
     return Response.json({ok:true},{headers:{'Cache-Control':'no-store'}});
   }catch(e){return fail(e instanceof RegistrationError||e instanceof HttpSecurityError ? new AppError(e.status,e.message) : e);}

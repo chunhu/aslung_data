@@ -22,3 +22,18 @@
 版本 14 新增 `member_profiles`、`email_verifications`、`registration_attempts`；啟動時自動升級，不改變既有帳號狀態與資料授權。合作資料及驗證紀錄會隨會員 Email 更新或刪除。
 
 註冊、重新寄送及驗證均有限流；測試使用隔離資料庫與攔截郵件，避免寄出真實郵件。
+
+## 拋棄式信箱政策
+
+自助註冊會檢查 GitHub 開源網域黑名單。命中時，在建立會員與寄出驗證信之前提示改用可長期收信的 Email。重寄、兌換驗證連結和核准申請時都會重新檢查。重寄回覆沿用相同訊息，避免暴露帳號是否存在。既有已啟用會員的登入與密碼重設照常使用。
+
+網站讀取與 SQLite 同層的 `disposable-email/`，也可用 `DISPOSABLE_EMAIL_DIR` 指定獨立目錄。首次啟動使用隨程式附上的快照。更新失敗時沿用有效快照。來源為 [disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains)，初始快照記載上游 commit，授權文字保存在 `lib/disposable-email-data/LICENSE.txt`。
+
+Ubuntu 部署會安裝每日更新排程。伺服器管理員可從 Ubuntu 執行以下指令查狀態，或為確定誤擋的網域新增、移除例外。理由與修改時間會保存在本機。允許例外只適用於指定的完整網域。
+
+~~~bash
+compose=(sudo docker compose --env-file .env.ubuntu -f compose.yaml -f compose.ubuntu.yaml)
+"${compose[@]}" exec -T app node scripts/disposable-email.mjs status
+"${compose[@]}" exec -T app node scripts/disposable-email.mjs allow institution.example.org '確認為長期使用的機構信箱'
+"${compose[@]}" exec -T app node scripts/disposable-email.mjs remove institution.example.org '已解除例外'
+~~~

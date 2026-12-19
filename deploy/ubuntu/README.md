@@ -129,3 +129,19 @@ sudo journalctl -u aslung-ubuntu-backup.service -n 10 --no-pager
 - 執行 `"${compose[@]}" exec -T app node scripts/backup.mjs` 產生 SQLite 備份和配對的 Garmin 金鑰備份（若已有金鑰）。完整還原還需要資料目錄內的附件與校正成果，以及相對應的部署設定。若要取得同一時間點的完整檔案副本，應在本機服務停止寫入後備份資料目錄。保護包含資料、金鑰與 `.env.ubuntu` 的備份。
 - 搬入既有資料時，在第一次啟動前還原 SQLite 和配對的 `garmin-encryption.key`，保留 `1001:1001` 擁有者及金鑰的 `0600` 權限。先在測試環境驗證外部同步、排程及通知設定，再啟用正式執行。
 - 此設定固定新資料使用本機儲存。舊 S3 校正成果與 HOBO 封存須獨立遷移，舊的索引仍可能引用 S3。ASLUNG 歷史批次和定期封存在現有版本仍依賴 S3，需另行開發本機支援。
+
+### 拋棄式信箱黑名單更新
+
+部署會替目前的 Compose 專案啟用 `aslung-disposable-email@<專案名稱>.timer`，在每天臺灣時間 03:17 從 GitHub 查詢上游版本。更新程式在網站容器內執行，將通過驗證的快照寫入 `/app/data/disposable-email/`。容器須可連線至 `api.github.com` 和 `raw.githubusercontent.com`。
+
+部署時也會先嘗試更新一次。GitHub 連線失敗、資料格式不合或網域變動量超過目前的 20% 時，保留有效快照，服務會記錄錯誤。在超過 72 小時未成功檢查時，狀態指令回報過期，更新失敗時也會將過期訊息寫入日誌。若上游確實有大幅變動，先審核差異，再由新版部署提供新的初始快照。已存在的舊快照需先移至備份位置，讓新版採用新版初始快照。
+
+以下命令以預設 Compose 專案 `aslung-ubuntu` 為例：
+
+~~~bash
+systemctl list-timers aslung-disposable-email@aslung-ubuntu.timer
+sudo systemctl start aslung-disposable-email@aslung-ubuntu.service
+sudo journalctl -u aslung-disposable-email@aslung-ubuntu.service -n 30 --no-pager
+~~~
+
+名單狀態和手動例外操作請見 [註冊與 Email 驗證](../../REGISTRATION.md#拋棄式信箱政策)。

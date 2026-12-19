@@ -1,0 +1,9 @@
+[Unit]
+Description=Check GitHub for ASLUNG disposable email domain updates for %i
+
+[Timer]
+OnCalendar=*-*-* 03:17:00 Asia/Taipei
+Persistent=true
+
+[Install]
+WantedBy=timers.target

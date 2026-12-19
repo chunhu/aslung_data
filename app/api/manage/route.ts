@@ -334,7 +334,7 @@ export async function GET(request:Request){try{
 
 async function handlePOST(r: Request){try{
  writeGuard(r);const me=await identity(r);const isAdmin=me.role==="admin";const p=await limitedJson(r,16*1024*1024) as Record<string,unknown>;if(!p||typeof p!=="object"||Array.isArray(p))throw new AppError(400,"請提供正確的表單資料。");
- setActivityAction(r,p.action,p.email??p.device_id??p.id??'');
+ setActivityAction(r,p.action,p.action==="memberReview"?"":p.email??p.device_id??p.id??'');
  const requireAdmin=()=>{if(!isAdmin)throw new AppError(403,"權限不足。")};
   if(me.role==='basic'&&p.action!=='profileUpdate')throw new AppError(403,'一般會員不可操作設備、資料或 API 授權設定。');
   if(p.action==="alertEmailPreference"){
@@ -347,6 +347,7 @@ async function handlePOST(r: Request){try{
   }else if(p.action==="memberReview"){
     requireAdmin();const email=required(p.email,254).toLowerCase();
     reviewRegistration(getConnection(),email,String(p.decision),me.email,String(p.note||""));
+    setActivityAction(r,p.action,email);
     let notice="";
     try{await registrationMailer().review(email,p.decision==="approve");}
     catch{notice="審核結果已儲存，但通知信未寄出；請檢查 SMTP 設定 / Review saved, but the notification email could not be sent. Check SMTP settings.";}

@@ -6,7 +6,7 @@ const config:NextConfig={
  experimental:{cpus:1,webpackMemoryOptimizations:true},
  // The standalone image also runs the unbundled calibration worker.
  // Keep database/S3 dependencies available to native Node.js worker imports.
- serverExternalPackages:["mysql2","@aws-sdk/client-s3","nodemailer"],
+ serverExternalPackages:["mysql2","@aws-sdk/client-s3","nodemailer","tldts"],
  // Full website manuals are private route assets, never public static files.
  outputFileTracingIncludes:{"/docs/*":["./docs/ASLUNG_Website_User_Manual_*"]},
  async headers(){return [
