@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {mkdir,mkdtemp,rm} from 'node:fs/promises';
 import {resolve,join,sep} from 'node:path';
 import {createHistoricalBatch,advanceHistoricalBatch,controlHistoricalBatch,historicalBatchStatus,historicalMonths} from '../lib/historical-batches.mjs';
-import {ensureProcessingSchema,enqueueProcessing,claimProcessing,runProcessing} from '../lib/processing-jobs.mjs';
+import {ensureProcessingSchema,enqueueProcessing,claimProcessing,runProcessing,readProcessingResult,resultPath} from '../lib/processing-jobs.mjs';
 import {uploadNextProcessingResult} from '../lib/processing-storage.mjs';
 import {previewCleanup} from '../lib/processing-cleanup.mjs';
 import {ensureCalibrationSchema} from '../lib/calibration.mjs';
@@ -34,7 +34,7 @@ test('large requests exceed 5000 units without creating daily jobs; request repl
   assert.equal(create(d,p).id,batch.id);assert.throws(()=>create(d,{...p,to:'2025-11-30'}),e=>e.status===409);
   advance(d,20);let b=status(d,batch.id);assert.equal(b.current.generated,20);assert.equal(b.current.skipped,10);assert.equal(b.current.planned,10);
   for(let n=0;n<10;n++)advance(d,20);b=status(d,batch.id);assert.ok(b.current.planned<=20);assert.ok(b.months.slice(1).every(m=>m.generated===0));
-  assert.throws(()=>createHistoricalBatch(d,input,actor,{mode:'local'}),e=>e.status===409);
+  assert.throws(()=>createHistoricalBatch(d,input,actor,{mode:'invalid'}),e=>e.status===409);
  }finally{d.close();}
 });
 test('the next month waits for every S3 verification; progress counts verified rows and completed months',()=>{
@@ -47,6 +47,39 @@ test('the next month waits for every S3 verification; progress counts verified r
   assert.equal(status(d,b.id).current.label,'2025-02');verify(d,second,{rows:7});advance(d);
   const done=status(d,b.id);assert.equal(done.status,'COMPLETED');assert.equal(done.verified,2);assert.equal(done.completed_months,2);assert.equal(done.raw_rows,10);
  }finally{d.close();}
+});
+test('local historical batches advance after daily files are stored and never queue uploads',async()=>{
+ await mkdir(base,{recursive:true});const root=await mkdtemp(join(base,'local-')),d=fixture();
+ const previous=process.env.CALIBRATION_STORAGE;
+ process.env.CALIBRATION_STORAGE='local';
+ const configuration={mode:'local'},next=()=>advanceHistoricalBatch(d,{configuration,root});
+ try{
+  const batch=createHistoricalBatch(d,input,actor,configuration);
+  assert.equal(status(d,batch.id).storage,'local');
+  for(let index=0;index<2;index++){
+   assert.equal(next().generated,1);
+   const job=claimProcessing(d);
+   const row={timestamp:job.start,aslung_id:job.device,PM1_G3:index+1};
+   await runProcessing(d,job,[row],root);
+   const rows=[];for await(const sample of readProcessingResult(job,root))rows.push(sample);
+   assert.deepEqual(rows,[row]);
+   next();
+   assert.equal(status(d,batch.id).completed_months,index+1);
+   if(index===0)await rm(resultPath(root,job.id));
+  }
+  const done=status(d,batch.id);
+  assert.equal(done.status,'COMPLETED');assert.equal(done.verified,2);assert.equal(done.raw_rows,2);
+  assert.equal(d.prepare('SELECT COUNT(*) n FROM processing_uploads').get().n,0);
+  const replacement=createHistoricalBatch(d,{...input,to:input.from},actor,configuration);
+  next();
+  const job=d.prepare('SELECT job_id FROM historical_batch_jobs WHERE batch_id=?').get(replacement.id);
+  assert.equal(d.prepare('SELECT status FROM processing_jobs WHERE id=?').get(job.job_id).status,'QUEUED');
+  assert.equal(advance(d).status,'FAILED');
+  assert.match(status(d,replacement.id).error,/恢復本機設定/);
+ }finally{
+  d.close();if(previous===undefined)delete process.env.CALIBRATION_STORAGE;else process.env.CALIBRATION_STORAGE=previous;
+  await rm(root,{recursive:true,force:true});
+ }
 });
 test('pause blocks new claims and uploads; resume and retry continue the same month without duplicate jobs',async()=>{
  const d=fixture();try{

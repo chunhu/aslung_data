@@ -24,10 +24,10 @@ test('cleanup previews send selected IDs and inclusive date filters; all preview
  // Close and independently preview all raw archives.
  find(f.render(props),n=>n.type==='button'&&n.props.children==='預覽全部清除（本類型）').props.onClick();await settle();assert.deepEqual(calls[1].filters,{device:'',devices:[],from:'',to:'',status:'',kind:'raw'});
 });
-test('history import sends multiple devices with the selected content kind and does not enable S3 itself',async()=>{
- const f=load('ProcessingHistoryImport.tsx'),calls=[],props={devices:['AL-1','AL-2'],isEnglish:false,s3:true,onChange:()=>{},api:async(url,init)=>{calls.push(JSON.parse(init.body));return {created:2,reused:0,raw_jobs:2,processed_jobs:0,skipped:0,skipped_examples:[]};}};
+test('local history import displays a form and submits the selected devices and content kind',async()=>{
+ const f=load('ProcessingHistoryImport.tsx'),calls=[],props={devices:['AL-1','AL-2'],isEnglish:false,storageMode:"local",onChange:()=>{},api:async(url,init)=>{calls.push(JSON.parse(init.body));return {created:2,reused:0,raw_jobs:2,processed_jobs:0,skipped:0,skipped_examples:[]};}};
  let tree=f.render(props);find(tree,n=>n.type===f.Selector).props.onChange(['AL-1','AL-2']);
  f.states[1]='2025-01-01';f.states[2]='2025-01-02';f.states[3]='raw';tree=f.render(props);
  find(tree,n=>n.type==='button'&&n.props.children==='建立歷史封存工作').props.onClick();await settle();assert.deepEqual(calls[0].devices,['AL-1','AL-2']);assert.equal(calls[0].kind,'raw');assert.equal(calls[0].action,'historical');
- const disabled=load('ProcessingHistoryImport.tsx');assert.equal(find(disabled.render({...props,s3:false}),n=>n.type==='button'&&n.props.children==='建立歷史封存工作').props.disabled,true);
+ const disabled=load('ProcessingHistoryImport.tsx');assert.equal(find(disabled.render({...props,storageMode:undefined}),n=>n.type==='button'&&n.props.children==='建立歷史封存工作').props.disabled,true);
 });
