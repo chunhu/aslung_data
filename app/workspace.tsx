@@ -795,8 +795,11 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
    setStart(restoredCalibration.current.start);
    setEnd(restoredCalibration.current.end);
    setCalibrationMode('processed');
+   document.getElementById('data-query-results')?.scrollIntoView({behavior:'smooth',block:'start'});
    void query({id:target.id,segment_id:target.segment??undefined,start:target.start,end:target.end,
-     calibration:'processed',calibration_snapshot:target.snapshot}).catch(()=>{});
+     calibration:'processed',calibration_snapshot:target.snapshot}).then(()=>{
+       document.getElementById('data-query-results')?.scrollIntoView({behavior:'smooth',block:'start'});
+     }).catch(()=>{});
  }
  const labels: Record<string, string> = {
   "feature-access":isEn?"Feature access":"功能存取設定","access-denied":isEn?"No available features":"尚無可用功能",
@@ -960,7 +963,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
   </div>
 ) : null}</section>
   {canSeeBackgroundJobs&&<AslungExportJobs jobs={exportJobs} error={exportJobsError} en={isEn} formatTime={localTime} busy={busy} onOpenCalibration={openCalibration}/>}
-  <section className="panel results">{calibrationMode==="raw"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Reads completed local archives first and queries MySQL for periods without an archive.":"優先讀取本機已完成的原始封存。只有未封存的時段才從本機 MySQL 讀取。"}</p>}{calibrationMode==="processed"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Read completed background results directly. *_final contains the six-rule result; raw values, quality flags and job IDs are retained. In local mode, missing periods with coefficients are calculated and archived in the background. Query and download use the same pinned result versions.":"直接讀取背景已完成的結果；*_final 為六項規則後的最終值，保留原始值、清理原因與工作版本。本機模式下，缺少的區間會在背景補算並封存；查詢與下載使用同一份結果版本。"}</p>}<div className="results-heading"><div><h2>量測資料 <span>{page?.data.length??0} 筆／本頁</span></h2><p>{queried?queried.id+" · "+localTime(queried.start)+" ～ "+localTime(queried.end):"查詢後顯示所選期間的量測紀錄"}</p></div><div className="flex gap-2">
+  <section id="data-query-results" className="panel results">{calibrationMode==="raw"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Reads completed local archives first and queries MySQL for periods without an archive.":"優先讀取本機已完成的原始封存。只有未封存的時段才從本機 MySQL 讀取。"}</p>}{calibrationMode==="processed"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Read completed background results directly. *_final contains the six-rule result; raw values, quality flags and job IDs are retained. In local mode, missing periods with coefficients are calculated and archived in the background. Query and download use the same pinned result versions.":"直接讀取背景已完成的結果；*_final 為六項規則後的最終值，保留原始值、清理原因與工作版本。本機模式下，缺少的區間會在背景補算並封存；查詢與下載使用同一份結果版本。"}</p>}<div className="results-heading"><div><h2>量測資料 <span>{page?.data.length??0} 筆／本頁</span></h2><p>{queried?queried.id+" · "+localTime(queried.start)+" ～ "+localTime(queried.end):"查詢後顯示所選期間的量測紀錄"}</p></div><div className="flex gap-2">
   <Button key={batchSelection ? "batch-csv" : "single-csv"} variant="outline" disabled={!canExportData(state?.me)||busy||(!batchSelection&&(!page||!queried))} onClick={()=>handleExecuteDownload("csvzip")}>
     <Download size={15}/>{batchSelection ? "批次 CSV ZIP" : "CSV ZIP"}
   </Button>
