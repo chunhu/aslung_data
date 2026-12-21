@@ -10,7 +10,7 @@
 Authorization: Bearer YOUR_TOKEN
 ```
 
-正式 Base URL 應使用機構已完成 DNS 與 HTTPS 的網站網址，例如 `https://api.lunglab.rcec.sinica.edu.tw`；此例不保證網域當下已完成設定。本機例為 `http://127.0.0.1:3105`，依實際開發埠調整。
+正式 Base URL 應使用機構已完成 DNS 與 HTTPS 的網站網址，例如 `https://data.lunglab.rcec.sinica.edu.tw`；此例不保證網域當下已完成設定。本機例為 `http://127.0.0.1:3105`，依實際開發埠調整。
 
 ## 二 端點與權限
 

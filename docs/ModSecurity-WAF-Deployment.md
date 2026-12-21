@@ -105,7 +105,7 @@ bash -o pipefail -c 'bash scripts/test-waf.sh 2>&1 | tee "$HOME/waf-isolated-dia
 ```bash
 sudo docker compose --profile calibration ps app waf calibration-worker
 bash scripts/verify-waf.sh
-curl -sS -D - -o /dev/null https://api.lunglab.rcec.sinica.edu.tw/api/health
+curl -sS -D - -o /dev/null https://data.lunglab.rcec.sinica.edu.tw/api/health
 sudo docker compose logs --no-color --tail=100 waf
 ```
 
@@ -242,7 +242,7 @@ bash scripts/verify-waf.sh
 ```bash
 curl -sS --max-time 30 -D - -o /dev/null --get \
   --data-urlencode 'waf_probe=<script>alert(1)</script>' \
-  https://api.lunglab.rcec.sinica.edu.tw/api/health
+  https://data.lunglab.rcec.sinica.edu.tw/api/health
 ```
 
 以 X-ASLUNG-WAF-Request-ID 查後台，來源判定應為可信代理，來源 IP 應與主機 Nginx 核實的該次連線出口一致，代理 IP 則維持內部 peer。再重送同一測試，加上訪客偽造欄位：
@@ -251,7 +251,7 @@ curl -sS --max-time 30 -D - -o /dev/null --get \
 curl -sS --max-time 30 -D - -o /dev/null --get \
   -H 'X-Forwarded-For: 203.0.113.222' \
   --data-urlencode 'waf_probe=<script>alert(1)</script>' \
-  https://api.lunglab.rcec.sinica.edu.tw/api/health
+  https://data.lunglab.rcec.sinica.edu.tw/api/health
 ```
 
 外層 Nginx 必須覆寫該值；後台來源應仍為真正連線出口，不應變成 203.0.113.222。若不符，先修正外層 Nginx，再啟用可信 peer。不要用此範例 IP 封鎖真實使用者。

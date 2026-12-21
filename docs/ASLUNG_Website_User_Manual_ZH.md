@@ -6,7 +6,7 @@
 
 ## 一 網站連線與基本操作
 
-正式環境請使用機構已完成 DNS 與 TLS 設定的 HTTPS 網址。預定網域為 `https://api.lunglab.rcec.sinica.edu.tw`；網域是否可用應由網管確認。不要將 `127.0.0.1:3105` 提供給其他電腦作為 EC2 網址，因為它指向各台電腦自己。
+正式環境請使用機構已完成 DNS 與 TLS 設定的 HTTPS 網址。預定網域為 `https://data.lunglab.rcec.sinica.edu.tw`；網域是否可用應由網管確認。不要將 `127.0.0.1:3105` 提供給其他電腦作為 EC2 網址，因為它指向各台電腦自己。
 
 開啟 EC2 公用 IP 若出現 Welcome to nginx，表示已到達 Nginx，但該 IP 尚未路由至此應用。請由管理員設定反向代理或使用已核准的 SSH 通道；不要將 Docker 3000 埠直接公開。EC2 停止後再啟動可能改變未綁定 Elastic IP 的公用 IP，文件不把歷史 IP 視為永久連線位址。
 

@@ -15,8 +15,8 @@ Nonce HTML／RSC 必須保持 private/no-store，CDN、Nginx 與其他代理不�
 這是程式變更，沒有新增資料庫結構或遷移。必須重新 build 並部署 app，單純重啟舊映像不會生效；沿用專案原有部署與備份流程。部署後在外部網路檢查首頁與登入頁：
 
 ```sh
-curl -sS -D - -o /dev/null https://api.lunglab.rcec.sinica.edu.tw/
-curl -sS -D - -o /dev/null https://api.lunglab.rcec.sinica.edu.tw/login
+curl -sS -D - -o /dev/null https://data.lunglab.rcec.sinica.edu.tw/
+curl -sS -D - -o /dev/null https://data.lunglab.rcec.sinica.edu.tw/login
 ```
 
 確認實際回應有 script-src、nonce、strict-dynamic，正式環境沒有 script unsafe-inline/unsafe-eval；兩次獨立請求的 nonce 不同。檢查瀏覽器 Console 的 CSP 訊息、登入、切換頁面、中英文文章編輯／圖片、檔案下載及說明文件 iframe／列印。若 Nginx/ALB/CDN 另外設定 CSP，應移除衝突覆寫，不能以寬鬆第二份 CSP 修補；多份 CSP 會同時限制執行。

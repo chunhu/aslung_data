@@ -6,7 +6,7 @@ This manual covers access, permissions, measurement queries, calibration, device
 
 ## 1 Connecting and navigating
 
-Use the HTTPS address for which your institution has completed DNS and TLS configuration. The intended domain is `https://api.lunglab.rcec.sinica.edu.tw`; ask the network administrator to confirm readiness. An address such as `127.0.0.1:3105` refers to the computer opening it and is not a public EC2 address.
+Use the HTTPS address for which your institution has completed DNS and TLS configuration. The intended domain is `https://data.lunglab.rcec.sinica.edu.tw`; ask the network administrator to confirm readiness. An address such as `127.0.0.1:3105` refers to the computer opening it and is not a public EC2 address.
 
 A Welcome to nginx page at the EC2 public IP means the request reached Nginx but was not routed to this application. An administrator must configure the reverse proxy or provide an approved SSH tunnel. Do not expose Docker port 3000 directly. A stop/start can change an automatically assigned public IP, so an old screenshot is not evidence of the current address.
 

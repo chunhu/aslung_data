@@ -10,7 +10,7 @@ Log in, open Data integration, and generate a token under My API access tokens. 
 Authorization: Bearer YOUR_TOKEN
 ```
 
-Use the institution's configured HTTPS base URL, for example `https://api.lunglab.rcec.sinica.edu.tw`. The example does not establish current DNS readiness. A local example is `http://127.0.0.1:3105`; use your actual development port.
+Use the institution's configured HTTPS base URL, for example `https://data.lunglab.rcec.sinica.edu.tw`. The example does not establish current DNS readiness. A local example is `http://127.0.0.1:3105`; use your actual development port.
 
 ## 2 Endpoint and permissions
 
