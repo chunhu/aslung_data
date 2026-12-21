@@ -16,14 +16,14 @@ type DocItem = {
   enBody: string;
 };
 
-function renderInline(text: string) {
+function renderInline(text: string): React.ReactNode {
   const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
   return parts.map((part, idx) => {
     if (part.startsWith("`") && part.endsWith("`")) {
       return <code key={idx} className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-teal-900">{part.slice(1, -1)}</code>;
     }
     if (part.startsWith("**") && part.endsWith("**")) {
-      return <strong key={idx} className="font-semibold text-slate-900">{part.slice(2, -2)}</strong>;
+      return <strong key={idx} className="font-semibold text-slate-900">{renderInline(part.slice(2, -2))}</strong>;
     }
     return <span key={idx}>{part}</span>;
   });
