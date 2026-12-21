@@ -12,6 +12,7 @@ import * as c from '../lib/calibration.mjs';
 import * as permissions from '../lib/permissions.mjs';
 import * as zip from '../lib/csv-zip.mjs';
 import * as exportNames from '../lib/export-name.mjs';
+import * as timezoneFormat from '../lib/timezone-format.mjs';
 import JSZip from 'jszip';
 const admin={email:'admin@test',role:'admin'},one={email:'one@test',role:'member'},two={email:'two@test',role:'member'};
 const csv=(device='AL-1',a=2)=>`aslung_id,PM,slope1,intercept1,Start_date\n${device},PM1,${a},1,2025/1/1`;
@@ -215,7 +216,7 @@ test('measurement API applies only private factors, pins export versions and sti
     const api=load('../lib/aslung-data-response.ts',{
       '@/lib/activity-server':activityAuditMock,'@/lib/http-security.mjs':activityHttpSecurity,'node:stream':activityNodeStream,'@/lib/server':server,'@/lib/data-mode-server':dataModeServerFixture(server),
       '@/lib/store.mjs':{getConnection:()=>d},'@/lib/personal-calibration.mjs':p,'@/lib/calibration.mjs':c,'@/lib/permissions.mjs':permissions,
-      '@/lib/csv-zip.mjs':zip,'@/lib/export-name.mjs':exportNames,'@/lib/download-segments.mjs':{},
+      '@/lib/csv-zip.mjs':zip,'@/lib/export-name.mjs':exportNames,'@/lib/download-segments.mjs':{},'@/lib/timezone-format.mjs':timezoneFormat,
       '@/lib/data':{fetchPage:async()=>({data:[{aslung_id:'AL-1',timestamp:'2026-01-01T01:00:00Z',PM1_G3:3}],has_more:false,next_cursor:null})}});
     const request=extra=>api.GET(new Request('http://test/api/data?'+new URLSearchParams({aslung_id:'AL-1',start:'2026-01-01T00:00:00Z',end:'2026-01-02T00:00:00Z',calibration:'personal',...extra})));
     const first=await (await request({})).json();assert.equal(first.data[0].PM1_G3_calibrated,7);assert.equal(first.data[0]._calibration_scope,'personal');
