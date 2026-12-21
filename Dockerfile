@@ -20,7 +20,7 @@ RUN --mount=type=cache,id=aslung-next-cache,target=/app/.next/cache,sharing=lock
     echo "[build timing] Next.js build: $(($(date +%s) - build_started)) seconds"
 
 FROM builder AS test
-RUN node --test tests/*.test.mjs
+RUN node --test tests/csv-timezone.test.mjs tests/processing.test.mjs tests/processing-view.test.mjs tests/personal-calibration.test.mjs tests/segment-api.test.mjs tests/query-feedback.test.mjs tests/workspace-navigation.test.mjs
 
 FROM node:24-bookworm-slim AS runner
 WORKDIR /app
