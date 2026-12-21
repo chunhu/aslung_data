@@ -4,6 +4,7 @@ import {fetchRangesPage} from "@/lib/download-segments.mjs";
 import {identity,required,instant,authorizedDataRanges,permitted,AppError} from "@/lib/server";
 import {fetchPage} from "@/lib/data";
 import {exportName} from '@/lib/export-name.mjs';
+import {validateTimeZone,formatTimestampInTimeZone} from '@/lib/timezone-format.mjs';
 
 type Range = {start:string;end:string};
 type ExportOptions = {
@@ -94,6 +95,10 @@ export async function serveAslungData(url:URL,m:any,options:ExportOptions={}):Pr
   if(options.authorizeOnly)return new Response(null,{status:204});
 
   const format = url.searchParams.get("format") || "json";
+  const localTz = validateTimeZone(url.searchParams.get("local_tz"));
+  const withTz = (row: Record<string, unknown>) => localTz !== 'UTC'
+    ? {timestamp: row.timestamp, timestamp_local: formatTimestampInTimeZone(row.timestamp, localTz), ...row}
+    : row;
   if(isDownload){
       if(!['csv','json','csvzip','jsonzip'].includes(format))throw new AppError(400,'下載僅支援 CSV ZIP 或 JSON ZIP。');
       const {csvChunks,jsonChunks,csvZipResponse,jsonZipResponse}=await import('@/lib/csv-zip.mjs');
@@ -101,7 +106,10 @@ export async function serveAslungData(url:URL,m:any,options:ExportOptions={}):Pr
           let cursor='',remaining=m.role==='admin'?50000:2000;
           while(remaining-->0){
               const result=await pageFor(cursor,5000);
-              for(const row of transform(result.data as Record<string,unknown>[]))yield options.mapRow?options.mapRow(row):row;
+              for(const row of transform(result.data as Record<string,unknown>[])){
+                  const enriched=withTz(row);
+                  yield options.mapRow?options.mapRow(enriched):enriched;
+              }
               if(!result.has_more)return;
               if(!result.next_cursor||result.next_cursor===cursor)throw new AppError(502,'資料分頁未前進，請稍後重試。');
               cursor=result.next_cursor;
@@ -109,14 +117,16 @@ export async function serveAslungData(url:URL,m:any,options:ExportOptions={}):Pr
           throw new AppError(413,'資料量超過單次匯出上限，請縮短期間。');
       }
       const csv=format==='csv'||format==='csvzip';
-      const chunks=csv?csvChunks(rows(),await csvColumns?.()):jsonChunks(rows(),{aslung_id:id,segment_id:segmentId,start,end,authorized_ranges:ranges,calibration:calibrationMode,calibration_snapshot:calibrationSnapshot});
+      const baseCols=csv?await csvColumns?.():undefined;
+      const cols=csv&&baseCols&&localTz!=='UTC'?['timestamp','timestamp_local',...baseCols.filter(c=>c!=='timestamp'&&c!=='timestamp_local')]:baseCols;
+      const chunks=csv?csvChunks(rows(),cols):jsonChunks(rows(),{aslung_id:id,segment_id:segmentId,start,end,authorized_ranges:ranges,calibration:calibrationMode,calibration_snapshot:calibrationSnapshot});
       if(options.emit){await options.emit(chunks,calibrationSnapshot,ranges);return new Response(null,{status:204});}
       return csv?await csvZipResponse(chunks,exportName(id,start,end)):await jsonZipResponse(chunks,exportName(id,start,end));
   }
 
   const cursor = url.searchParams.get("cursor") || "";
   const page = await pageFor(cursor);
-  return Response.json({aslung_id:id,start,end,segment_id:segmentId,authorized_ranges:ranges,...page,data:transform(page.data),calibration:calibrationMode,calibration_snapshot:calibrationSnapshot}, {headers: {"Cache-Control": "no-store"}});
+  return Response.json({aslung_id:id,start,end,segment_id:segmentId,authorized_ranges:ranges,...page,data:transform(page.data).map(withTz),calibration:calibrationMode,calibration_snapshot:calibrationSnapshot}, {headers: {"Cache-Control": "no-store"}});
 }
 
 async function handleGET(request:Request){

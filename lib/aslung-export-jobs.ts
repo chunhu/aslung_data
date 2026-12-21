@@ -12,12 +12,13 @@ import {serveAslungData} from './aslung-data-response';
 import {csvChunks} from './csv-zip.mjs';
 import {requireDataMode} from './data-mode-server';
 import {exportName} from './export-name.mjs';
+import {validateTimeZone} from './timezone-format.mjs';
 import {AppError, instant} from './server';
 import {getConnection} from './store.mjs';
 
 type Range = {start:string;end:string};
 type Target = {id:string;segment:string|null;start:string;end:string;snapshot:string|null};
-type ExportSpec = {mode:string;format:'csvzip'|'jsonzip'|'calibration';targets:Target[]};
+type ExportSpec = {mode:string;format:'csvzip'|'jsonzip'|'calibration';targets:Target[];local_tz?:string};
 type Delivered = {target:Target;ranges:Range[];filename:string};
 type Member = {user_id:string;email:string;role:string;name?:string;allowMaintainerNameMatch?:boolean};
 type Job = {id:string;owner:string;spec:string;status:string;created:number;finished:number|null;file:string|null;manifest:string|null;lease:string;tries:number};
@@ -59,6 +60,7 @@ function queryUrl(spec:ExportSpec,target:Target){
     ...(spec.format==='calibration'?{}:{download:'1',format:spec.format}),
     ...(target.segment?{segment_id:target.segment}:{}),
     ...(target.snapshot?{calibration_snapshot:target.snapshot}:{}),
+    ...(spec.local_tz?{local_tz:spec.local_tz}:{}),
   }).toString();
   return url;
 }
@@ -79,6 +81,7 @@ export function enqueueAslungExport(member:Member,input:any){
   if(!input||!['csvzip','jsonzip'].includes(input.format)||!Array.isArray(input.targets)||!input.targets.length||input.targets.length>5000)
     throw new AppError(400,'請選擇 CSV 或 JSON 與有效的下載區段。');
   const mode=requireDataMode(member,input.mode??null,true);
+  const local_tz=validateTimeZone(input.local_tz);
   const targets:Target[]=input.targets.map((value:unknown)=>targetOf(value,member));
   const distinct=new Set(targets.map(target=>JSON.stringify([target.id,target.segment])));
   if(distinct.size!==targets.length)throw new AppError(400,'下載工作包含重複區段。');
@@ -89,7 +92,7 @@ export function enqueueAslungExport(member:Member,input:any){
       AND json_extract(spec,'$.format')<>'calibration')<3
     AND (SELECT COUNT(*) FROM aslung_export_jobs WHERE status IN ('queued','running')
       AND json_extract(spec,'$.format')<>'calibration')<100`)
-    .run(id,member.user_id,JSON.stringify({mode,format:input.format,targets}),targets.length,now,member.user_id);
+    .run(id,member.user_id,JSON.stringify({mode,format:input.format,targets,...(local_tz!=='UTC'?{local_tz}:{})}),targets.length,now,member.user_id);
   if(!result.changes)throw new AppError(429,'目前有太多下載工作，請等候現有工作完成。');
   return {id};
 }
@@ -275,6 +278,7 @@ async function generate(job:Job){
       'ASLUNG 下載報告 / Export manifest',
       `資料模式 / Data mode: ${spec.mode}`,
       `量測時間 / Measurement timestamps: UTC+0 ${EXPORT_TIMESTAMP_FORMAT}`,
+      ...(spec.local_tz?[`轉換時區 / Local timestamp column (timestamp_local): ${spec.local_tz}`]:[]),
       `量測筆數 / Rows: ${rows}`,
       ...manifest.map(entry=>`${entry.filename} · ${entry.ranges.map(range=>range.start+' ~ '+range.end).join('; ')}`),
       ...skipped.map(entry=>'略過 / Skipped: '+entry),
