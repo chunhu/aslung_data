@@ -47,7 +47,7 @@ test('HOBO cleanup requires DELETE and explains whole-day scope, S3 versions, pa
   const plan={filters:{serial:'20720755',from:'2026-10-01',to:'2026-10-01'},devices:1,days:1,local:12,archived:20,scopes:1,bytes:2048,items:[{serial:'20720755',day:'2026-10-01',local:12,archived:20}]};
   const states=['','2026-10-01','2026-10-01',{plans:[],errors:[]},plan,true,false,'','',''];
   let html=render('HoboCleanup.tsx',states,{loggers:[],onChange:()=>{}});
-  for(const text of ['臺灣時間整日清除','S3 檔案、版本與刪除標記','同步會停用','備份','輸入 DELETE 確認','20720755'])assert.ok(html.includes(text),text);
+  for(const text of ['臺灣時間整日清除','S3 每日範圍','同步會停用','備份','輸入 DELETE 確認','20720755'])assert.ok(html.includes(text),text);
   assert.match(html,/<button disabled="">確認永久清除<\/button>/);
   states[7]='DELETE';html=render('HoboCleanup.tsx',states,{loggers:[],onChange:()=>{}});
   assert.match(html,/<button>確認永久清除<\/button>/);
@@ -56,7 +56,7 @@ test('HOBO cleanup requires DELETE and explains whole-day scope, S3 versions, pa
 test('HOBO cancel button covers queued, running and failed jobs with an explicit preservation and schedule notice',()=>{
   for(const status of ['QUEUED','RUNNING','FAILED']){
     const html=render('HoboCancelSync.tsx',[true,false,''],{job:{id:'job-1',serial:'20720755',start:'2025-01-01',end:'2026-10-21',status},onChange:()=>{}});
-    for(const text of ['取消工作','確認取消工作','20720755','本機及 S3 資料會保留','停用該設備','尚未寫入的回傳資料將捨棄'])assert.ok(html.includes(text),text);
+    for(const text of ['取消工作','確認取消工作','20720755','已下載的本機資料會保留','停用該設備','尚未寫入的回傳資料將捨棄'])assert.ok(html.includes(text),text);
   }
   for(const status of ['DONE','CANCELLED'])assert.equal(render('HoboCancelSync.tsx',[false,false,''],{job:{status},onChange:()=>{}}),'');
 });

@@ -11,6 +11,7 @@ import {join} from 'node:path';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import * as permissions from '../lib/permissions.mjs';
+import * as timezoneFormat from '../lib/timezone-format.mjs';
 import {rawProcessingRows,discoverProcessingData} from '../lib/processing-raw.mjs';
 import * as globalProcessing from '../lib/global-processing.mjs';
 import {selectProcessedPieces,processedDataResponse} from '../lib/processed-query.mjs';
@@ -339,7 +340,7 @@ test('measurement API exposes completed results, paginates a pinned file and ret
   class AppError extends Error{constructor(status,message){super(message);this.status=status;}}
   const server={AppError,identity:async()=>me,fail:e=>Response.json({error:e.message},{status:e.status||500}),required:v=>v,instant:v=>new Date(v).toISOString(),authorizedDataRanges:async(m,id,start,end)=>[{start,end}],permitted:async()=>{permissionChecks++;if(!allow)throw new AppError(403,'denied');}};
   const deps={'@/lib/export-name.mjs':exportNames,'@/lib/activity-server':activityAuditMock,'@/lib/http-security.mjs':activityHttpSecurity,'node:stream':activityNodeStream,'@/lib/server':server,'@/lib/data-mode-server':dataModeServerFixture(server),'@/lib/permissions.mjs':permissions,'@/lib/download-segments.mjs':{},'@/lib/data':{fetchPage:()=>{throw new Error('must not query MySQL');}},'@/lib/processed-query.mjs':{processedDataResponse},'@/lib/store.mjs':{getConnection:()=>d},
-    '@/lib/s3-storage.mjs':{storageConfiguration:()=>({mode:'local'})},'@/lib/mysql-options.mjs':{mysqlConfigured:()=>false}};
+    '@/lib/s3-storage.mjs':{storageConfiguration:()=>({mode:'local'})},'@/lib/mysql-options.mjs':{mysqlConfigured:()=>false},'@/lib/timezone-format.mjs':timezoneFormat};
   const code=ts.transpileModule(readFileSync(new URL('../lib/aslung-data-response.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
   const module={exports:{}};new Function('require','module','exports',code)(key=>{assert.ok(key in deps,key);return deps[key];},module,module.exports);
   try{

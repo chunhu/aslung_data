@@ -10,6 +10,8 @@ import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import ts from 'typescript';
 import * as segments from '../lib/download-segments.mjs';
+import * as rawArchiveQuery from '../lib/raw-archive-query.mjs';
+import {ensureProcessingSchema} from '../lib/processing-jobs.mjs';
 import * as timezoneFormat from '../lib/timezone-format.mjs';
 import * as zipExports from '../lib/csv-zip.mjs';
 import JSZip from 'jszip';
@@ -58,6 +60,7 @@ test('real API authorization enforces segment/device identity and downloads ever
       '@/lib/activity-server':activityAuditMock,'@/lib/http-security.mjs':activityHttpSecurity,'node:stream':activityNodeStream,'@/lib/server':{...server,identity:async()=>member},
       '@/lib/permissions.mjs':permissions,'@/lib/data-mode-server':dataModeServerFixture(server),
       '@/lib/csv-zip.mjs':zipExports,'@/lib/timezone-format.mjs':timezoneFormat,
+      '@/lib/raw-archive-query.mjs':rawArchiveQuery,'@/lib/store.mjs':{getConnection:()=>{ensureProcessingSchema(sql);return sql;}},
     '@/lib/export-name.mjs':exportNames,'@/lib/data':{fetchPage:async(id,s,e)=>{
         calls.push({id,start:s,end:e});return {data:[{timestamp:s}],has_more:false,next_cursor:null};
       },toCsv:rows=>rows.map(r=>r.timestamp).join('\n')}
