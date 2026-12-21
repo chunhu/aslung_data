@@ -9,7 +9,7 @@ import {exportTimestamp, MYSQL_FIELD_MAPPINGS, EXPORT_TIMESTAMP_FORMAT} from './
 import {deliverAslungExportNotice,ensureAslungExportNotices} from './aslung-export-notices.mjs';
 import {registrationMailer} from './registration-mail';
 import {serveAslungData} from './aslung-data-response';
-import {csvChunks} from './csv-zip.mjs';
+import {attachDataFieldDocsToZip,csvChunks} from './csv-zip.mjs';
 import {requireDataMode} from './data-mode-server';
 import {exportName} from './export-name.mjs';
 import {validateTimeZone} from './timezone-format.mjs';
@@ -274,11 +274,13 @@ async function generate(job:Job){
     let mappingCsv='';
     for await(const chunk of csvChunks(Readable.from(mapping),['mysql','output','downloaded_fields','format'])) mappingCsv+=chunk;
     zip.file('field_mapping.csv',mappingCsv);
+    await attachDataFieldDocsToZip(zip);
     zip.file('download_manifest.txt',[
       'ASLUNG 下載報告 / Export manifest',
       `資料模式 / Data mode: ${spec.mode}`,
       `量測時間 / Measurement timestamps: UTC+0 ${EXPORT_TIMESTAMP_FORMAT}`,
       ...(spec.local_tz?[`轉換時區 / Local timestamp column (timestamp_local): ${spec.local_tz}`]:[]),
+      '欄位說明文件 / Field guide PDFs: ASLUNG_Data_Fields_ZH.pdf, ASLUNG_Data_Fields_EN.pdf',
       `量測筆數 / Rows: ${rows}`,
       ...manifest.map(entry=>`${entry.filename} · ${entry.ranges.map(range=>range.start+' ~ '+range.end).join('; ')}`),
       ...skipped.map(entry=>'略過 / Skipped: '+entry),
