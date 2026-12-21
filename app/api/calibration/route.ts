@@ -11,16 +11,17 @@ function failure(e:unknown){return e instanceof CalibrationError?Response.json({
 export async function GET(req:Request){try{
   const me=await identity(req);if(!canManageCalibration(me))throw new AppError(403,'只有系統管理員或校正管理員可以查詢全部設備校正參數。');
   const d=getConnection();ensureCalibrationSchema(d);const q=new URL(req.url).searchParams;
-  const device=(q.get('device')||'').trim(),source=q.get('source')||'',version=q.get('version')||'';
+  const device=(q.get('device')||'').trim(),source=q.get('source')||'',version=q.get('version')||'',recordId=(q.get('record_id')||'').trim();
   const keyword=(q.get('q')||'').trim();
-  if(keyword.length>160||device.length>80||source.length>80||version&&!/^\d+$/.test(version))throw new AppError(400,'查詢參數不正確。');
+  if(keyword.length>160||device.length>80||source.length>80||(version&&!/^\d+$/.test(version))||(recordId&&!/^\d+$/.test(recordId)))throw new AppError(400,'查詢參數不正確。');
   const offset=Number(q.get('offset')||0);if(!Number.isSafeInteger(offset)||offset<0)throw new AppError(400,'分頁不正確。');
-  const clauses=[keyword||device?'1=1':'0=1'],args:(string|number)[]=[];
+  const clauses=[keyword||device||recordId?'1=1':'0=1'],args:(string|number)[]=[];
+  if(recordId){clauses.push('r.id=?');args.push(Number(recordId));}
   if(keyword){clauses.push('(instr(lower(r.aslung_id),lower(?))>0 OR instr(lower(r.channel),lower(?))>0 OR instr(lower(s.name),lower(?))>0)');args.push(keyword,keyword,keyword);}
   if(device){clauses.push('r.aslung_id=?');args.push(device);}
   if(source){clauses.push('s.id=?');args.push(source);}
   if(version){clauses.push('r.version_id=?');args.push(Number(version));}
-  else clauses.push('r.version_id=s.current_version');
+  else if(!recordId){clauses.push('r.version_id=s.current_version');}
   const join='FROM calibration_records r JOIN calibration_versions v ON v.id=r.version_id JOIN calibration_sources s ON s.id=v.source_id WHERE '+clauses.join(' AND ');
   const records=d.prepare('SELECT r.*,s.name AS source_name,s.enabled AS source_enabled,v.created_at AS synced_at,(s.current_version=r.version_id AND s.archived=0) AS is_current '+join+' ORDER BY r.aslung_id,r.channel,r.start DESC LIMIT 200 OFFSET ?').all(...args,offset);
   const total=d.prepare('SELECT COUNT(*) AS n '+join).get(...args)?.n||0;

@@ -216,7 +216,8 @@ async function generate(job:Job){
     if(calibration)db.prepare("UPDATE aslung_export_jobs SET spec=?,progress=? WHERE id=? AND lease=? AND status='running'")
       .run(JSON.stringify(spec),calibration.progress,job.id,job.lease);
     await mkdir(working,{recursive:true,mode:0o700});
-    const zip=new JSZip(),manifest:Delivered[]=[],fields=new Set<string>(),skipped:string[]=[],names=new Set<string>();
+    const zip=new JSZip(),manifest:Delivered[]=[],fields=new Set<string>(),skipped:string[]=[],names=new Set<string>(),qualityCounts=new Map<string,number>();
+    let qualityFlaggedRows=0;
     const extension=spec.format==='csvzip'?'csv':'json';
     for(const [index,target] of spec.targets.entries()){
       persist(stage,Math.floor(94*index/spec.targets.length));
@@ -235,6 +236,19 @@ async function generate(job:Job){
             if(leaseLost)throw new Error('Export lease expired');
             rows++;
             for(const key of Object.keys(row))fields.add(key);
+            if(row._quality&&typeof row._quality==='object'&&!Array.isArray(row._quality)){
+              let rowFlagged=false;
+              for(const reasons of Object.values(row._quality)){
+                if(Array.isArray(reasons)&&reasons.length){
+                  rowFlagged=true;
+                  for(const reason of reasons){
+                    const k=String(reason);
+                    qualityCounts.set(k,(qualityCounts.get(k)||0)+1);
+                  }
+                }
+              }
+              if(rowFlagged)qualityFlaggedRows++;
+            }
             if(Date.now()-lastRecord>=750){
               const fraction=Math.max(0,Math.min(0.99,(Date.parse(String(row.timestamp))-lower)/span||0));
               persist(stage,Math.floor(94*(index+fraction)/spec.targets.length));
@@ -282,6 +296,10 @@ async function generate(job:Job){
       ...(spec.local_tz?[`轉換時區 / Local timestamp column (timestamp_local): ${spec.local_tz}`]:[]),
       '欄位說明文件 / Field guide PDFs: ASLUNG_Data_Fields_ZH.pdf, ASLUNG_Data_Fields_EN.pdf',
       `量測筆數 / Rows: ${rows}`,
+      ...(qualityFlaggedRows>0||spec.mode==='processed'||spec.mode==='both'?[
+        `品質旗標列數 / Flagged rows: ${qualityFlaggedRows} / ${rows}`,
+        ...[...qualityCounts.entries()].sort((a,b)=>b[1]-a[1]).map(([flag,count])=>`  - ${flag}: ${count}`),
+      ]:[]),
       ...manifest.map(entry=>`${entry.filename} · ${entry.ranges.map(range=>range.start+' ~ '+range.end).join('; ')}`),
       ...skipped.map(entry=>'略過 / Skipped: '+entry),
     ].join('\r\n')+'\r\n');

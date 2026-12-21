@@ -19,6 +19,9 @@ RUN --mount=type=cache,id=aslung-next-cache,target=/app/.next/cache,sharing=lock
     node node_modules/next/dist/bin/next build --webpack && \
     echo "[build timing] Next.js build: $(($(date +%s) - build_started)) seconds"
 
+FROM builder AS test
+RUN node --test tests/*.test.mjs
+
 FROM node:24-bookworm-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0

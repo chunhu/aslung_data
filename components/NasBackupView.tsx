@@ -58,6 +58,11 @@ export default function NasBackupView({api,isEnglish:en,formatTime}:Props){
  const set=(k:string,v:any)=>setSettings((old:any)=>({...old,[k]:v}));
  const runs=status?.runs||[];
  const last=runs[0];
+ const lastFailed=last&&last.status!=='OK'&&last.status!=='RUNNING';
+ const lastFinishedMs=last?.finished_at?Date.parse(last.finished_at):NaN;
+ const staleHours=Number.isFinite(lastFinishedMs)?(Date.now()-lastFinishedMs)/3600000:null;
+ const isStale=!!settings?.enabled&&(!last||(staleHours!==null&&staleHours>48));
+ const suspiciousSize=last&&last.status==='OK'&&(!last.staging_size||['0','0B','0 B'].includes(String(last.staging_size).trim()));
 
  return <section className="space-y-5">
   <div className="panel p-5 space-y-4">
@@ -162,6 +167,16 @@ export default function NasBackupView({api,isEnglish:en,formatTime}:Props){
     <h3 className="font-semibold text-sm">{en?'Recent Backup Runs':'最近備份執行紀錄'}</h3>
     {last&&<span className={`px-2 py-0.5 rounded text-xs font-medium ${last.status==='OK'?'bg-emerald-100 text-emerald-800':last.status==='RUNNING'?'bg-amber-100 text-amber-800':'bg-red-100 text-red-800'}`}>{last.status}</span>}
    </div>
+   {lastFailed&&<div role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+    <strong>{en?'Latest backup failed: ':'最近一次備份失敗：'}</strong>{last.error||last.status}
+   </div>}
+   {!lastFailed&&isStale&&<div role="status" className="rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+    {en?'Scheduled backup is enabled, but no completed backup has been recorded in the last 48 hours. Please check the host timer and disk space.':'已啟用每日排程備份，但超過 48 小時未見新的成功備份紀錄，請檢查宿主機排程器與磁碟空間。'}
+   </div>}
+   {suspiciousSize&&<div role="status" className="rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+    {en?'Latest backup reported zero or empty staging size. Please verify staging directory contents and NAS sync.':'最近一次備份大小顯示為空或 0，請檢查暫存目錄內容與 NAS 同步結果。'}
+   </div>}
+   <p className="text-xs text-slate-500">{en?'Recommendation: periodically verify SHA-256 checksums and test restoring SQLite + MySQL backups on QNAP NAS.':'建議定期於 QNAP NAS 抽驗備份檔案大小與 SHA-256 校驗碼，並進行一次 SQLite 與 MySQL 還原演練以確認副本可用。'}</p>
    {!runs.length?<p className="text-sm text-slate-500">{en?'No backup runs recorded yet.':'尚無備份執行紀錄。'}</p>:<div className="overflow-auto">
     <table className="w-full text-left text-xs">
      <thead><tr className="border-b text-slate-500"><th className="p-2">{en?'Started':'開始時間'}</th><th className="p-2">{en?'Finished':'完成時間'}</th><th className="p-2">{en?'Mode':'模式'}</th><th className="p-2">{en?'MySQL Range':'MySQL 增量範圍'}</th><th className="p-2">{en?'Total Size':'總大小'}</th><th className="p-2">{en?'Status':'狀態'}</th></tr></thead>

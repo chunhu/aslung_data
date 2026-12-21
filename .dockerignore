@@ -8,7 +8,6 @@ node_modules
 !.env.example
 data
 backups
-tests
 *.zip
 *.tsbuildinfo
 *.sqlite
