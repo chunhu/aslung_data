@@ -97,3 +97,12 @@ d.prepare("UPDATE members SET active=1 WHERE email='bob@test'").run();assert.equ
 act(d,admin,{action:'groupSave',id:group,revision:1,name:'Delegates',emails:[]});assert.equal(allowed(d,carol).view,false);d.close();});
 
 test('future grants are invisible and invalid resource kinds are rejected',()=>{const d=fixture();permission(d,admin,{valid_from:future()});assert.equal(fileWorkspace(d,bob).files.length,0);assert.throws(()=>filePermissionList(d,admin,'bad','root'),e=>e.status===400);d.close();});
+
+test('permission list includes member display names for user grants',()=>{const d=fixture();
+d.exec("ALTER TABLE members ADD COLUMN name TEXT DEFAULT ''; ALTER TABLE members ADD COLUMN nickname TEXT DEFAULT '';");
+d.prepare("UPDATE members SET name='Alice Wang',nickname='小愛' WHERE email='alice@test'").run();
+d.prepare("UPDATE members SET name='Bob Lin' WHERE email='bob@test'").run();
+const list=filePermissionList(d,admin,'file','f');
+assert.equal(list.permissions.find(p=>p.user_email==='alice@test').user_name,'小愛');
+assert.equal(list.members.find(m=>m.email==='bob@test').display_name,'Bob Lin');
+d.close();});
