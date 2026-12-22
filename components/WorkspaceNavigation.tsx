@@ -7,7 +7,7 @@ import useBrowserPreference from '@/components/useBrowserPreference';
 
 export const NAVIGATION_GROUPS=[
   {id:'resources',zh:'消息與資源',en:'News and resources',sections:['news','articles','docs','files','messages']},
-  {id:'data',zh:'監測與資料',en:'Monitoring and data',sections:['realtime','data','hobo','garmin']},
+  {id:'data',zh:'監測與資料',en:'Monitoring and data',sections:['realtime','data','hobo','garmin','wbgt']},
   {id:'devices',zh:'設備管理',en:'Device management',sections:['personal','devices','locations','labs','maintainers','maintenance']},
   {id:'calibration',zh:'校正與異常通知',en:'Calibration and notifications',sections:['calibration','archives','alerts']},
   {id:'members',zh:'會員與權限',en:'Members and access',sections:['members','permissions','activity']},

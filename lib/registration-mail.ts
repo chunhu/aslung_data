@@ -76,6 +76,18 @@ export function registrationMailer() {
           ? `Your ASLUNG account has been approved. Data access is assigned separately by an administrator.\n您的 ASLUNG 帳號已通過審核，設備與資料期間將由管理員另行授權。\n${new URL('/login',origin).href}`
           : 'Your ASLUNG application was not approved. Please contact your project coordinator.\n您的 ASLUNG 註冊申請未通過審核，請聯絡合作計畫窗口。'});
     },
+    async wbgtExportReady(email:string,jobId:string,expiresAt:Date) {
+      const link=new URL('/#wbgt',origin);
+      const deadline=new Intl.DateTimeFormat('sv-SE',{
+        dateStyle:'short',timeStyle:'short',timeZone:'Asia/Taipei',
+      }).format(expiresAt);
+      await transport.sendMail({
+        from:settings.smtp_from,
+        to:email,
+        subject:'ASLUNG — 氣象署 WBGT 打包下載已完成 / WBGT export is ready',
+        text:`您申請的氣象署 WBGT 多月資料已打包完成，請登入後前往「氣象署 WBGT 資料」下載 ZIP。\n下載期限：${deadline}（臺灣時間，UTC+8）\n${link.href}\n\nYour CWA WBGT batch export is ready. Sign in and download the ZIP under CWA WBGT Data.\nAvailable until ${deadline} (Asia/Taipei, UTC+8).\n${link.href}`,
+      });
+    },
     async notifyAdminsNewApplication(applicant:{email:string;name?:string;nickname?:string;country?:string;institution?:string;project_name?:string;requested_access?:string}) {
       const raw=String(settings?.registration_notify_emails||'').trim();
       if(!raw)return;

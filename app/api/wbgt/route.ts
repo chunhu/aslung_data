@@ -1,0 +1,155 @@
+import {createReadStream} from "node:fs";
+import {Readable} from "node:stream";
+import {auditOperation, setActivityAction} from "@/lib/activity-server";
+import {limitedBody, HttpSecurityError} from "@/lib/http-security.mjs";
+import {registrationMailer} from "@/lib/registration-mail";
+import {identity, writeGuard, AppError, fail} from "@/lib/server";
+import {getConnection} from "@/lib/store.mjs";
+import {
+  WbgtError,
+  listWbgtData,
+  uploadWbgtFile,
+  setCurrentWbgtVersion,
+  deleteWbgtVersion,
+  previewWbgtVersion,
+  getWbgtVersionFile,
+  recordWbgtDownload,
+  enqueueWbgtBatchExport,
+  getWbgtExportJobFile,
+} from "@/lib/wbgt.mjs";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+const noStore = {"Cache-Control": "no-store"};
+
+function failure(e: unknown) {
+  return fail(e instanceof WbgtError || e instanceof HttpSecurityError ? new AppError(e.status, e.message) : e);
+}
+
+export async function GET(req: Request) {
+  try {
+    const me = await identity(req);
+    const d = getConnection();
+    const q = new URL(req.url).searchParams;
+
+    if (q.has("preview")) {
+      const versionId = Number(q.get("preview"));
+      const data = await previewWbgtVersion(d, versionId, 100);
+      return Response.json(data, {headers: noStore});
+    }
+
+    if (q.has("download")) {
+      const versionId = Number(q.get("download"));
+      const {row, fullPath} = await getWbgtVersionFile(d, versionId);
+      recordWbgtDownload(d, {
+        versionId: row.id,
+        stationType: row.station_type,
+        yearMonth: row.year_month,
+        version: row.version,
+        userEmail: me.email,
+        userRole: me.role,
+        downloadType: "single",
+      });
+      const zipName = `WBGT_${row.station_type}_${row.year_month}_v${row.version}.zip`;
+      const stream = Readable.toWeb(createReadStream(fullPath)) as ReadableStream;
+      return new Response(stream, {
+        headers: {
+          ...noStore,
+          "Content-Type": "application/zip",
+          "Content-Disposition": `attachment; filename="${zipName}"`,
+        },
+      });
+    }
+
+    if (q.has("exportJob")) {
+      const jobId = String(q.get("exportJob") || "");
+      const {job, stream} = await getWbgtExportJobFile(d, jobId, me.email, me.role === "admin");
+      const filename = `WBGT_batch_${job.id.slice(0, 8)}.zip`;
+      return new Response(Readable.toWeb(stream()) as ReadableStream, {
+        headers: {
+          ...noStore,
+          "Content-Type": "application/zip",
+          "Content-Disposition": `attachment; filename="${filename}"`,
+        },
+      });
+    }
+
+    return Response.json(listWbgtData(d, {isAdmin: me.role === "admin", ownerEmail: me.email}), {headers: noStore});
+  } catch (e) {
+    return failure(e);
+  }
+}
+
+async function handlePOST(req: Request) {
+  try {
+    writeGuard(req);
+    const me = await identity(req);
+    const d = getConnection();
+    const contentType = req.headers.get("content-type") || "";
+
+    if (contentType.includes("multipart/form-data")) {
+      if (me.role !== "admin") throw new AppError(403, "只有系統管理員可以上傳 WBGT 資料。");
+      const bytes = await limitedBody(req, 128 * 1024 * 1024);
+      let form: FormData;
+      try {
+        form = await new Request(req.url, {method: "POST", headers: req.headers, body: bytes as BodyInit}).formData();
+      } catch {
+        throw new AppError(400, "請使用檔案上傳表單。");
+      }
+      const file = form.get("file");
+      if (!(file instanceof File) || !file.size) throw new AppError(400, "請選擇要上傳的 CSV 或 ZIP 檔案。");
+      const stationType = String(form.get("stationType") || "");
+      const yearMonth = String(form.get("yearMonth") || "");
+      const note = String(form.get("note") || "");
+      const buffer = Buffer.from(await file.arrayBuffer());
+      const created = await uploadWbgtFile(d, {
+        stationType,
+        yearMonth,
+        filename: file.name,
+        buffer,
+        note,
+        actor: me.email,
+      });
+      setActivityAction(req, "wbgt.upload", `${created.station_type}:${created.year_month}:v${created.version}`);
+      return Response.json({ok: true, version: created}, {headers: noStore});
+    }
+
+    const p = await req.json();
+    if (!p || typeof p !== "object" || Array.isArray(p)) throw new AppError(400, "表單內容不正確。");
+
+    if (p.action === "batchExport") {
+      const job = enqueueWbgtBatchExport(d, {
+        owner: me.email,
+        ownerRole: me.role,
+        versionIds: p.versionIds,
+        onNotify: async ({id, owner, expiresAt}) => {
+          await registrationMailer().wbgtExportReady(owner, id, expiresAt);
+        },
+      });
+      setActivityAction(req, "wbgt.batchExport", job.id);
+      return Response.json({ok: true, job}, {headers: noStore});
+    }
+
+    if (me.role !== "admin") throw new AppError(403, "只有系統管理員可以管理 WBGT 版本。");
+
+    if (p.action === "setCurrentVersion") {
+      const updated = setCurrentWbgtVersion(d, p.versionId);
+      setActivityAction(req, "wbgt.setCurrent", `${updated.station_type}:${updated.year_month}:v${updated.version}`);
+      return Response.json({ok: true, version: updated}, {headers: noStore});
+    }
+
+    if (p.action === "deleteVersion") {
+      await deleteWbgtVersion(d, p.versionId);
+      setActivityAction(req, "wbgt.deleteVersion", String(p.versionId));
+      return Response.json({ok: true}, {headers: noStore});
+    }
+
+    throw new AppError(400, "不支援的操作。");
+  } catch (e) {
+    return failure(e);
+  }
+}
+
+export async function POST(request: Request) {
+  return auditOperation(request, () => handlePOST(request));
+}

@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useState} from 'react';
 
-export const WORKSPACE_SECTIONS=['news','articles','docs','messages','realtime','data','devices','maintenance','calibration','archives','candidate-sync','nas-backup','personal','hobo','garmin','members','permissions','locations','labs','maintainers','alerts','files','connection','activity','waf','disposable-email-records','homepage','feature-access','access-denied'];
+export const WORKSPACE_SECTIONS=['news','articles','docs','messages','wbgt','realtime','data','devices','maintenance','calibration','archives','candidate-sync','nas-backup','personal','hobo','garmin','members','permissions','locations','labs','maintainers','alerts','files','connection','activity','waf','disposable-email-records','homepage','feature-access','access-denied'];
 export default function useWorkspaceSection(){
   const [section,setSection]=useState('data');
   const [restored,setRestored]=useState(false);
