@@ -43,9 +43,10 @@ async function handlePOST(req:Request){
         if(!target)throw new AppError(400,"指定的管理員不存在或已停用。");
       }
       const subject=cleanText(p.subject,"主旨",160);
-      const body=cleanText(p.body,"內容",4000);
-      const info=d.prepare("INSERT INTO member_messages(sender_email,sender_name,recipient_email,subject,body,status,created_at) VALUES(?,?,?,?,?,'UNREAD',?)")
-        .run(me.email,me.name||me.email,recipientEmail,subject,body,now);
+      const body=cleanText(p.body,"內容",8000);
+      const bodyJson=typeof p.body_json==="string"&&p.body_json.length<=200000?p.body_json:"";
+      const info=d.prepare("INSERT INTO member_messages(sender_email,sender_name,recipient_email,subject,body,body_json,status,created_at) VALUES(?,?,?,?,?,?,'UNREAD',?)")
+        .run(me.email,me.name||me.email,recipientEmail,subject,body,bodyJson,now);
       return Response.json({ok:true,id:Number(info.lastInsertRowid)},{headers:noStore});
     }
     const id=Number(p.id);
@@ -63,8 +64,9 @@ async function handlePOST(req:Request){
       return Response.json({ok:true},{headers:noStore});
     }
     if(p.action==="reply"){
-      const reply=cleanText(p.reply,"回覆內容",4000);
-      d.prepare("UPDATE member_messages SET admin_reply=?,replied_by=?,replied_at=?,status='REPLIED' WHERE id=?").run(reply,me.email,now,id);
+      const reply=cleanText(p.reply,"回覆內容",8000);
+      const replyJson=typeof p.reply_json==="string"&&p.reply_json.length<=200000?p.reply_json:"";
+      d.prepare("UPDATE member_messages SET admin_reply=?,admin_reply_json=?,replied_by=?,replied_at=?,status='REPLIED' WHERE id=?").run(reply,replyJson,me.email,now,id);
       return Response.json({ok:true},{headers:noStore});
     }
     throw new AppError(400,"不支援的操作。");

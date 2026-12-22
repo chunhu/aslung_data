@@ -14,13 +14,13 @@ export async function GET(req:Request){try{
   const d=getConnection();ensurePostSchema(d);
   const publicImage=isPublicHomepageImage(d,id)||!!d.prepare("SELECT 1 FROM site_post_image_refs r JOIN site_posts p ON p.id=r.post_id WHERE r.image_id=? AND p.status='published' AND p.visibility='public' LIMIT 1").get(id);
   const me=publicImage?null:await identity(req);
-  if(!publicImage&&me?.role!=='admin'&&!d.prepare("SELECT 1 FROM site_post_image_refs r JOIN site_posts p ON p.id=r.post_id WHERE r.image_id=? AND p.status='published' LIMIT 1").get(id))throw new AppError(404,'圖片不存在或所屬文章尚未發布。');
-  const row=d.prepare('SELECT data,mime_type FROM site_post_images WHERE id=?').get(id) as any;if(!row)throw new AppError(404,'找不到圖片。');
+  const row=d.prepare('SELECT data,mime_type,created_by FROM site_post_images WHERE id=?').get(id) as any;if(!row)throw new AppError(404,'找不到圖片。');
+  if(!publicImage&&me?.role!=='admin'&&row.created_by!==me?.email&&!d.prepare("SELECT 1 FROM site_post_image_refs r JOIN site_posts p ON p.id=r.post_id WHERE r.image_id=? AND p.status='published' LIMIT 1").get(id))throw new AppError(404,'圖片不存在或所屬文章尚未發布。');
   return new Response(new Uint8Array(row.data),{headers:{...headers,'Content-Type':row.mime_type,'Content-Disposition':'inline; filename="post-image.webp"'}});
 }catch(e){return fail(e);}}
 const pool=(globalThis as any)[Symbol.for('aslung.post-image.pool')]??=((globalThis as any)[Symbol.for('aslung.post-image.pool')]={active:0});
 async function upload(req:Request){let reserved=false;try{
-  writeGuard(req);const me=await identity(req);if(me.role!=='admin')throw new AppError(403,'只有管理員可以上傳文章圖片。');
+  writeGuard(req);const me=await identity(req);if(!me?.email)throw new AppError(403,'請先登入後再上傳圖片。');
   if(pool.active>=1)throw new AppError(429,'圖片處理忙碌，請稍後再試。');pool.active++;reserved=true;
   const bytes=await limitedBody(req,5*1024*1024+65536);
   let form:FormData;try{form=await new Request(req.url,{method:'POST',headers:req.headers,body:bytes as BodyInit}).formData();}catch{throw new AppError(400,'請使用圖片上傳表單。');}const file=form.get('file');
@@ -32,10 +32,11 @@ async function upload(req:Request){let reserved=false;try{
     output=result.data;width=result.info.width;height=result.info.height;
   }catch{throw new AppError(400,'圖片無法讀取；僅接受非動畫 PNG、JPEG、WebP，最多 1600 萬像素。');}
   if(output.length>4*1024*1024)throw new AppError(413,'處理後圖片仍過大，請縮小後再上傳。');
-  const current=await identity(req);if(current.role!=='admin')throw new AppError(403,'管理權限已變更，請重新登入。');
+  const current=await identity(req);if(!current?.email)throw new AppError(403,'登入權限已變更，請重新登入。');
   const d=getConnection();ensurePostSchema(d);
   const since=new Date(Date.now()-86400000).toISOString();
-  if(Number((d.prepare('SELECT COUNT(*) n FROM site_post_images WHERE created_by=? AND created_at>=?').get(current.email,since) as any)?.n)>=100)throw new AppError(429,'每個管理員 24 小時內最多上傳 100 張文章圖片。');
+  const limit=current.role==='admin'?100:20;
+  if(Number((d.prepare('SELECT COUNT(*) n FROM site_post_images WHERE created_by=? AND created_at>=?').get(current.email,since) as any)?.n)>=limit)throw new AppError(429,`24 小時內最多上傳 ${limit} 張圖片。`);
   const id=randomUUID();d.prepare('INSERT INTO site_post_images VALUES(?,?,?,?,?)').run(id,output,'image/webp',current.email,new Date().toISOString());setActivityAction(req,'post.image.upload',id);
   return Response.json({id,src:'/api/posts/images?id='+id,width,height},{headers});
 }catch(e){return fail(e instanceof HttpSecurityError?new AppError(e.status,e.message):e);}finally{if(reserved)pool.active--;}}

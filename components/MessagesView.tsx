@@ -1,11 +1,14 @@
 "use client";
+import dynamic from "next/dynamic";
 import {useCallback,useEffect,useState} from "react";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {Label} from "@/components/ui/label";
-import {Textarea} from "@/components/ui/textarea";
+import HomepageBody from "@/components/HomepageBody";
 import {Mail,Send,Trash2,CheckCheck,Reply} from "lucide-react";
 import {toast} from "sonner";
+
+const PostEditor=dynamic(()=>import("@/components/PostEditor"),{ssr:false});
 
 type AdminOption={email:string;name:string};
 type MessageItem={
@@ -15,8 +18,10 @@ type MessageItem={
   recipient_email:string;
   subject:string;
   body:string;
+  body_json?:string;
   status:"UNREAD"|"READ"|"REPLIED";
   admin_reply:string;
+  admin_reply_json?:string;
   replied_by:string;
   replied_at:string;
   created_at:string;
@@ -35,17 +40,21 @@ export default function MessagesView({api,isAdmin,isEnglish:en,formatTime}:Props
   const [unreadCount,setUnreadCount]=useState(0);
   const [loading,setLoading]=useState(true);
   const [busy,setBusy]=useState(false);
+  const [imageBusy,setImageBusy]=useState(false);
   const [error,setError]=useState("");
 
   // Compose state (for members)
   const [recipientEmail,setRecipientEmail]=useState("");
   const [subject,setSubject]=useState("");
   const [body,setBody]=useState("");
+  const [bodyJson,setBodyJson]=useState("");
+  const [composeEpoch,setComposeEpoch]=useState(0);
 
   // Admin filter & reply state
   const [filter,setFilter]=useState<"ALL"|"UNREAD"|"REPLIED">("ALL");
   const [replyOpenId,setReplyOpenId]=useState<number|null>(null);
   const [replyText,setReplyText]=useState("");
+  const [replyJson,setReplyJson]=useState("");
 
   const load=useCallback(async()=>{
     setLoading(true);
@@ -66,12 +75,15 @@ export default function MessagesView({api,isAdmin,isEnglish:en,formatTime}:Props
 
   async function send(e:React.FormEvent){
     e.preventDefault();
-    if(busy)return;
+    if(busy||imageBusy)return;
+    if(!body.trim()){toast.error(en?"Please enter message content.":"請輸入站內信內容。");return;}
     setBusy(true);
     try{
-      await api("/api/messages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"send",recipientEmail,subject,body})});
+      await api("/api/messages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"send",recipientEmail,subject,body,body_json:bodyJson})});
       setSubject("");
       setBody("");
+      setBodyJson("");
+      setComposeEpoch(n=>n+1);
       toast.success(en?"Message sent to administrators.":"站內信已送出給管理員。");
       await load();
     }catch(e){
@@ -88,6 +100,7 @@ export default function MessagesView({api,isAdmin,isEnglish:en,formatTime}:Props
       toast.success(successMsg);
       setReplyOpenId(null);
       setReplyText("");
+      setReplyJson("");
       await load();
     }catch(e){
       toast.error((e as Error).message);
@@ -124,10 +137,12 @@ export default function MessagesView({api,isAdmin,isEnglish:en,formatTime}:Props
           <Input id="msg-subject" required maxLength={160} value={subject} onChange={e=>setSubject(e.target.value)} placeholder={en?"Enter message subject":"請輸入主旨"}/>
         </div>
         <div>
-          <Label htmlFor="msg-body">{en?"Message":"內容"}</Label>
-          <Textarea id="msg-body" required maxLength={4000} rows={4} value={body} onChange={e=>setBody(e.target.value)} placeholder={en?"Write your message to administrators…":"請輸入欲傳達給管理員的內容…"}/>
+          <Label>{en?"Message":"內容"}</Label>
+          <div className="mt-1">
+            <PostEditor key={"msg-compose-"+composeEpoch} label={en?"Message body":"站內信內容"} body={body} document={bodyJson||null} disabled={busy} isEnglish={en} api={api} onBusy={setImageBusy} onChange={v=>{setBody(v.body);setBodyJson(v.body_json);}}/>
+          </div>
         </div>
-        <Button type="submit" disabled={busy}><Send size={14}/>{busy?(en?"Sending…":"送出中…"):(en?"Send Message":"送出站內信")}</Button>
+        <Button type="submit" disabled={busy||imageBusy}><Send size={14}/>{busy?(en?"Sending…":"送出中…"):(en?"Send Message":"送出站內信")}</Button>
       </form>
     </div>}
 
@@ -166,19 +181,21 @@ export default function MessagesView({api,isAdmin,isEnglish:en,formatTime}:Props
               </div>
               <div className="flex items-center gap-1.5">
                 {isAdmin&&m.status==="UNREAD"&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>void act({action:"markRead",id:m.id},en?"Marked as read":"已標記為已讀")}><CheckCheck size={13}/>{en?"Mark read":"標記已讀"}</Button>}
-                {isAdmin&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>{setReplyOpenId(replyOpenId===m.id?null:m.id);setReplyText(m.admin_reply||"");}}><Reply size={13}/>{en?"Reply":"回覆"}</Button>}
+                {isAdmin&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>{setReplyOpenId(replyOpenId===m.id?null:m.id);setReplyText(m.admin_reply||"");setReplyJson(m.admin_reply_json||"");}}><Reply size={13}/>{en?"Reply":"回覆"}</Button>}
                 <Button size="sm" variant="ghost" className="text-rose-700" disabled={busy} onClick={()=>void act({action:"delete",id:m.id},en?"Deleted":"已刪除")}><Trash2 size={13}/></Button>
               </div>
             </div>
-            <p className="whitespace-pre-wrap text-sm text-slate-700 bg-slate-50 rounded p-3">{m.body}</p>
+            <div className="rounded bg-slate-50 p-3 text-sm text-slate-700">
+              <HomepageBody body={m.body} document={m.body_json||undefined}/>
+            </div>
             {m.admin_reply&&<div className="rounded border border-teal-200 bg-teal-50/70 p-3 text-sm text-teal-950 space-y-1">
               <div className="text-xs font-semibold text-teal-800">{en?"Administrator Reply":"管理員回覆"} · {m.replied_by} · {m.replied_at?formatTime(m.replied_at):""}</div>
-              <p className="whitespace-pre-wrap">{m.admin_reply}</p>
+              <HomepageBody body={m.admin_reply} document={m.admin_reply_json||undefined}/>
             </div>}
             {isAdmin&&replyOpenId===m.id&&<div className="space-y-2 pt-2 border-t">
-              <Textarea rows={3} maxLength={4000} value={replyText} onChange={e=>setReplyText(e.target.value)} placeholder={en?"Write reply…":"輸入回覆內容…"}/>
+              <PostEditor key={"msg-reply-"+m.id} label={en?"Reply body":"回覆內容"} body={replyText} document={replyJson||null} disabled={busy} isEnglish={en} api={api} onBusy={setImageBusy} onChange={v=>{setReplyText(v.body);setReplyJson(v.body_json);}}/>
               <div className="flex gap-2">
-                <Button size="sm" disabled={busy||!replyText.trim()} onClick={()=>void act({action:"reply",id:m.id,reply:replyText},en?"Reply sent":"已送出回覆")}>{en?"Send Reply":"送出回覆"}</Button>
+                <Button size="sm" disabled={busy||imageBusy||!replyText.trim()} onClick={()=>void act({action:"reply",id:m.id,reply:replyText,reply_json:replyJson},en?"Reply sent":"已送出回覆")}>{en?"Send Reply":"送出回覆"}</Button>
                 <Button size="sm" variant="outline" disabled={busy} onClick={()=>setReplyOpenId(null)}>{en?"Cancel":"取消"}</Button>
               </div>
             </div>}

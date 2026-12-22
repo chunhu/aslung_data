@@ -104,7 +104,7 @@ export async function GET(request:Request){try{
  const scopes=['full','bootstrap','news','articles','docs','messages','realtime','data','devices','maintenance','calibration','archives','candidate-sync','nas-backup','personal','hobo','garmin','members','permissions','locations','labs','maintainers','alerts','files','connection','waf','activity','disposable-email-records','homepage','feature-access'];
  if(!scopes.includes(scope))throw new AppError(400,'無效的工作空間頁面。');
  if(m.role==='basic'){
-   if(!['full','bootstrap','news','articles','files'].includes(scope))throw new AppError(403,'一般會員僅可使用最新消息、文章專區與檔案專區。');
+   if(!['full','bootstrap','news','articles','docs','messages','files'].includes(scope))throw new AppError(403,'一般會員僅可使用最新消息、文章專區、功能說明文件、檔案專區與站內信。');
    return Response.json({scope,featureAccess:m.feature_access,me:{email:m.email,name:m.name,role:m.role,login_count:m.login_count||0,...(await db().prepare('SELECT * FROM member_profiles WHERE email=?').bind(m.email).first()||{})},isMaintainer:false,realtimeDeviceIds:[],summary:null,devices:[],downloadSegments:[],members:[],grants:[],locations:[],tokens:[],files:[],fileGrants:[],labs:[],maintainers:[],alertChecks:[],alertLogs:[],grantRequests:[],alertSettings:{},connected:false,siteStats:getSiteStats()},{headers:{'Cache-Control':'no-store'}});
  }
  const needs=(...pages:string[])=>scope==='full'?pages.some(page=>isAdmin||m.feature_access?.[page]!==false):pages.includes(scope);
