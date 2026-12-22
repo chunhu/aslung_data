@@ -203,29 +203,27 @@ export default function ApiDocsView({ initialLang, isAdmin: initialAdmin = false
           </div>
         </div>
 
+        {isAdmin && (
         <div className="rounded-lg border border-teal-200 bg-teal-50/60 px-4 py-2.5 text-xs text-teal-950 flex flex-wrap items-center justify-between gap-2">
           <div>
             <span className="font-semibold">{isZh ? "目前正式網址：" : "Active Base URL: "}</span>
             <code className="font-mono font-semibold">{siteOrigin}</code>
-            {isAdmin && (
-              <span className="ml-2 text-slate-600">
-                {isZh
-                  ? "（變更網址時請修改 VMware 的 .env.ubuntu 內 APP_ORIGIN 並執行 bash scripts/deploy_ubuntu.sh <新網域>）"
-                  : "(To change URL, update APP_ORIGIN in .env.ubuntu and run bash scripts/deploy_ubuntu.sh <new-domain>)"}
-              </span>
-            )}
+            <span className="ml-2 text-slate-600">
+              {isZh
+                ? "（變更網址時請修改 VMware 的 .env.ubuntu 內 APP_ORIGIN 並執行 bash scripts/deploy_ubuntu.sh <新網域>）"
+                : "(To change URL, update APP_ORIGIN in .env.ubuntu and run bash scripts/deploy_ubuntu.sh <new-domain>)"}
+            </span>
           </div>
-          {isAdmin && (
-            <div className="flex flex-wrap gap-1.5">
-              <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => void updateVisibility(null, "members")}>
-                {isZh ? "全部開放會員" : "Open all to members"}
-              </Button>
-              <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => void updateVisibility(null, "admin")}>
-                {isZh ? "全部改為僅管理員" : "Set all admin-only"}
-              </Button>
-            </div>
-          )}
+          <div className="flex flex-wrap gap-1.5">
+            <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => void updateVisibility(null, "members")}>
+              {isZh ? "全部開放會員" : "Open all to members"}
+            </Button>
+            <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => void updateVisibility(null, "admin")}>
+              {isZh ? "全部改為僅管理員" : "Set all admin-only"}
+            </Button>
+          </div>
         </div>
+        )}
 
         {error && <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
         {message && <p role="status" className="rounded border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{message}</p>}
@@ -236,10 +234,13 @@ export default function ApiDocsView({ initialLang, isAdmin: initialAdmin = false
           </div>
         )}
 
-        {items.length > 0 && (
+        {items.length > 0 && (() => {
+          const displayTitle = (item: DocItem, idx: number) => `${idx + 1}. ${(isZh ? item.zhTitle : item.enTitle).replace(/^\d+\.\s*/, "")}`;
+          const currentIndex = current ? items.findIndex((i) => i.id === current.id) : -1;
+          return (
           <div className="grid gap-4 lg:grid-cols-12">
             <div className="lg:col-span-4 space-y-2">
-              {items.map((item) => {
+              {items.map((item, idx) => {
                 const active = item.id === current?.id;
                 const Icon = item.visibility === "public" ? Globe : item.visibility === "members" ? Users : Lock;
                 return (
@@ -253,7 +254,7 @@ export default function ApiDocsView({ initialLang, isAdmin: initialAdmin = false
                       onClick={() => setSelectedId(item.id)}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span className="font-semibold text-sm text-slate-900">{isZh ? item.zhTitle : item.enTitle}</span>
+                        <span className="font-semibold text-sm text-slate-900">{displayTitle(item, idx)}</span>
                         <Icon className="size-3.5 shrink-0 mt-1 text-slate-500" />
                       </div>
                       <p className="mt-1 text-xs text-slate-600 line-clamp-2">{isZh ? item.zhSummary : item.enSummary}</p>
@@ -287,7 +288,7 @@ export default function ApiDocsView({ initialLang, isAdmin: initialAdmin = false
                 <article className="rounded-xl border bg-white p-6 space-y-4">
                   <div className="border-b pb-3 flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h3 className="text-lg font-bold text-slate-900">{isZh ? current.zhTitle : current.enTitle}</h3>
+                      <h3 className="text-lg font-bold text-slate-900">{displayTitle(current, Math.max(0, currentIndex))}</h3>
                       <p className="text-xs text-slate-500 mt-0.5">{isZh ? current.zhSummary : current.enSummary}</p>
                     </div>
                     {isAdmin && (
@@ -302,7 +303,8 @@ export default function ApiDocsView({ initialLang, isAdmin: initialAdmin = false
               )}
             </div>
           </div>
-        )}
+          );
+        })()}
       </div>
     </section>
   );
