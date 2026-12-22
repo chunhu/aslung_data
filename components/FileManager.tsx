@@ -4,11 +4,13 @@ import {formatInTimeZone,fromZonedTime} from 'date-fns-tz';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import GuestFilesAdmin from '@/components/GuestFilesAdmin';
+import FileVersionsDialog from '@/components/FileVersionsDialog';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 type Props={api:(url:string,options?:RequestInit)=>Promise<any>;timezone:string;isEnglish:boolean};
 const rightNames=[['view','檢視','View'],['download','下載','Download'],['manage','管理','Manage'],['grant','授權','Share']];
 export default function FileManager({api,timezone,isEnglish:en}:Props){
   const [guestFile,setGuestFile]=useState<any>(null);
+  const [versionFile,setVersionFile]=useState<any>(null);
   const [data,setData]=useState<any>(null),[folder,setFolder]=useState('all'),[page,setPage]=useState(1),[search,setSearch]=useState(''),[query,setQuery]=useState('');
   const [loading,setLoading]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [dialog,setDialog]=useState(''),[editing,setEditing]=useState<any>(null),[resource,setResource]=useState<any>(null),[permissionData,setPermissionData]=useState<any>(null),[permissionLoading,setPermissionLoading]=useState(false);
@@ -63,12 +65,13 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
       <h2 className="font-semibold mb-3">{folder==='all'?(en?'All categories':'全部分類'):current?.name|| (en?'Files':'檔案')} · {data?.total??0}</h2>
       {loading&&<p role="status">{en?'Loading…':'載入中…'}</p>}
       {data&&<><div className="overflow-auto"><table className="w-full text-left text-sm"><thead><tr>{(en?['File','Size / link','My permissions','Actions']:['檔案','大小／連結','我的權限','操作']).map(label=><th className="p-3 whitespace-nowrap" key={label}>{label}</th>)}</tr></thead><tbody>{data.files.map((file:any)=><tr key={file.id} className="border-t">
-        <td className="p-3 min-w-44"><strong>{file.name}</strong>{folder==='all'&&<p className="text-xs text-teal-700">{en?'Category: ':'分類：'}{file.folder_name||data.folders.find((f:any)=>f.id===file.folder_id)?.name||'未分類'}</p>}<p className="text-xs text-slate-500 whitespace-pre-wrap">{file.description}</p><p className="text-xs text-slate-400">{localTime(file.created_at)}</p></td>
+        <td className="p-3 min-w-44"><strong>{file.name}</strong>{!file.external&&<span className="ml-2 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">v{file.current_version||1}{file.version_count>1?` (${file.version_count})`:''}</span>}{folder==='all'&&<p className="text-xs text-teal-700">{en?'Category: ':'分類：'}{file.folder_name||data.folders.find((f:any)=>f.id===file.folder_id)?.name||'未分類'}</p>}<p className="text-xs text-slate-500 whitespace-pre-wrap">{file.description}</p><p className="text-xs text-slate-400">{localTime(file.created_at)}</p></td>
         <td className="p-3 whitespace-nowrap text-xs">{file.external?(en?'External link':'外部連結'):(file.size/1024).toFixed(1)+' KB'}<p>{en?'Downloads':'下載次數'}：{file.download_count}</p></td>
         <td className="p-3 text-xs">{rightNames.filter(([key])=>file.permissions[key]).map(([key,zh,label])=><span key={key} className="inline-block mr-1 mb-1 rounded bg-teal-50 px-2 py-1 text-teal-800">{en?label:zh}</span>)}</td>
         <td className="p-3"><div className="flex flex-wrap gap-2 min-w-56">
           {file.permissions.view&&file.previewable&&<Button size="sm" variant="outline" asChild><a href={'/api/files?id='+encodeURIComponent(file.id)+'&view=1'} target="_blank" rel="noopener noreferrer">{en?'Preview':'預覽'}</a></Button>}
           {file.permissions.download&&<Button size="sm" variant="outline" asChild><a href={'/api/files?id='+encodeURIComponent(file.id)+'&download=1'} target="_blank" rel="noopener noreferrer">{file.external?(en?'Open original link':'開啟原始連結'):(en?'Download original':'下載原檔')}</a></Button>}
+          {!file.external&&<Button size="sm" variant="outline" onClick={()=>setVersionFile(file)}>{en?'Versions':'版本紀錄'}</Button>}
           {file.permissions.manage&&<><Button size="sm" variant="outline" onClick={()=>open('file',file)}>{en?'Edit':'編輯'}</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>void remove({action:'fileDelete',id:file.id},en?'Permanently delete this file and its permissions?':'永久刪除此檔案及其授權？此階段尚無回收桶。')}>{en?'Delete':'刪除'}</Button></>}
           {file.permissions.grant&&<Button size="sm" variant="outline" onClick={()=>share({type:'file',id:file.id,name:file.name})}>{en?'Permissions':'授權'}</Button>}
           {data?.isAdmin&&<Button size="sm" variant="outline" onClick={()=>setGuestFile(file)}>{en?'Guest sharing':'訪客分享'}</Button>}
@@ -81,6 +84,7 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
     </section>}
     {data?.isAdmin&&<details className="panel p-5"><summary className="cursor-pointer font-semibold">訪客申請審核與下載紀錄（所有檔案）</summary><div className="mt-4"><GuestFilesAdmin api={api} timezone={timezone}/></div></details>}
     {data?.isAdmin&&<Dialog open={!!guestFile} onOpenChange={open=>{if(!open)setGuestFile(null);}}><DialogContent className="max-h-[90vh] overflow-auto sm:max-w-5xl"><DialogHeader><DialogTitle>訪客分享</DialogTitle><DialogDescription>{guestFile?.name}</DialogDescription></DialogHeader>{guestFile&&<GuestFilesAdmin key={guestFile.id} api={api} timezone={timezone} file={guestFile}/>}</DialogContent></Dialog>}
+    {versionFile&&<FileVersionsDialog file={versionFile} api={api} timezone={timezone} isEnglish={en} onClose={()=>setVersionFile(null)} onUpdated={reload}/>}
     <Dialog open={!!dialog} onOpenChange={value=>{if(!value&&!busy)close();}}><DialogContent className="max-h-[90vh] overflow-auto min-w-0 sm:max-w-3xl [&>*]:min-w-0"><DialogHeader><DialogTitle>{titles[dialog]}</DialogTitle><DialogDescription>{dialog==='permission'?resource?.name:en?'Changes are checked against your current permissions.':'儲存時會重新確認您的目前權限。'}</DialogDescription></DialogHeader>
       {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
       <form className="space-y-4 min-w-0 [&_input]:min-w-0 [&_select]:min-w-0 [&_label]:min-w-0" onSubmit={async event=>{

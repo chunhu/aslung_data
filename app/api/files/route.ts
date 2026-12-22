@@ -8,6 +8,7 @@ import {identity,writeGuard,fail,AppError} from '@/lib/server';
 import {getConnection} from '@/lib/store.mjs';
 import {createFileLink,externalFileUrl,FileLinkError} from '@/lib/file-links.mjs';
 import {fileContext,requireFileRight,fileWorkspace,filePermissionList,fileManagementAction,replaceLegacyFileGrants,deleteManagedFile,withFileWrite,addLegacyFileGrants,previewableFile,FileAccessError} from '@/lib/file-access.mjs';
+import {listFileVersions,uploadFileVersion,restoreFileVersion,resolveFileVersionForDownload,inspectFileVersion,diffFileVersions,seedInitialVersionIfNeeded} from '@/lib/file-versions.mjs';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const headers={'Cache-Control':'private, no-store'};
 function failure(error:unknown){
@@ -16,10 +17,21 @@ function failure(error:unknown){
   return fail(error);
 }
 async function handleGET(request:Request){try{
-  const me=await identity(request),d=getConnection(),params=new URL(request.url).searchParams,id=params.get('id');
+  const me=await identity(request),d=getConnection(),params=new URL(request.url).searchParams,id=params.get('id'),action=params.get('action');
   if(!id){
-    if(params.get('action')==='permissions')return Response.json(filePermissionList(d,me,params.get('resource_type'),params.get('resource_id')),{headers});
+    if(action==='permissions')return Response.json(filePermissionList(d,me,params.get('resource_type'),params.get('resource_id')),{headers});
     return Response.json(fileWorkspace(d,me,{folder:params.get('folder')||'root',q:params.get('q')||'',page:Number(params.get('page')||1)}),{headers});
+  }
+  if(action==='versions')return Response.json(listFileVersions(d,me,id),{headers});
+  if(action==='inspect')return Response.json(await inspectFileVersion(d,me,id,params.get('version'),params.get('path')||''),{headers});
+  if(action==='diff')return Response.json(await diffFileVersions(d,me,id,params.get('from'),params.get('to'),params.get('path')||''),{headers});
+  const versionParam=params.get('version');
+  if(versionParam){
+    const target=resolveFileVersionForDownload(d,me,id,versionParam);
+    if(!fs.existsSync(target.storage_path))throw new AppError(404,'該版本的檔案實體不存在。');
+    const size=fs.statSync(target.storage_path).size;
+    d.prepare('UPDATE files SET download_count=download_count+1 WHERE id=?').run(id);
+    return new Response(Readable.toWeb(fs.createReadStream(target.storage_path)) as ReadableStream,{headers:{...safeFileHeaders({name:target.file_name,mime_type:target.mime_type},true),'Content-Length':String(size)}});
   }
   const ctx=fileContext(d,me),file=ctx.files.get(id);if(!file)throw new AppError(404,'找不到此檔案。');
   const download=params.get('download')==='1';requireFileRight(ctx,'file',id,download?'download':'view');
@@ -37,19 +49,29 @@ async function handleGET(request:Request){try{
 async function handlePOST(request:Request){try{
   writeGuard(request);const me=await identity(request),d=getConnection();
   if((request.headers.get('content-type')||'').includes('multipart/form-data')){
-    const folder=new URL(request.url).searchParams.get('folder')||'root';requireFileRight(fileContext(d,me),'folder',folder,'manage');
+    const urlParams=new URL(request.url).searchParams;
     const body=await limitedBody(request,11*1024*1024),form=await new Request(request.url,{method:'POST',headers:request.headers,body:body as BodyInit}).formData();
+    const targetFileId=String(form.get('file_id')||urlParams.get('file_id')||'').trim();
     const file=form.get('file'),description=String(form.get('description')||'').trim();
     if(!(file instanceof File)||!file.name||file.name.length>255||/[\u0000-\u001f\u007f]/.test(file.name))throw new AppError(400,'請選擇有效檔案。');
-    if(file.size>10*1024*1024)throw new AppError(413,'檔案上限 10 MB。');if(description.length>2000)throw new AppError(400,'說明最多 2000 字。');
+    if(file.size>10*1024*1024)throw new AppError(413,'檔案上限 10 MB。');
+    const bytes=Buffer.from(await file.arrayBuffer());
+    if(targetFileId){
+      const changeNote=String(form.get('change_note')||'').trim();
+      setActivityAction(request,'file.version.upload',targetFileId);
+      return Response.json(uploadFileVersion(d,me,{fileId:targetFileId,fileName:file.name,size:file.size,mimeType:file.type||'application/octet-stream',bytes,changeNote}),{headers});
+    }
+    const folder=urlParams.get('folder')||'root';requireFileRight(fileContext(d,me),'folder',folder,'manage');
+    if(description.length>2000)throw new AppError(400,'說明最多 2000 字。');
     let emails:any=[];try{emails=JSON.parse(String(form.get('emails')||'[]'));}catch{throw new AppError(400,'授權會員名單格式不正確。');}
     if(!Array.isArray(emails)||emails.length>1000||emails.some(email=>typeof email!=='string'))throw new AppError(400,'授權會員名單格式不正確。');
-    const id='f_'+randomUUID().replaceAll('-','').slice(0,16),directory=path.resolve('./data/uploads'),target=path.join(directory,id+path.extname(file.name));
-    const bytes=Buffer.from(await file.arrayBuffer());let written=false;
+    const id='f_'+randomUUID().replaceAll('-','').slice(0,16),directory=path.resolve('./data/uploads'),target=path.join(directory,id+path.extname(file.name)),now=new Date().toISOString();
+    let written=false;
     setActivityAction(request,'file.upload',id);
     try{return Response.json(withFileWrite(d,me,folder,()=>{
       fs.mkdirSync(directory,{recursive:true,mode:0o700});fs.writeFileSync(target,bytes,{mode:0o600,flag:'wx'});written=true;
-      d.prepare('INSERT INTO files(id,name,size,mime_type,description,uploader_email,storage_path,created_at,folder_id) VALUES(?,?,?,?,?,?,?,?,?)').run(id,file.name,file.size,file.type||'application/octet-stream',description,me.email,target,new Date().toISOString(),folder);
+      d.prepare('INSERT INTO files(id,name,size,mime_type,description,uploader_email,storage_path,created_at,folder_id) VALUES(?,?,?,?,?,?,?,?,?)').run(id,file.name,file.size,file.type||'application/octet-stream',description,me.email,target,now,folder);
+      seedInitialVersionIfNeeded(d,{id,name:file.name,size:file.size,mime_type:file.type||'application/octet-stream',uploader_email:me.email,storage_path:target,created_at:now});
       if(emails.length)addLegacyFileGrants(d,id,emails,me);return {ok:true,fileId:id};
     }),{headers});}catch(error){if(written)try{fs.unlinkSync(target);}catch{}throw error;}
   }
@@ -58,6 +80,7 @@ async function handlePOST(request:Request){try{
   if(input.action==='fileLink')return Response.json(createFileLink(d,me,input),{headers});
   if(input.action==='fileDelete')return Response.json(deleteManagedFile(d,me,String(input.id||'')),{headers});
   if(input.action==='fileGrantsUpdate')return Response.json(replaceLegacyFileGrants(d,me,String(input.id||input.fileId||''),input.emails),{headers});
+  if(input.action==='fileVersionRestore')return Response.json(restoreFileVersion(d,me,String(input.id||''),input.version),{headers});
   return Response.json(fileManagementAction(d,me,input),{headers});
 }catch(error){return failure(error);}}
 export async function POST(request:Request){return auditOperation(request,()=>handlePOST(request));}
