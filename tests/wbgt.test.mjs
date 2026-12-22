@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import JSZip from 'jszip';
 import {
   ensureWbgtSchema,
+  parseWbgtFilename,
   uploadWbgtFile,
   listWbgtData,
   previewWbgtVersion,
@@ -30,6 +31,8 @@ test('WBGT upload compresses CSV to ZIP, tracks versions, previews 100 rows, log
     ensureFeatureAccessSchema(d);
     assert.equal(featureAccess(d, {email: 'chunhu.liu@gmail.com'}).wbgt, true);
     assert.equal(featureAccess(d, {email: 'other@test'}).wbgt, false);
+    assert.deepEqual(parseWbgtFilename('199001_auto_hr.csv'), {stationType: 'AUTO', yearMonth: '1990-01'});
+    assert.deepEqual(parseWbgtFilename('199001_cwa_hr.csv'), {stationType: 'STD', yearMonth: '1990-01'});
 
     ensureWbgtSchema(d);
     const csvV1 = 'station,time,wbgt\nC0A1,2026-12-01 10:00,22.5\nC0A2,2026-12-01 10:00,23.1\n';

@@ -79,10 +79,11 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
   const [selectedIds,setSelectedIds]=useState<Set<number>>(new Set());
 
   // Admin upload state
-  const [upStation,setUpStation]=useState<"AUTO"|"STD">("AUTO");
+  const [upStation,setUpStation]=useState<"AUTO_DETECT"|"AUTO"|"STD">("AUTO_DETECT");
   const [upMonth,setUpMonth]=useState<string>(new Date().toISOString().slice(0,7));
   const [upNote,setUpNote]=useState("");
-  const [upFile,setUpFile]=useState<File|null>(null);
+  const [upFiles,setUpFiles]=useState<File[]>([]);
+  const [upProgress,setUpProgress]=useState<{done:number;total:number;current:string}|null>(null);
 
   // Preview & Version dialogs
   const [previewData,setPreviewData]=useState<{version:WbgtVersion;columns:string[];rows:Record<string,string>[];total_rows:number}|null>(null);
@@ -121,27 +122,59 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
     return files.filter(f=>f.station_type===stationTab&&(yearFilter==="ALL"||f.year_month.startsWith(yearFilter+"-")));
   },[files,stationTab,yearFilter]);
 
+  function parseClientFilename(name:string){
+    const lower=name.toLowerCase();
+    let station:"AUTO"|"STD"|null=null;
+    if(/(^|[_\-.])auto([_\-.]|$)/.test(lower))station="AUTO";
+    else if(/(^|[_\-.])(cwa|std)([_\-.]|$)/.test(lower))station="STD";
+    let ym:string|null=null;
+    const m=lower.match(/(?:^|[^0-9])(19\d{2}|20\d{2})[-_]?([0][1-9]|1[0-2])(?:[^0-9]|$)/);
+    if(m)ym=`${m[1]}-${m[2]}`;
+    return {station,ym};
+  }
+
   async function handleUpload(e:React.FormEvent){
     e.preventDefault();
-    if(!upFile||busy)return;
+    if(!upFiles.length||busy)return;
     setBusy(true);
+    let okCount=0;
+    const failed:string[]=[];
+    let lastStation:"AUTO"|"STD"|null=null;
     try{
-      const form=new FormData();
-      form.set("stationType",upStation);
-      form.set("yearMonth",upMonth);
-      form.set("note",upNote);
-      form.set("file",upFile);
-      const res=await api("/api/wbgt",{method:"POST",body:form});
-      toast.success(en?`Uploaded ${res.version.station_type} ${res.version.year_month} (v${res.version.version})`:`已上傳並壓縮存檔：${res.version.station_type} ${res.version.year_month}（v${res.version.version}）`);
-      setUpNote("");
-      setUpFile(null);
-      const el=document.getElementById("wbgt-upload-file") as HTMLInputElement|null;
-      if(el)el.value="";
-      setStationTab(upStation);
-      await load();
-    }catch(e){
-      toast.error((e as Error).message);
+      for(let i=0;i<upFiles.length;i++){
+        const file=upFiles[i];
+        const parsed=parseClientFilename(file.name);
+        const st:("AUTO"|"STD")=upStation==="AUTO_DETECT"?(parsed.station||"AUTO"):upStation;
+        const ym=parsed.ym||upMonth;
+        setUpProgress({done:i,total:upFiles.length,current:`${file.name} → ${st} ${ym}`});
+        try{
+          const form=new FormData();
+          form.set("stationType",st);
+          form.set("yearMonth",ym);
+          form.set("note",upNote);
+          form.set("file",file);
+          const res=await api("/api/wbgt",{method:"POST",body:form});
+          okCount++;
+          lastStation=res.version.station_type;
+        }catch(err){
+          failed.push(`${file.name}: ${(err as Error).message}`);
+        }
+      }
+      setUpProgress(null);
+      if(okCount>0){
+        toast.success(en?`Uploaded ${okCount} file(s) and compressed to ZIP.`:`已成功上傳並壓縮存檔 ${okCount} 個檔案。`);
+        setUpNote("");
+        setUpFiles([]);
+        const el=document.getElementById("wbgt-upload-file") as HTMLInputElement|null;
+        if(el)el.value="";
+        if(lastStation)setStationTab(lastStation);
+        await load();
+      }
+      if(failed.length){
+        toast.error(failed.slice(0,3).join("\n")+(failed.length>3?`\n… (+${failed.length-3})`:"" ));
+      }
     }finally{
+      setUpProgress(null);
       setBusy(false);
     }
   }
@@ -215,31 +248,43 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
   return <section className="space-y-5">
     {isAdmin&&<div className="panel p-5 space-y-4">
       <div>
-        <h2 className="font-semibold text-base flex items-center gap-2"><Upload size={17}/>{en?"Upload Monthly CWA WBGT CSV":"上傳氣象署 WBGT 月資料（自動壓縮為 ZIP 存檔）"}</h2>
-        <p className="text-xs text-slate-500 mt-1">{en?"Upload a monthly CSV (or ZIP). Re-uploading the same station type and month automatically creates a new version (v2, v3...) and preserves history.":"上傳單月 CSV（或 ZIP）後，系統會自動以 ZIP 壓縮儲存節省空間；同分類同月份重新上傳時會自動遞增版本號（v1, v2...）並保留歷史版本。"}</p>
+        <h2 className="font-semibold text-base flex items-center gap-2"><Upload size={17}/>{en?"Upload Monthly CWA WBGT CSV (Batch Supported)":"批次上傳氣象署 WBGT 月資料（自動壓縮為 ZIP 存檔）"}</h2>
+        <p className="text-xs text-slate-500 mt-1">{en?"Select one or multiple CSV/ZIP files. Filenames like 199001_auto_hr.csv or 199001_cwa_hr.csv automatically detect station type and year-month. Re-uploading the same month creates a new version (v2, v3...).":"可一次選取多個 CSV（或 ZIP）檔案。檔名如 199001_auto_hr.csv 或 199001_cwa_hr.csv 會自動辨識測站分類與年月；同分類同月份重傳會自動遞增版本號（v1, v2...）。"}</p>
       </div>
       <form onSubmit={handleUpload} className="grid gap-3 md:grid-cols-5 items-end">
         <div>
           <Label htmlFor="wbgt-station">{en?"Station Type":"測站分類"}</Label>
-          <select id="wbgt-station" className="mt-1 h-10 w-full rounded-md border bg-white px-3 text-sm" value={upStation} onChange={e=>setUpStation(e.target.value as "AUTO"|"STD")}>
+          <select id="wbgt-station" className="mt-1 h-10 w-full rounded-md border bg-white px-3 text-sm" value={upStation} onChange={e=>setUpStation(e.target.value as "AUTO_DETECT"|"AUTO"|"STD")}>
+            <option value="AUTO_DETECT">{en?"Auto-detect from filename (*_auto / *_cwa)":"依檔名自動辨識（*_auto / *_cwa）"}</option>
             <option value="AUTO">{en?"AUTO STATION":"自動測站 (AUTO STATION)"}</option>
             <option value="STD">{en?"STD STATION":"局屬測站 (STD STATION)"}</option>
           </select>
         </div>
         <div>
-          <Label htmlFor="wbgt-month">{en?"Year-Month":"資料月份"}</Label>
+          <Label htmlFor="wbgt-month">{en?"Default Month (if not in filename)":"預設月份（檔名未含年月時套用）"}</Label>
           <Input id="wbgt-month" type="month" required value={upMonth} onChange={e=>setUpMonth(e.target.value)}/>
         </div>
         <div>
-          <Label htmlFor="wbgt-upload-file">{en?"CSV / ZIP File":"CSV 或 ZIP 檔案"}</Label>
-          <Input id="wbgt-upload-file" type="file" accept=".csv,.zip" required onChange={e=>setUpFile(e.target.files?.[0]||null)}/>
+          <Label htmlFor="wbgt-upload-file">{en?"CSV / ZIP Files (Multiple)":"CSV 或 ZIP 檔案（可多選）"}</Label>
+          <Input id="wbgt-upload-file" type="file" accept=".csv,.zip" multiple required onChange={e=>setUpFiles(Array.from(e.target.files||[]))}/>
         </div>
         <div>
           <Label htmlFor="wbgt-note">{en?"Version Note (optional)":"版本／更新說明（選填）"}</Label>
           <Input id="wbgt-note" maxLength={500} value={upNote} onChange={e=>setUpNote(e.target.value)} placeholder={en?"e.g. Fixed station coordinates":"例如：程式修正後重新產出"}/>
         </div>
-        <Button type="submit" disabled={busy||!upFile}>{busy?(en?"Uploading…":"處理中…"):(en?"Upload & Compress":"上傳並壓縮存檔")}</Button>
+        <Button type="submit" disabled={busy||!upFiles.length}>{busy?(en?"Uploading…":"處理中…"):(en?`Upload (${upFiles.length})`:`上傳並壓縮 (${upFiles.length})`)}</Button>
       </form>
+      {upProgress&&<div className="rounded border border-teal-200 bg-teal-50 p-3 text-xs text-teal-900 space-y-1.5">
+        <div className="font-semibold">{en?`Uploading ${upProgress.done + 1} / ${upProgress.total}: ${upProgress.current}`:`正在上傳第 ${upProgress.done + 1} / ${upProgress.total} 個檔案：${upProgress.current}`}</div>
+        <progress className="h-2 w-full accent-teal-700" value={upProgress.done} max={upProgress.total}/>
+      </div>}
+      {!upProgress&&upFiles.length>0&&<div className="rounded border bg-slate-50 p-3 text-xs text-slate-700 space-y-1">
+        <div className="font-semibold">{en?`Selected ${upFiles.length} file(s):`:`已選擇 ${upFiles.length} 個檔案（預覽辨識結果）：`}</div>
+        <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+          {upFiles.slice(0,30).map((f,idx)=>{const p=parseClientFilename(f.name);const st=upStation==="AUTO_DETECT"?(p.station||"AUTO"):upStation;const ym=p.ym||upMonth;return <span key={idx} className="rounded border bg-white px-2 py-0.5 font-mono">{f.name} → <strong>{st}</strong> · {ym}</span>;})}
+          {upFiles.length>30&&<span className="text-slate-500">… (+{upFiles.length-30})</span>}
+        </div>
+      </div>}
     </div>}
 
     <div className="panel p-5 space-y-4">
