@@ -6,10 +6,12 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 
-type Applicant=MemberProfile&{email:string;name:string;nickname?:string|null;active:number};
-export default function RegistrationReviews({members,busy,isEnglish:en,onReview,onGrant,mailConfigured,onMailSettings}:{members:Applicant[];busy:boolean;isEnglish:boolean;
-  mailConfigured:boolean;onMailSettings:()=>void;onReview:(email:string,decision:string,note:string)=>Promise<boolean>;onGrant:(email:string)=>void}) {
+type Applicant=MemberProfile&{email:string;name:string;nickname?:string|null;active:number;role?:string};
+export default function RegistrationReviews({members,busy,isEnglish:en,onReview,onGrant,mailConfigured,onMailSettings,notifyEmails=[],onSaveNotifyEmails}:{members:Applicant[];busy:boolean;isEnglish:boolean;
+  mailConfigured:boolean;onMailSettings:()=>void;onReview:(email:string,decision:string,note:string)=>Promise<boolean>;onGrant:(email:string)=>void;notifyEmails?:string[];onSaveNotifyEmails?:(emails:string[])=>Promise<boolean>}) {
   const [filter,setFilter]=useState('pending_review'),[search,setSearch]=useState(''),[notes,setNotes]=useState<Record<string,string>>({});
+  const [selectedNotify,setSelectedNotify]=useState<string[]>(notifyEmails);
+  const adminCandidates=members.filter(m=>m.role==='admin'&&m.active===1&&!m.email.endsWith('@local.aslung'));
   const applications=members.filter(m=>m.registered_at);
   const names=countryOptions(en?'en':'zh-Hant');
   const labels:Record<string,string>=en?{pending_email:'Awaiting email verification',pending_review:'Awaiting review',approved:'Approved',rejected:'Rejected'}:
@@ -20,6 +22,17 @@ export default function RegistrationReviews({members,busy,isEnglish:en,onReview,
     <div><h2 className="text-lg font-semibold">{en?'Registration applications':'會員註冊申請'} <span className="text-teal-700">{applications.filter(m=>m.registration_status==='pending_review').length}</span></h2>
       <p className="text-sm text-slate-500 mt-1">{en?'Email verification is required before approval. Assign data permissions separately after approval.':'完成 Email 驗證後才能核准帳號；核准後請另外設定設備、地點與資料期間授權。'}</p></div>
     {!mailConfigured&&<div role="status" className="bg-amber-50 border border-amber-200 rounded p-3 text-sm space-y-2"><p>{en?'Registration email is not configured. Set the SMTP host and sender before accepting new applications.':'註冊郵件尚未設定。請先填寫 SMTP 主機與寄件者地址，才能接受新註冊申請及寄送驗證信。'}</p><Button type="button" variant="outline" onClick={onMailSettings}>{en?'Configure email':'設定郵件'}</Button></div>}
+    {onSaveNotifyEmails&&adminCandidates.length>0&&<details className="rounded-lg border bg-slate-50/70 p-3 text-xs space-y-2">
+      <summary className="cursor-pointer font-semibold text-slate-700">{en?`Admin email alerts for new applications (${selectedNotify.length} selected)`:`新申請會員通知管理員設定（已選 ${selectedNotify.length} 位）`}</summary>
+      <p className="text-slate-500 mt-1">{en?'Send an email notification to the selected administrators whenever a new applicant verifies their email and enters pending review.':'當新會員完成 Email 驗證並進入「待審核」狀態時，系統將自動寄送通知信給以下勾選的管理員。'}</p>
+      <div className="flex flex-wrap gap-3 pt-1">
+        {adminCandidates.map(a=>{const checked=selectedNotify.includes(a.email.toLowerCase());return <label key={a.email} className="inline-flex items-center gap-1.5 rounded border bg-white px-2.5 py-1">
+          <input type="checkbox" disabled={busy} checked={checked} onChange={e=>{const em=a.email.toLowerCase();setSelectedNotify(prev=>e.target.checked?[...new Set([...prev,em])]:prev.filter(x=>x!==em));}}/>
+          <span>{a.name} ({a.email})</span>
+        </label>;})}
+      </div>
+      <div className="pt-1"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>void onSaveNotifyEmails(selectedNotify)}>{en?'Save notification recipients':'儲存通知名單'}</Button></div>
+    </details>}
     <div className="flex flex-wrap gap-3"><select aria-label={en?'Application status':'申請狀態'} className="border rounded px-3 py-2 text-sm" value={filter} onChange={e=>setFilter(e.target.value)}>
       <option value="all">{en?'All applications':'所有申請'}</option>{Object.entries(labels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
       <Input className="min-w-0 flex-1 basis-60" aria-label={en?'Search applications':'搜尋註冊申請'} placeholder={en?'Name, country, institution or project':'姓名、國家、機構或計畫'} value={search} onChange={e=>setSearch(e.target.value)}/></div>

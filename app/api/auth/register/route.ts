@@ -19,7 +19,10 @@ export async function POST(request:Request) {
     rateLimitRegistration(d,'site',100);
     const ip=clientIp(request)||'unknown';
     rateLimitRegistration(d,'ip:'+ip,20);
-    if(input.action==='verify')verifyRegistration(d,input.token);
+    if(input.action==='verify'){
+      const applicant=verifyRegistration(d,input.token);
+      if(applicant){try{await registrationMailer().notifyAdminsNewApplication(applicant);}catch(e){console.error('[registration-notify]',e);}}
+    }
     else if(input.action==='resend')await resendVerification(d,input,verification);
     else if(input.action===undefined||input.action==='register')await registerMember(d,input,verification);
     else throw new AppError(400,'無效的操作 / Invalid action.');

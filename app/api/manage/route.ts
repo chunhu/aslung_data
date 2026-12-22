@@ -101,7 +101,7 @@ export async function GET(request:Request){try{
  const m=await identity(request);const isAdmin=m.role==="admin";
  // Keep legacy clients compatible; the workspace requests only its current page.
  const scope=request?new URL(request.url).searchParams.get('scope')||'full':'full';
- const scopes=['full','bootstrap','news','articles','docs','realtime','data','devices','maintenance','calibration','archives','candidate-sync','nas-backup','personal','hobo','garmin','members','permissions','locations','labs','maintainers','alerts','files','connection','waf','activity','disposable-email-records','homepage','feature-access'];
+ const scopes=['full','bootstrap','news','articles','docs','messages','realtime','data','devices','maintenance','calibration','archives','candidate-sync','nas-backup','personal','hobo','garmin','members','permissions','locations','labs','maintainers','alerts','files','connection','waf','activity','disposable-email-records','homepage','feature-access'];
  if(!scopes.includes(scope))throw new AppError(400,'無效的工作空間頁面。');
  if(m.role==='basic'){
    if(!['full','bootstrap','news','articles','files'].includes(scope))throw new AppError(403,'一般會員僅可使用最新消息、文章專區與檔案專區。');
@@ -742,6 +742,13 @@ async function handlePOST(r: Request){try{
   const { checkAndSendOfflineAlerts } = await import("@/lib/alerts");
   const result = await checkAndSendOfflineAlerts({ force: false });
   return Response.json({ok:true,result});
+} else if(p.action==="registrationNotifySettings"){
+  requireAdmin();
+  const list=Array.isArray(p.emails)?p.emails.map((v:any)=>String(v||"").trim().toLowerCase()).filter(Boolean):[];
+  const validAdmins=new Set(((await db().prepare("SELECT email FROM members WHERE role='admin' AND active=1").all()).results as any[]).map(r=>String(r.email).toLowerCase()));
+  const chosen=list.filter((e:string)=>validAdmins.has(e));
+  await db().prepare("UPDATE alert_settings SET registration_notify_emails=? WHERE id=1").bind(JSON.stringify(chosen)).run();
+  return Response.json({ok:true,emails:chosen});
 } else if(p.action==="alertSettingsUpdate" || p.action==="alertSettings"){
   requireAdmin();
   const enabled=p.enabled?1:0;

@@ -3,7 +3,7 @@ import {getConnection} from './store.mjs';
 import {RegistrationError} from './registration.mjs';
 
 export function registrationMailer() {
-  const settings=getConnection().prepare('SELECT smtp_host,smtp_port,smtp_user,smtp_pass,smtp_from FROM alert_settings WHERE id=1').get() as any;
+  const settings=getConnection().prepare('SELECT smtp_host,smtp_port,smtp_user,smtp_pass,smtp_from,registration_notify_emails FROM alert_settings WHERE id=1').get() as any;
   let origin:URL;
   try {origin=new URL(process.env.APP_ORIGIN || '');if(!['http:','https:'].includes(origin.protocol))throw new Error();}
   catch {throw new RegistrationError(503,'註冊服務尚未設定網站網址 / Registration website URL is not configured.');}
@@ -75,6 +75,34 @@ export function registrationMailer() {
         text:approved
           ? `Your ASLUNG account has been approved. Data access is assigned separately by an administrator.\n您的 ASLUNG 帳號已通過審核，設備與資料期間將由管理員另行授權。\n${new URL('/login',origin).href}`
           : 'Your ASLUNG application was not approved. Please contact your project coordinator.\n您的 ASLUNG 註冊申請未通過審核，請聯絡合作計畫窗口。'});
+    },
+    async notifyAdminsNewApplication(applicant:{email:string;name?:string;nickname?:string;country?:string;institution?:string;project_name?:string;requested_access?:string}) {
+      const raw=String(settings?.registration_notify_emails||'').trim();
+      if(!raw)return;
+      let emails:string[]=[];
+      try{const parsed=JSON.parse(raw);if(Array.isArray(parsed))emails=parsed.map(v=>String(v).trim()).filter(Boolean);}
+      catch{emails=raw.split(/[,\s;]+/).map(v=>v.trim()).filter(Boolean);}
+      if(!emails.length)return;
+      const reviewUrl=new URL('/#members',origin).href;
+      await transport.sendMail({
+        from:settings.smtp_from,
+        to:emails,
+        subject:`ASLUNG — 新會員申請待審核 / New member application (${applicant.name||applicant.email})`,
+        text:[
+          '有新會員已完成 Email 驗證，正等待管理員審核：',
+          `姓名：${applicant.name||'—'}`,
+          `帳號：${applicant.nickname||'—'}`,
+          `Email：${applicant.email}`,
+          `國家／機構：${applicant.country||'—'} / ${applicant.institution||'—'}`,
+          `合作計畫：${applicant.project_name||'—'}`,
+          `申請資料範圍：${applicant.requested_access||'—'}`,
+          `前往審核：${reviewUrl}`,
+          '',
+          'A new member has verified their email and is awaiting administrator review:',
+          `Name: ${applicant.name||'—'} (${applicant.email})`,
+          `Review here: ${reviewUrl}`,
+        ].join('\n'),
+      });
     }
   };
 }
