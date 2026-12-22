@@ -8,7 +8,9 @@ type Filters={from:string;to:string;kind:string;engine:string;rule:string;q:stri
 const defaults:Filters={from:'',to:'',kind:'waf.audit',engine:'',rule:'',q:'',outcome:'',source_ip:'',proxy_ip:'',traffic:'security'};
 export default function WafEventsView({api,isEnglish:en,formatTime}:Props){
  const [filters,setFilters]=useState(defaults),[applied,setApplied]=useState(defaults),[data,setData]=useState<any>(null),[status,setStatus]=useState<any>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
- const [control,setControl]=useState<any>(null),[targetMode,setTargetMode]=useState('On'),[password,setPassword]=useState(''),[confirmed,setConfirmed]=useState(false),[changing,setChanging]=useState(false),[changeMessage,setChangeMessage]=useState('');
+ const [control,setControl]=useState<any>(null),[blocklist,setBlocklist]=useState<any>(null),[targetMode,setTargetMode]=useState('On'),[password,setPassword]=useState(''),[confirmed,setConfirmed]=useState(false),[changing,setChanging]=useState(false),[changeMessage,setChangeMessage]=useState('');
+ const [banIp,setBanIp]=useState(''),[banNote,setBanNote]=useState(''),[banMinutes,setBanMinutes]=useState('0'),[banBusy,setBanBusy]=useState(false),[banMsg,setBanMsg]=useState('');
+ const [autoEnabled,setAutoEnabled]=useState(true),[autoThreshold,setAutoThreshold]=useState('50'),[autoWindow,setAutoWindow]=useState('300'),[autoDuration,setAutoDuration]=useState('60');
  const sequence=useRef(0),controller=useRef<AbortController|null>(null),statusSequence=useRef(0);
  async function load(value:Filters,before?:string){
   controller.current?.abort();const requestController=new AbortController();controller.current=requestController;
@@ -17,6 +19,7 @@ export default function WafEventsView({api,isEnglish:en,formatTime}:Props){
    const params=new URLSearchParams(value);if(before)params.set('before',before);
    const result=await api('/api/waf?'+params,{signal:requestController.signal});if(id!==sequence.current)return;
    setData((old:any)=>before?{...result,rows:[...(old?.rows||[]),...result.rows]}:result);setStatus(result.status);setControl(result.control);
+   if(result.blocklist){setBlocklist(result.blocklist);if(result.blocklist.policy){setAutoEnabled(!!result.blocklist.policy.enabled);setAutoThreshold(String(result.blocklist.policy.threshold));setAutoWindow(String(result.blocklist.policy.window_seconds));setAutoDuration(String(result.blocklist.policy.duration_minutes));}}
    setApplied(result.filters);if(!before)setFilters(result.filters);
   }catch(e){if(id===sequence.current&&(e as Error).name!=='AbortError'){setData(null);setStatus(null);setControl(null);setError((e as Error).message)}}
   finally{if(id===sequence.current)setBusy(false)}
@@ -25,7 +28,7 @@ export default function WafEventsView({api,isEnglish:en,formatTime}:Props){
   void load(defaults);let alive=true;const abort=new AbortController();
   const timer=setInterval(async()=>{
    if(document.visibilityState==='hidden')return;const id=++statusSequence.current;
-   try{const result=await api('/api/waf?status=1',{signal:abort.signal});if(alive&&id===statusSequence.current){setStatus(result.status);setControl(result.control)}}
+   try{const result=await api('/api/waf?status=1',{signal:abort.signal});if(alive&&id===statusSequence.current){setStatus(result.status);setControl(result.control);if(result.blocklist)setBlocklist(result.blocklist)}}
    catch(e){if(alive&&id===statusSequence.current&&(e as Error).name!=='AbortError'){setStatus(null);setControl(null);setError((e as Error).message);if([401,403].includes((e as any).status))setData(null)}}
   },15000);
   return()=>{alive=false;clearInterval(timer);abort.abort();sequence.current++;controller.current?.abort()};
@@ -41,6 +44,14 @@ export default function WafEventsView({api,isEnglish:en,formatTime}:Props){
   }catch(e){setError((e as Error).message);try{const fresh=await api('/api/waf?status=1');setStatus(fresh.status);setControl(fresh.control)}catch{setControl(null)}}
   finally{setChanging(false)}
  }
+ async function blocklistAction(payload:any,msg:string){
+  if(banBusy)return;setBanBusy(true);setBanMsg('');setError('');
+  try{
+   const res=await api('/api/waf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+   setBlocklist(res.blocklist);setBanMsg(msg);
+  }catch(e){setError((e as Error).message);}finally{setBanBusy(false);}
+ }
+ const blockedSet=new Set<string>([...(blocklist?.manual||[]),...(blocklist?.auto||[])].map((x:any)=>x.ip));
  const wording:Record<string,[string,string]>={healthy:['最近檢查正常','Recent checks healthy'],unavailable:['尚無狀態資料','Status unavailable'],stale:['心跳過期／時間異常','Stale heartbeat or clock issue'],stopped:['收集程序已停止','Collector stopped'],storage_error:['紀錄儲存異常','Event storage error'],proxy_unhealthy:['WAF／網站連線異常','WAF/backend check failed']};
  const mode=(value:string)=>value==='DetectionOnly'?(en?'Observation (DetectionOnly)':'觀察模式（DetectionOnly）'):value==='On'||value==='Enabled'?(en?'Blocking mode (On)':'阻擋模式（On）'):value==='Off'||value==='Disabled'?(en?'Disabled':'未啟用'):(en?'Not yet confirmed':'尚待紀錄確認');
  const outcomeLabel=(value:string)=>({blocked:en?'WAF blocked':'WAF 已阻擋',observed:en?'Observed only':'僅觀察',unconfirmed:en?'No blocking evidence':'未確認 WAF 阻擋',diagnostic:en?'Diagnostic':'診斷摘要',health_check:en?'Normal health check':'正常健康檢查'})[value]||'—';
@@ -80,6 +91,46 @@ export default function WafEventsView({api,isEnglish:en,formatTime}:Props){
    {status?.configured_engine&&status?.observed_engine&&status.configured_engine!==status.observed_engine&&<p role="alert" className="text-red-700">{en?'Configured mode differs from the latest audit. Investigate before relying on protection.':'設定模式與最近稽核模式不一致，請先檢查設定與驗證結果。'}</p>}
   </div>
   <div className="panel p-6 space-y-4">
+   <div className="flex flex-wrap items-start justify-between gap-3">
+    <div>
+     <h2 className="text-lg font-semibold">{en?'IP Blocklist, Auto-Ban & Rate Limit':'IP 黑名單、高頻自動封鎖與速率限制'}</h2>
+     <p className="mt-1 text-xs text-slate-500">{en?'Blocked IPs are rejected directly at the Nginx/WAF layer (HTTP 403) before reaching the app. Nginx rate limiting (30 req/s, burst 80) is also active.':'列入名單的 IP 會在 Nginx／WAF 層直接回傳 403 拒絕，不消耗後端資源；同時已啟用 Nginx 速率限制（30 req/s、burst 80）。'}</p>
+    </div>
+    <span className="rounded bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">{en?'Active blocks':'目前封鎖中'}：{blocklist?.active_count??0}</span>
+   </div>
+   {banMsg&&<p role="status" className="text-sm text-teal-800">{banMsg}</p>}
+   <div className="grid gap-4 lg:grid-cols-2">
+    <form className="rounded-lg border border-slate-200 p-4 space-y-3" onSubmit={e=>{e.preventDefault();void blocklistAction({action:'blocklistPolicy',enabled:autoEnabled,threshold:Number(autoThreshold),window_seconds:Number(autoWindow),duration_minutes:Number(autoDuration)},en?'Auto-ban policy saved.':'已儲存高頻自動封鎖規則。');}}>
+     <h3 className="font-semibold text-sm">{en?'High-frequency Auto-Ban':'高頻攻擊自動暫時封鎖'}</h3>
+     <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={autoEnabled} onChange={e=>setAutoEnabled(e.target.checked)}/><span>{en?'Automatically ban IPs with repeated WAF blocks':'自動暫時封鎖短時間內多次觸發 WAF 阻擋的來源 IP'}</span></label>
+     <div className="grid grid-cols-3 gap-2 text-xs">
+      <label>{en?'Threshold (blocks)':'阻擋次數門檻'}<Input type="number" min={5} max={10000} value={autoThreshold} onChange={e=>setAutoThreshold(e.target.value)}/></label>
+      <label>{en?'Window (sec)':'統計時間（秒）'}<Input type="number" min={10} max={86400} value={autoWindow} onChange={e=>setAutoWindow(e.target.value)}/></label>
+      <label>{en?'Ban (min)':'封鎖時長（分）'}<Input type="number" min={1} max={43200} value={autoDuration} onChange={e=>setAutoDuration(e.target.value)}/></label>
+     </div>
+     <Button size="sm" disabled={banBusy||!blocklist?.available}>{en?'Save auto-ban policy':'儲存自動封鎖規則'}</Button>
+    </form>
+    <form className="rounded-lg border border-slate-200 p-4 space-y-3" onSubmit={async e=>{e.preventDefault();if(!banIp.trim())return;await blocklistAction({action:'blocklistAdd',ip:banIp.trim(),note:banNote.trim(),duration_minutes:Number(banMinutes)},en?`Blocked ${banIp.trim()}`:`已封鎖 ${banIp.trim()}`);setBanIp('');setBanNote('');}}>
+     <h3 className="font-semibold text-sm">{en?'Manual IP Block':'手動新增封鎖 IP'}</h3>
+     <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-xs">
+      <label>{en?'IP address':'IP 位址'}<Input placeholder="129.212.209.184" value={banIp} onChange={e=>setBanIp(e.target.value)} required/></label>
+      <label>{en?'Note':'備註'}<Input placeholder={en?'Scanner / Abuse':'掃描器／異常'} maxLength={200} value={banNote} onChange={e=>setBanNote(e.target.value)}/></label>
+      <label>{en?'Duration':'封鎖期限'}<select className="block h-9 w-full rounded border px-2 bg-white" value={banMinutes} onChange={e=>setBanMinutes(e.target.value)}><option value="0">{en?'Permanent':'永久封鎖'}</option><option value="60">{en?'1 hour':'1 小時'}</option><option value="1440">{en?'24 hours':'24 小時'}</option><option value="10080">{en?'7 days':'7 天'}</option></select></label>
+     </div>
+     <Button size="sm" disabled={banBusy||!blocklist?.available}>{en?'Block IP':'加入封鎖名單'}</Button>
+    </form>
+   </div>
+   {(!!blocklist?.manual?.length||!!blocklist?.auto?.length)&&<div className="overflow-auto border rounded max-h-64">
+    <table className="w-full text-left text-xs">
+     <thead className="bg-slate-50"><tr><th className="p-2">{en?'Type':'類型'}</th><th className="p-2">IP</th><th className="p-2">{en?'Reason / Note':'原因／備註'}</th><th className="p-2">{en?'Expires':'到期時間'}</th><th className="p-2">{en?'Action':'操作'}</th></tr></thead>
+     <tbody>
+      {(blocklist.manual||[]).map((item:any)=><tr key={'m-'+item.ip} className="border-t"><td className="p-2"><span className="rounded bg-rose-100 px-1.5 py-0.5 text-rose-800">{en?'Manual':'手動'}</span></td><td className="p-2 font-mono">{item.ip}</td><td className="p-2">{item.note||'—'}</td><td className="p-2 whitespace-nowrap">{item.expires_at?time(item.expires_at):(en?'Permanent':'永久')}</td><td className="p-2"><Button size="sm" variant="outline" disabled={banBusy} onClick={()=>void blocklistAction({action:'blocklistRemove',ip:item.ip},en?`Unblocked ${item.ip}`:`已解除封鎖 ${item.ip}`)}>{en?'Unblock':'解除'}</Button></td></tr>)}
+      {(blocklist.auto||[]).map((item:any)=><tr key={'a-'+item.ip} className="border-t"><td className="p-2"><span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">{en?'Auto':'自動'}</span></td><td className="p-2 font-mono">{item.ip}</td><td className="p-2">{item.note||'—'}</td><td className="p-2 whitespace-nowrap">{time(item.expires_at)}</td><td className="p-2"><Button size="sm" variant="outline" disabled={banBusy} onClick={()=>void blocklistAction({action:'blocklistRemove',ip:item.ip},en?`Unblocked ${item.ip}`:`已解除封鎖 ${item.ip}`)}>{en?'Unblock':'解除'}</Button></td></tr>)}
+     </tbody>
+    </table>
+   </div>}
+  </div>
+  <div className="panel p-6 space-y-4">
    <h2 className="text-lg font-semibold">{en?'Detection events':'偵測事件查詢'}</h2>
    <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" onSubmit={event=>{event.preventDefault();void load(filters)}}>
     <label className="text-sm">{en?'From (Taiwan)':'開始日期（臺灣）'}<Input type="date" value={filters.from} onChange={e=>update('from',e.target.value)}/></label>
@@ -105,7 +156,7 @@ export default function WafEventsView({api,isEnglish:en,formatTime}:Props){
      <h3 className="font-semibold">{en?'Source IP statistics':'來源 IP 統計'}</h3>
      <p className="text-xs text-slate-500">{en?'Based on matching retained audit events across all pages; includes anomalies and verification traffic, excludes verified normal internal checks. Diagnostic lines are not counted as requests.':'依目前篩選及保留範圍統計，涵蓋所有分頁並包含異常與驗證流量，排除已確認正常的內部檢查；規則診斷不當作請求計數。'}</p>
      <p className="text-sm">{en?'Identified source IPs':'已確認來源 IP 數'} {data.ip_count} · {en?'Audits with unconfirmed source':'來源未確認稽核'} {data.unresolved_audits}</p>
-     <div className="max-h-80 overflow-auto"><table className="w-full whitespace-nowrap text-left text-xs"><thead><tr>{(en?['Source IP','Events','Blocked','Observed','Latest event','Latest block','Proxy IPs']:['來源 IP','偵測事件數','阻擋次數','僅觀察','最近發生時間','最近阻擋時間','代理 IP']).map(v=><th key={v} className="p-2">{v}</th>)}</tr></thead><tbody>{data.ip_stats?.map((r:any)=><tr key={r.source_ip} className="border-t"><td className="p-2 font-mono"><button type="button" className="underline" disabled={busy} onClick={()=>void load({...applied,source_ip:r.source_ip})}>{r.source_ip}</button></td><td className="p-2">{r.events}</td><td className="p-2 font-semibold text-red-700">{r.blocked}</td><td className="p-2">{r.observed}</td><td className="p-2">{time(r.last_seen)}</td><td className="p-2">{time(r.last_blocked)}</td><td className="p-2 font-mono">{r.proxy_ips.join(', ')}</td></tr>)}</tbody></table></div>
+     <div className="max-h-80 overflow-auto"><table className="w-full whitespace-nowrap text-left text-xs"><thead><tr>{(en?['Source IP','Events','Blocked','Observed','Latest event','Latest block','Proxy IPs','Action']:['來源 IP','偵測事件數','阻擋次數','僅觀察','最近發生時間','最近阻擋時間','代理 IP','封鎖操作']).map(v=><th key={v} className="p-2">{v}</th>)}</tr></thead><tbody>{data.ip_stats?.map((r:any)=><tr key={r.source_ip} className="border-t"><td className="p-2 font-mono"><button type="button" className="underline" disabled={busy} onClick={()=>void load({...applied,source_ip:r.source_ip})}>{r.source_ip}</button></td><td className="p-2">{r.events}</td><td className="p-2 font-semibold text-red-700">{r.blocked}</td><td className="p-2">{r.observed}</td><td className="p-2">{time(r.last_seen)}</td><td className="p-2">{time(r.last_blocked)}</td><td className="p-2 font-mono">{r.proxy_ips.join(', ')}</td><td className="p-2">{blockedSet.has(r.source_ip)?<Button size="sm" variant="outline" disabled={banBusy} onClick={()=>void blocklistAction({action:'blocklistRemove',ip:r.source_ip},en?`Unblocked ${r.source_ip}`:`已解除封鎖 ${r.source_ip}`)}>{en?'Unblock':'解除封鎖'}</Button>:<Button size="sm" variant="outline" disabled={banBusy||!blocklist?.available} onClick={()=>void blocklistAction({action:'blocklistAdd',ip:r.source_ip,note:en?'Blocked from WAF stats':`WAF 統計一鍵封鎖（阻擋 ${r.blocked} 次）`,duration_minutes:0},en?`Blocked ${r.source_ip}`:`已封鎖 ${r.source_ip}`)}>{en?'Block':'封鎖'}</Button>}</td></tr>)}</tbody></table></div>
      {!data.ip_stats?.length&&<p className="text-sm">{en?'No identified source IP in matching retained audits. Legacy or untrusted forwarded addresses are not inferred.':'目前沒有可確認來源 IP 的符合稽核；舊紀錄或未受信任的轉送來源不會被推定為訪客 IP。'}</p>}
      {data.ip_stats_truncated&&<p className="text-xs text-amber-800">{en?'Showing the top 100 source IPs. Narrow the date or IP filter for more.':'僅顯示前 100 個來源 IP，請縮小日期或 IP 條件查詢。'}</p>}
     </div>

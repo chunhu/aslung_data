@@ -6,6 +6,16 @@ map $http_x_forwarded_proto $aslung_scheme {
 }
 map $aslung_scheme $aslung_port { default 80; https 443; }
 map $http_upgrade $aslung_connection { default upgrade; '' close; }
+map $http_x_forwarded_for $aslung_ip_blocked {
+    default 0;
+    include /var/lib/aslung-waf-control/blocked_ips.conf;
+}
+map $http_x_forwarded_for $aslung_rate_key {
+    default $binary_remote_addr;
+    ~.+ $http_x_forwarded_for;
+}
+limit_req_zone $aslung_rate_key zone=aslung_rate:10m rate=30r/s;
+limit_req_status 429;
 
 server {
     listen 8080 default_server;
@@ -24,7 +34,30 @@ server {
     modsecurity_transaction_id "$request_id";
     add_header X-ASLUNG-WAF-Request-ID $request_id always;
 
+    if ($aslung_ip_blocked = 1) {
+        return 403;
+    }
+
+    location = /api/health {
+        set $aslung_backend http://app:3000;
+        proxy_pass $aslung_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $aslung_scheme;
+        proxy_set_header X-Forwarded-Port $aslung_port;
+        proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+        proxy_set_header X-Real-IP $http_x_forwarded_for;
+        proxy_set_header Proxy "";
+        proxy_set_header X-ASLUNG-Internal-Check "";
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 30s;
+        proxy_buffering off;
+        proxy_redirect off;
+    }
+
     location / {
+        limit_req zone=aslung_rate burst=80 nodelay;
         # Variable proxy_pass + Docker DNS follows app container IP changes.
         set $aslung_backend http://app:3000;
         proxy_pass $aslung_backend;

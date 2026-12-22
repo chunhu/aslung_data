@@ -131,7 +131,7 @@ func sanitize(line []byte) event {
 	}
 	return e
 }
-func consume(r io.Reader, out io.Writer, mu *sync.Mutex, journals ...*journal) {
+func consume(r io.Reader, out io.Writer, mu *sync.Mutex, bl *blocklistManager, journals ...*journal) {
 	b := bufio.NewReaderSize(r, 64*1024)
 	for {
 		var line []byte
@@ -164,6 +164,9 @@ func consume(r io.Reader, out io.Writer, mu *sync.Mutex, journals ...*journal) {
 		mu.Lock()
 		for _, j := range journals {
 			e = j.append(e)
+		}
+		if bl != nil {
+			bl.observe(e)
 		}
 		json.NewEncoder(out).Encode(e)
 		mu.Unlock()
@@ -204,6 +207,7 @@ func main() {
 		os.Exit(2)
 	}
 	var controller *control
+	var bl *blocklistManager
 	if directory := os.Getenv("WAF_CONTROL_DIR"); directory != "" {
 		var err error
 		controller, err = newControl(directory, os.Getenv("MODSEC_RULE_ENGINE"))
@@ -211,6 +215,12 @@ func main() {
 			json.NewEncoder(os.Stdout).Encode(event{Type: "waf.runtime", Kind: "control-start-failed"})
 			os.Exit(2)
 		}
+		bl, err = newBlocklistManager(directory)
+		if err != nil {
+			json.NewEncoder(os.Stdout).Encode(event{Type: "waf.runtime", Kind: "blocklist-start-failed"})
+			os.Exit(2)
+		}
+		controller.blocklist = bl
 		_ = os.Setenv("MODSEC_RULE_ENGINE", controller.state.Mode)
 	}
 	var journals []*journal
@@ -253,9 +263,14 @@ func main() {
 	heartbeatDone := make(chan struct{})
 	go func() {
 		defer close(heartbeatDone)
+		ticks := 0
 		for {
 			for _, j := range journals {
 				_ = j.heartbeat(true, proxyHealthy())
+			}
+			ticks++
+			if bl != nil && ticks%12 == 0 {
+				bl.pruneAndReload()
 			}
 			select {
 			case <-stopHeartbeat:
@@ -274,8 +289,8 @@ func main() {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); consume(stdout, os.Stdout, &mu, journals...) }()
-	go func() { defer wg.Done(); consume(stderr, os.Stdout, &mu, journals...) }()
+	go func() { defer wg.Done(); consume(stdout, os.Stdout, &mu, bl, journals...) }()
+	go func() { defer wg.Done(); consume(stderr, os.Stdout, &mu, bl, journals...) }()
 	wg.Wait()
 	err = child.Wait()
 	close(stopHeartbeat)

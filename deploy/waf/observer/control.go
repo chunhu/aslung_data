@@ -31,6 +31,7 @@ type control struct {
 	journal   *journal
 	degraded  bool
 	cleanup   *cleanupPlan
+	blocklist *blocklistManager
 	apply     func(string) error
 	verify    func(string) (string, error)
 }
@@ -195,6 +196,10 @@ func (c *control) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reply := func(status int, value any) { w.WriteHeader(status); _ = json.NewEncoder(w).Encode(value) }
 	if r.URL.Path == "/cleanup" {
 		c.serveCleanup(w, r)
+		return
+	}
+	if r.URL.Path == "/blocklist" {
+		c.serveBlocklist(w, r)
 		return
 	}
 	if r.URL.Path != "/mode" {
