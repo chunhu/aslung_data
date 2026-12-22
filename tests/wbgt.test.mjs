@@ -13,6 +13,7 @@ import {
   previewWbgtVersion,
   setCurrentWbgtVersion,
   deleteWbgtMonth,
+  deleteWbgtBatch,
   recordWbgtDownload,
   enqueueWbgtBatchExport,
   getWbgtExportJobFile,
@@ -126,6 +127,11 @@ test('WBGT upload compresses CSV to ZIP, tracks versions, previews 100 rows, log
     await deleteWbgtMonth(d, 'AUTO', '1990-01');
     const afterDelete = listWbgtData(d, {isAdmin: true, ownerEmail: 'chunhu.liu@gmail.com'});
     assert.ok(!afterDelete.files.some(f => f.station_type === 'AUTO' && f.year_month === '1990-01'));
+    const stdRow = afterDelete.files.find(f => f.station_type === 'STD' && f.year_month === '1990-01');
+    assert.ok(stdRow);
+    await deleteWbgtBatch(d, [stdRow.id]);
+    const afterBatch = listWbgtData(d, {isAdmin: true, ownerEmail: 'chunhu.liu@gmail.com'});
+    assert.ok(!afterBatch.files.some(f => f.station_type === 'STD' && f.year_month === '1990-01'));
   } finally {
     d.close();
     if (prevDbPath === undefined) delete process.env.DATABASE_PATH;

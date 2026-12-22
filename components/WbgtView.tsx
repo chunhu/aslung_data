@@ -262,6 +262,22 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
     }
   }
 
+  async function removeBatch(){
+    if(!selectedIds.size||busy)return;
+    if(!window.confirm(en?`Delete ${selectedIds.size} selected month(s) and all their versions? This cannot be undone.`:`確定要批量刪除已選的 ${selectedIds.size} 個月份檔案（含所有歷史版本）嗎？此操作無法復原。`))return;
+    setBusy(true);
+    try{
+      const res=await api("/api/wbgt",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"deleteBatch",versionIds:Array.from(selectedIds)})});
+      toast.success(en?`Deleted ${res.months} month(s).`:`已批量刪除 ${res.months} 個月份檔案。`);
+      setSelectedIds(new Set());
+      await load();
+    }catch(e){
+      toast.error((e as Error).message);
+    }finally{
+      setBusy(false);
+    }
+  }
+
   const toggleAllVisible=(checked:boolean)=>{
     const next=new Set(selectedIds);
     for(const f of visibleFiles){
@@ -342,6 +358,9 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
           </select>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {isAdmin&&selectedIds.size>0&&<Button type="button" size="sm" variant="destructive" disabled={busy} onClick={()=>void removeBatch()}>
+            <Trash2 size={14}/>{en?`Delete selected (${selectedIds.size})`:`批量刪除 (${selectedIds.size} 筆)`}
+          </Button>}
           <Button type="button" size="sm" variant="secondary" disabled={busy||selectedIds.size===0} onClick={()=>void startBatchExport()}>
             <Package size={14}/>{en?`Batch ZIP (${selectedIds.size})`:`打包下載已選 (${selectedIds.size} 筆)`}
           </Button>

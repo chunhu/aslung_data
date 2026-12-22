@@ -13,6 +13,7 @@ import {
   setCurrentWbgtVersion,
   deleteWbgtVersion,
   deleteWbgtMonth,
+  deleteWbgtBatch,
   previewWbgtVersion,
   getWbgtVersionFile,
   recordWbgtDownload,
@@ -162,6 +163,12 @@ async function handlePOST(req: Request) {
     if (p.action === "deleteMonth") {
       const res = await deleteWbgtMonth(d, p.stationType, p.yearMonth);
       setActivityAction(req, "wbgt.deleteMonth", `${p.stationType}:${p.yearMonth}`);
+      return Response.json(res, {headers: noStore});
+    }
+
+    if (p.action === "deleteBatch") {
+      const res = await deleteWbgtBatch(d, p.versionIds);
+      setActivityAction(req, "wbgt.deleteBatch", `${res.months} months`);
       return Response.json(res, {headers: noStore});
     }
 
