@@ -22,6 +22,8 @@ export default function FileVersionsDialog({file,api,timezone,isEnglish:en,onClo
   const [notice,setNotice]=useState('');
   const [changeNote,setChangeNote]=useState('');
   const [selectedFile,setSelectedFile]=useState<File|null>(null);
+  const [editingNoteVer,setEditingNoteVer]=useState<number|null>(null);
+  const [editingNoteText,setEditingNoteText]=useState('');
 
   const [mode,setMode]=useState<'none'|'inspect'|'diff'>('none');
   const [inspectData,setInspectData]=useState<any>(null);
@@ -72,6 +74,20 @@ export default function FileVersionsDialog({file,api,timezone,isEnglish:en,onClo
       (event.target as HTMLFormElement).reset();
       await loadVersions();
       await onUpdated();
+    }catch(e){
+      setError((e as Error).message);
+    }finally{
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveNote(versionNumber:number){
+    setBusy(true);setError('');setNotice('');
+    try{
+      await api('/api/files',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'fileVersionUpdateNote',id:file.id,version:versionNumber,change_note:editingNoteText})});
+      setNotice(en?`Updated note for v${versionNumber}.`:`已更新 v${versionNumber} 版本說明。`);
+      setEditingNoteVer(null);
+      await loadVersions();
     }catch(e){
       setError((e as Error).message);
     }finally{
@@ -182,27 +198,43 @@ export default function FileVersionsDialog({file,api,timezone,isEnglish:en,onClo
                       <td className="p-2.5 whitespace-nowrap">
                         <span className="font-semibold">v{v.version_number}</span>
                         {v.is_current&&<span className="ml-1.5 rounded bg-teal-100 px-1.5 py-0.5 text-[11px] text-teal-800">{en?'Current':'目前版本'}</span>}
+                        {!v.file_exists&&<span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-800">{en?'Missing file':'實體遺失'}</span>}
                       </td>
                       <td className="p-2.5">
                         <div className="font-medium break-all">{v.file_name}</div>
                         <div className="text-slate-500">{(v.size/1024).toFixed(1)} KB{v.sha256?` · SHA-256: ${v.sha256.slice(0,12)}…`:''}</div>
                       </td>
-                      <td className="p-2.5 whitespace-pre-wrap max-w-xs">{v.change_note||'—'}</td>
+                      <td className="p-2.5 whitespace-pre-wrap max-w-xs">
+                        {editingNoteVer===v.version_number?(
+                          <div className="space-y-1.5">
+                            <Input value={editingNoteText} maxLength={2000} onChange={e=>setEditingNoteText(e.target.value)} className="h-8 text-xs"/>
+                            <div className="flex gap-1.5">
+                              <Button type="button" size="sm" disabled={busy} onClick={()=>void handleSaveNote(v.version_number)}>{en?'Save':'儲存'}</Button>
+                              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setEditingNoteVer(null)}>{en?'Cancel':'取消'}</Button>
+                            </div>
+                          </div>
+                        ):(
+                          <div className="flex items-start justify-between gap-2">
+                            <span>{v.change_note||'—'}</span>
+                            {canManage&&<button type="button" className="shrink-0 text-[11px] text-teal-700 hover:underline" onClick={()=>{setEditingNoteVer(v.version_number);setEditingNoteText(v.change_note||'');}}>{en?'Edit':'修正'}</button>}
+                          </div>
+                        )}
+                      </td>
                       <td className="p-2.5 whitespace-nowrap text-slate-600">
                         <div>{v.uploaded_by||'—'}</div>
                         <div>{localTime(v.created_at)}</div>
                       </td>
                       <td className="p-2.5">
                         <div className="flex flex-wrap gap-1.5">
-                          {file.permissions?.download&&(
+                          {file.permissions?.download&&v.file_exists&&(
                             <Button size="sm" variant="outline" asChild>
                               <a href={'/api/files?id='+encodeURIComponent(file.id)+'&version='+v.version_number+'&download=1'} target="_blank" rel="noopener noreferrer">{en?'Download':'下載'}</a>
                             </Button>
                           )}
-                          {canInspect&&(
+                          {canInspect&&v.file_exists&&(
                             <Button size="sm" variant="outline" onClick={()=>void openInspect(v.version_number)}>{en?'Browse code':'檢視內容'}</Button>
                           )}
-                          {canManage&&!v.is_current&&(
+                          {canManage&&!v.is_current&&v.file_exists&&(
                             <Button size="sm" variant="outline" disabled={busy} onClick={()=>void handleRestore(v.version_number)}>{en?'Restore':'設為目前版本'}</Button>
                           )}
                         </div>

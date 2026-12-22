@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {ensureFileAccessSchema,fileManagementAction as act,fileWorkspace,deleteManagedFile} from '../lib/file-access.mjs';
-import {ensureFileVersionsSchema,listFileVersions,uploadFileVersion,restoreFileVersion,resolveFileVersionForDownload,inspectFileVersion,diffFileVersions} from '../lib/file-versions.mjs';
+import {ensureFileVersionsSchema,listFileVersions,uploadFileVersion,restoreFileVersion,updateFileVersionNote,resolveFileVersionForDownload,inspectFileVersion,diffFileVersions} from '../lib/file-versions.mjs';
 
 const admin={email:'admin@test',role:'admin'};
 const viewer={email:'viewer@test',role:'member'};
@@ -84,6 +84,10 @@ test('single code file versioning lifecycle, permissions, inspect, diff, restore
     assert.equal(restored.version.version_number,1);
     assert.equal(restored.version.is_current,true);
     assert.equal(fileWorkspace(d,downloader,{folder:'all'}).files.find(f=>f.id==='f1').current_version,1);
+
+    const updatedNote=updateFileVersionNote(d,manager,'f1',2,'Corrected formula note');
+    assert.equal(updatedNote.version.change_note,'Corrected formula note');
+    assert.equal(updatedNote.version.file_exists,true);
 
     const v2Target=resolveFileVersionForDownload(d,downloader,'f1',2);
     assert.equal(v2Target.file_name,'calc_v2.py');

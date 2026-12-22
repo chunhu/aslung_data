@@ -8,7 +8,7 @@ import {identity,writeGuard,fail,AppError} from '@/lib/server';
 import {getConnection} from '@/lib/store.mjs';
 import {createFileLink,externalFileUrl,FileLinkError} from '@/lib/file-links.mjs';
 import {fileContext,requireFileRight,fileWorkspace,filePermissionList,fileManagementAction,replaceLegacyFileGrants,deleteManagedFile,withFileWrite,addLegacyFileGrants,previewableFile,FileAccessError} from '@/lib/file-access.mjs';
-import {listFileVersions,uploadFileVersion,restoreFileVersion,resolveFileVersionForDownload,inspectFileVersion,diffFileVersions,seedInitialVersionIfNeeded} from '@/lib/file-versions.mjs';
+import {listFileVersions,uploadFileVersion,restoreFileVersion,updateFileVersionNote,resolveFileVersionForDownload,inspectFileVersion,diffFileVersions,seedInitialVersionIfNeeded} from '@/lib/file-versions.mjs';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const headers={'Cache-Control':'private, no-store'};
 function failure(error:unknown){
@@ -28,7 +28,7 @@ async function handleGET(request:Request){try{
   const versionParam=params.get('version');
   if(versionParam){
     const target=resolveFileVersionForDownload(d,me,id,versionParam);
-    if(!fs.existsSync(target.storage_path))throw new AppError(404,'該版本的檔案實體不存在。');
+    if(!fs.existsSync(target.storage_path))throw new AppError(404,`v${target.version_number}（${target.file_name}）的檔案實體不存在。`);
     const size=fs.statSync(target.storage_path).size;
     d.prepare('UPDATE files SET download_count=download_count+1 WHERE id=?').run(id);
     return new Response(Readable.toWeb(fs.createReadStream(target.storage_path)) as ReadableStream,{headers:{...safeFileHeaders({name:target.file_name,mime_type:target.mime_type},true),'Content-Length':String(size)}});
@@ -81,6 +81,7 @@ async function handlePOST(request:Request){try{
   if(input.action==='fileDelete')return Response.json(deleteManagedFile(d,me,String(input.id||'')),{headers});
   if(input.action==='fileGrantsUpdate')return Response.json(replaceLegacyFileGrants(d,me,String(input.id||input.fileId||''),input.emails),{headers});
   if(input.action==='fileVersionRestore')return Response.json(restoreFileVersion(d,me,String(input.id||''),input.version),{headers});
+  if(input.action==='fileVersionUpdateNote')return Response.json(updateFileVersionNote(d,me,String(input.id||''),input.version,input.change_note),{headers});
   return Response.json(fileManagementAction(d,me,input),{headers});
 }catch(error){return failure(error);}}
 export async function POST(request:Request){return auditOperation(request,()=>handlePOST(request));}
