@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {ensureFileAccessSchema,fileManagementAction as act,fileContext,requireFileRight,fileWorkspace,filePermissionList,accessibleFileMetadata,withFileWrite,replaceLegacyFileGrants} from '../lib/file-access.mjs';
+import {ensureFileAccessSchema,fileManagementAction as act,fileContext,requireFileRight,fileWorkspace,filePermissionList,accessibleFileMetadata,withFileWrite,replaceLegacyFileGrants,DEFAULT_FILE_UPLOAD_LIMIT_BYTES,getUnlimitedUploadAdmins,isUnlimitedFileUploader,setUnlimitedUploadAdmins} from '../lib/file-access.mjs';
 const admin={email:'admin@test',role:'admin'},alice={email:'alice@test',role:'member'},bob={email:'bob@test',role:'member'},carol={email:'carol@test',role:'member'};
 function fixture(){const d=new DatabaseSync(':memory:');d.exec(`PRAGMA foreign_keys=ON;
 CREATE TABLE members(email TEXT PRIMARY KEY,role TEXT NOT NULL,active INTEGER DEFAULT 1);
@@ -105,4 +105,19 @@ d.prepare("UPDATE members SET name='Bob Lin' WHERE email='bob@test'").run();
 const list=filePermissionList(d,admin,'file','f');
 assert.equal(list.permissions.find(p=>p.user_email==='alice@test').user_name,'小愛');
 assert.equal(list.members.find(m=>m.email==='bob@test').display_name,'Bob Lin');
+d.close();});
+
+test('upload limit defaults to 100MB and unlimited upload admins can be configured',()=>{const d=fixture();
+assert.equal(DEFAULT_FILE_UPLOAD_LIMIT_BYTES,100*1024*1024);
+assert.deepEqual(getUnlimitedUploadAdmins(d),['chunhu.liu@gmail.com']);
+d.prepare("INSERT INTO members(email,role) VALUES('chunhu.liu@gmail.com','admin'),('other.admin@test','admin')").run();
+assert.equal(isUnlimitedFileUploader(d,{email:'chunhu.liu@gmail.com',role:'admin'}),true);
+assert.equal(isUnlimitedFileUploader(d,{email:'other.admin@test',role:'admin'}),false);
+assert.equal(isUnlimitedFileUploader(d,{email:'alice@test',role:'member'}),false);
+denied(()=>setUnlimitedUploadAdmins(d,alice,['alice@test']));
+assert.throws(()=>setUnlimitedUploadAdmins(d,admin,['alice@test']),e=>e.status===400);
+setUnlimitedUploadAdmins(d,admin,['chunhu.liu@gmail.com','other.admin@test']);
+assert.equal(isUnlimitedFileUploader(d,{email:'other.admin@test',role:'admin'}),true);
+assert.equal(fileWorkspace(d,{email:'other.admin@test',role:'admin'}).unlimitedUpload,true);
+assert.equal(fileWorkspace(d,admin).maxUploadBytes,100*1024*1024);
 d.close();});

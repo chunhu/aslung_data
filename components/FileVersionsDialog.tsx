@@ -10,11 +10,12 @@ type Props={
   api:(url:string,options?:RequestInit)=>Promise<any>;
   timezone:string;
   isEnglish:boolean;
+  unlimitedUpload?:boolean;
   onClose:()=>void;
   onUpdated:()=>Promise<void>|void;
 };
 
-export default function FileVersionsDialog({file,api,timezone,isEnglish:en,onClose,onUpdated}:Props){
+export default function FileVersionsDialog({file,api,timezone,isEnglish:en,unlimitedUpload=false,onClose,onUpdated}:Props){
   const [versions,setVersions]=useState<any[]>([]);
   const [loading,setLoading]=useState(true);
   const [busy,setBusy]=useState(false);
@@ -61,7 +62,7 @@ export default function FileVersionsDialog({file,api,timezone,isEnglish:en,onClo
   async function handleUploadVersion(event:React.FormEvent){
     event.preventDefault();
     if(!selectedFile){setError(en?'Please choose a file.':'請選擇要上傳的檔案。');return;}
-    if(selectedFile.size>10*1024*1024){setError(en?'Choose a file up to 10 MB.':'請選擇不超過 10 MB 的檔案。');return;}
+    if(!unlimitedUpload&&selectedFile.size>100*1024*1024){setError(en?'Choose a file up to 100 MB.':'請選擇不超過 100 MB 的檔案。');return;}
     setBusy(true);setError('');setNotice('');
     try{
       const form=new FormData();
@@ -165,7 +166,7 @@ export default function FileVersionsDialog({file,api,timezone,isEnglish:en,onClo
             <h3 className="text-sm font-semibold">{en?'Upload New Version':'上傳新版本'}</h3>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="text-xs space-y-1">
-                <span>{en?'File (up to 10 MB)':'新版檔案（上限 10 MB）'}</span>
+                <span>{unlimitedUpload?(en?'File (no size limit)':'新版檔案（無大小限制）'):(en?'File (up to 100 MB)':'新版檔案（上限 100 MB）')}</span>
                 <Input type="file" required onChange={e=>setSelectedFile(e.target.files?.[0]||null)}/>
               </label>
               <label className="text-xs space-y-1">

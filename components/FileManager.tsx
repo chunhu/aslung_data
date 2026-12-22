@@ -16,10 +16,11 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
   const [dialog,setDialog]=useState(''),[editing,setEditing]=useState<any>(null),[resource,setResource]=useState<any>(null),[permissionData,setPermissionData]=useState<any>(null),[permissionLoading,setPermissionLoading]=useState(false);
   const [subjectType,setSubjectType]=useState('user'),[selectedRights,setSelectedRights]=useState<Record<string,boolean>>({view:true,download:false,manage:false,grant:false});
   const [groupEmails,setGroupEmails]=useState<Set<string>>(new Set()),[memberSearch,setMemberSearch]=useState('');
+  const [unlimitedAdmins,setUnlimitedAdmins]=useState<Set<string>>(new Set());
   const requestId=useRef(0),permissionRequest=useRef(0);
   async function reload(){
     const id=++requestId.current;setLoading(true);
-    try{const result=await api('/api/files?'+new URLSearchParams({folder,q:query,page:String(page)}));if(id===requestId.current){setData(result);setError('');}}
+    try{const result=await api('/api/files?'+new URLSearchParams({folder,q:query,page:String(page)}));if(id===requestId.current){setData(result);if(result?.unlimitedUploadAdmins)setUnlimitedAdmins(new Set(result.unlimitedUploadAdmins));setError('');}}
     catch(e){if(id===requestId.current){setData(null);setError((e as Error).message);}}
     finally{if(id===requestId.current)setLoading(false);}
   }
@@ -82,16 +83,32 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
     {data?.isAdmin&&<section className="panel p-5 space-y-3"><div className="flex flex-wrap justify-between items-center gap-3"><h2 className="font-semibold">{en?'Member groups':'會員群組'}</h2><Button variant="outline" onClick={()=>open('group')}>{en?'New group':'新增群組'}</Button></div><p className="text-xs text-slate-500">{en?'Groups do not grant access automatically. Assign folder or file permissions to a group. Removing members immediately removes group-derived access and dependent shares.':'建立群組不會自動開通檔案權限，仍須將群組加入資料夾或檔案授權。移出群組後，群組取得的權限與依賴它的轉授會立即失效。'}</p>
       {data.groups.map((group:any)=><div className="flex flex-wrap justify-between gap-3 border-t py-3" key={group.id}><div><strong>{group.name}</strong><p className="text-xs text-slate-500">{group.emails.length} {en?'members':'位會員'}</p></div><div className="flex gap-2"><Button size="sm" variant="outline" onClick={()=>open('group',group)}>{en?'Edit members':'編輯成員'}</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>void remove({action:'groupDelete',id:group.id},en?'Delete this group? All its permissions and dependent shares will be revoked.':'刪除此群組？群組授權與依賴它的轉授都將撤銷。')}>{en?'Delete':'刪除'}</Button></div></div>)}
     </section>}
+    {data?.isAdmin&&<section className="panel p-5 space-y-3">
+      <div className="flex flex-wrap justify-between items-center gap-3">
+        <div>
+          <h2 className="font-semibold">{en?'Upload size exemption (Admins)':'上傳大小限制設定（管理員）'}</h2>
+          <p className="text-xs text-slate-500">{en?'Default upload limit is 100 MB. Checked administrators are exempt from the upload size limit.':'預設單檔上傳上限為 100 MB；勾選的管理員可不受檔案大小限制。'}</p>
+        </div>
+        <Button size="sm" variant="outline" disabled={busy} onClick={async()=>{setBusy(true);setError('');setNotice('');try{await post({action:'fileUploadPolicySave',emails:[...unlimitedAdmins]});setNotice(en?'Upload policy saved.':'已儲存上傳大小限制設定。');await reload();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>{en?'Save policy':'儲存設定'}</Button>
+      </div>
+      <div className="flex flex-wrap gap-3">
+        {(data.adminMembers||[]).map((m:any)=><label key={m.email} className="flex items-center gap-2 text-sm border rounded px-3 py-1.5 bg-white">
+          <input type="checkbox" checked={unlimitedAdmins.has(m.email)} onChange={e=>setUnlimitedAdmins(prev=>{const next=new Set(prev);if(e.target.checked)next.add(m.email);else next.delete(m.email);return next;})}/>
+          <span>{m.nickname||m.name||m.email}</span>
+          <span className="text-xs text-slate-400">({m.email})</span>
+        </label>)}
+      </div>
+    </section>}
     {data?.isAdmin&&<details className="panel p-5"><summary className="cursor-pointer font-semibold">訪客申請審核與下載紀錄（所有檔案）</summary><div className="mt-4"><GuestFilesAdmin api={api} timezone={timezone}/></div></details>}
     {data?.isAdmin&&<Dialog open={!!guestFile} onOpenChange={open=>{if(!open)setGuestFile(null);}}><DialogContent className="max-h-[90vh] overflow-auto sm:max-w-5xl"><DialogHeader><DialogTitle>訪客分享</DialogTitle><DialogDescription>{guestFile?.name}</DialogDescription></DialogHeader>{guestFile&&<GuestFilesAdmin key={guestFile.id} api={api} timezone={timezone} file={guestFile}/>}</DialogContent></Dialog>}
-    {versionFile&&<FileVersionsDialog file={versionFile} api={api} timezone={timezone} isEnglish={en} onClose={()=>setVersionFile(null)} onUpdated={reload}/>}
+    {versionFile&&<FileVersionsDialog file={versionFile} api={api} timezone={timezone} isEnglish={en} unlimitedUpload={!!data?.unlimitedUpload} onClose={()=>setVersionFile(null)} onUpdated={reload}/>}
     <Dialog open={!!dialog} onOpenChange={value=>{if(!value&&!busy)close();}}><DialogContent className="max-h-[90vh] overflow-auto min-w-0 sm:max-w-3xl [&>*]:min-w-0"><DialogHeader><DialogTitle>{titles[dialog]}</DialogTitle><DialogDescription>{dialog==='permission'?resource?.name:en?'Changes are checked against your current permissions.':'儲存時會重新確認您的目前權限。'}</DialogDescription></DialogHeader>
       {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
       <form className="space-y-4 min-w-0 [&_input]:min-w-0 [&_select]:min-w-0 [&_label]:min-w-0" onSubmit={async event=>{
         event.preventDefault();const form=event.currentTarget,values=Object.fromEntries(new FormData(form));setBusy(true);setError('');
         try{
           if(dialog==='upload'){
-            const payload=new FormData(form),file=payload.get('file');if(!(file instanceof File)||file.size>10*1024*1024)throw new Error(en?'Choose a file up to 10 MB.':'請選擇不超過 10 MB 的檔案。');
+            const payload=new FormData(form),file=payload.get('file');if(!(file instanceof File)||(!data?.unlimitedUpload&&file.size>100*1024*1024))throw new Error(en?'Choose a file up to 100 MB.':'請選擇不超過 100 MB 的檔案。');
             await api('/api/files?folder='+encodeURIComponent(String(values.folder_id||folder)),{method:'POST',body:payload});
           }else if(dialog==='link')await post({action:'fileLink',...values,folder_id:String(values.folder_id||folder),emails:[]});
           else if(dialog==='folder')await post({action:'folderSave',id:editing?.id,revision:editing?.revision,name:values.name});
@@ -107,7 +124,7 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
       }}>
         {['folder','group','file','link'].includes(dialog)&&<label className="block text-sm">{en?'Name':'名稱'}<Input name="name" defaultValue={editing?.name||''} maxLength={['folder','group'].includes(dialog)?120:255} required/></label>}
         {dialog==='link'&&<label className="block text-sm">{en?'Original HTTP(S) URL':'原始 HTTP(S) 網址'}<Input type="url" name="url" required maxLength={4096}/></label>}
-        {dialog==='upload'&&<label className="block text-sm">{en?'File (up to 10 MB)':'檔案（上限 10 MB）'}<Input type="file" name="file" required/></label>}
+        {dialog==='upload'&&<label className="block text-sm">{data?.unlimitedUpload?(en?'File (no size limit)':'檔案（無大小限制）'):(en?'File (up to 100 MB)':'檔案（上限 100 MB）')}<Input type="file" name="file" required/></label>}
         {['file','upload','link'].includes(dialog)&&<label className="block text-sm">{en?'Description':'說明'}<Input name="description" maxLength={2000} defaultValue={editing?.description||''}/></label>}
         {['upload','link'].includes(dialog)&&<label className="block text-sm">{en?'Destination category':'存放分類'}<select name="folder_id" required className="block w-full h-10 border rounded px-2" defaultValue={folder==='all'?'':folder}><option value="">{en?'Choose a category':'請選擇存放分類'}</option>{manageableFolders.map((row:any)=><option key={row.id} value={row.id}>{row.name}</option>)}</select><span className="text-xs text-slate-500">{en?'New files inherit the selected category permissions.':'新增檔案會繼承所選分類的授權。'}</span></label>}
         {dialog==='file'&&data?.isAdmin&&<label className="block text-sm">{en?'Destination folder':'存放資料夾'}<select name="folder_id" className="block h-10 border rounded w-full px-2" defaultValue={editing.folder_id}>{data.folders.map((row:any)=><option key={row.id} value={row.id}>{row.name}</option>)}</select><span className="text-xs text-amber-800">{en?'Moving changes inherited folder access; individual file grants stay with the file.':'移動會改採目的資料夾的授權，個別檔案授權則隨檔案保留。'}</span></label>}

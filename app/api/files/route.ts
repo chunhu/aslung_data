@@ -7,7 +7,7 @@ import {auditOperation,setActivityAction} from '@/lib/activity-server';
 import {identity,writeGuard,fail,AppError} from '@/lib/server';
 import {getConnection} from '@/lib/store.mjs';
 import {createFileLink,externalFileUrl,FileLinkError} from '@/lib/file-links.mjs';
-import {fileContext,requireFileRight,fileWorkspace,filePermissionList,fileManagementAction,replaceLegacyFileGrants,deleteManagedFile,withFileWrite,addLegacyFileGrants,previewableFile,FileAccessError} from '@/lib/file-access.mjs';
+import {fileContext,requireFileRight,fileWorkspace,filePermissionList,fileManagementAction,replaceLegacyFileGrants,deleteManagedFile,withFileWrite,addLegacyFileGrants,previewableFile,FileAccessError,DEFAULT_FILE_UPLOAD_LIMIT_BYTES,isUnlimitedFileUploader} from '@/lib/file-access.mjs';
 import {listFileVersions,uploadFileVersion,restoreFileVersion,updateFileVersionNote,resolveFileVersionForDownload,inspectFileVersion,diffFileVersions,seedInitialVersionIfNeeded} from '@/lib/file-versions.mjs';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const headers={'Cache-Control':'private, no-store'};
@@ -50,11 +50,13 @@ async function handlePOST(request:Request){try{
   writeGuard(request);const me=await identity(request),d=getConnection();
   if((request.headers.get('content-type')||'').includes('multipart/form-data')){
     const urlParams=new URL(request.url).searchParams;
-    const body=await limitedBody(request,11*1024*1024),form=await new Request(request.url,{method:'POST',headers:request.headers,body:body as BodyInit}).formData();
+    const unlimited=isUnlimitedFileUploader(d,me);
+    const bodyLimit=unlimited?2000*1024*1024:DEFAULT_FILE_UPLOAD_LIMIT_BYTES+5*1024*1024;
+    const body=await limitedBody(request,bodyLimit),form=await new Request(request.url,{method:'POST',headers:request.headers,body:body as BodyInit}).formData();
     const targetFileId=String(form.get('file_id')||urlParams.get('file_id')||'').trim();
     const file=form.get('file'),description=String(form.get('description')||'').trim();
     if(!(file instanceof File)||!file.name||file.name.length>255||/[\u0000-\u001f\u007f]/.test(file.name))throw new AppError(400,'請選擇有效檔案。');
-    if(file.size>10*1024*1024)throw new AppError(413,'檔案上限 10 MB。');
+    if(!unlimited&&file.size>DEFAULT_FILE_UPLOAD_LIMIT_BYTES)throw new AppError(413,'檔案上限 100 MB。');
     const bytes=Buffer.from(await file.arrayBuffer());
     if(targetFileId){
       const changeNote=String(form.get('change_note')||'').trim();
