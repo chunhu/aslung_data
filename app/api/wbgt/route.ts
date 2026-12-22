@@ -122,7 +122,7 @@ async function handlePOST(req: Request) {
         owner: me.email,
         ownerRole: me.role,
         versionIds: p.versionIds,
-        onNotify: async ({id, owner, expiresAt}) => {
+        onNotify: async ({id, owner, expiresAt}: {id: string; owner: string; expiresAt: Date}) => {
           await registrationMailer().wbgtExportReady(owner, id, expiresAt);
         },
       });
