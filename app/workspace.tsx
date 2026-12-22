@@ -329,7 +329,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
   useEffect(() => {
     if (state && state.me.role !== "admin") {
       if(section==="maintenance"&&maintenanceAccess===null)return;
-      const roleAllowed = resourceOnly(state.me)?RESOURCE_SECTIONS:["news", "articles", "realtime", "data", ...(["admin","member"].includes(state.me.role)?["personal"]:[]), ...(state.me.role==="device_manager"?["devices"]:[]), ...(canManageCalibration(state.me)?["calibration"]:[]), ...(isMaintainer ? ["alerts"] : []), ...(maintenanceAccess&&canWriteMaintenance(state.me) ? ["maintenance"] : []), "files", "connection", "garmin"];
+      const roleAllowed = resourceOnly(state.me)?RESOURCE_SECTIONS:["news", "articles", "docs", "messages", "realtime", "data", ...(["admin","member"].includes(state.me.role)?["personal"]:[]), ...(state.me.role==="device_manager"?["devices"]:[]), ...(canManageCalibration(state.me)?["calibration"]:[]), ...(isMaintainer ? ["alerts"] : []), ...(maintenanceAccess&&canWriteMaintenance(state.me) ? ["maintenance"] : []), "files", "connection", "garmin"];
       const allowed=roleAllowed.filter(id=>state.featureAccess?.[id]!==false);
       if (!allowed.includes(section)&&(section!=="access-denied"||allowed.length>0)) {
         setSection(allowed[0]||"access-denied");
