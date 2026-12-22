@@ -1,7 +1,7 @@
 package main
 
 import (
-	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,9 +74,9 @@ func TestBlocklistAutoBanAndPrune(t *testing.T) {
 }
 
 func TestBlocklistRejectsLoopbackAndTrustedProxy(t *testing.T) {
-	_, netw, _ := net.ParseCIDR("172.18.0.0/16")
+	prefix := netip.MustParsePrefix("172.18.0.0/16")
 	old := trustedProxies
-	trustedProxies = []*net.IPNet{netw}
+	trustedProxies = []netip.Prefix{prefix}
 	defer func() { trustedProxies = old }()
 
 	if _, err := validBlockableIP("127.0.0.1"); err == nil {

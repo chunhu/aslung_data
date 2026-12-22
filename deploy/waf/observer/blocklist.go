@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sort"
@@ -108,19 +109,20 @@ func newBlocklistManager(dir string) (*blocklistManager, error) {
 
 func validBlockableIP(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
-	ip := net.ParseIP(trimmed)
-	if ip == nil {
+	addr, err := netip.ParseAddr(trimmed)
+	if err != nil {
 		return "", fmt.Errorf("IP 位址格式不正確。")
 	}
-	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+	addr = addr.Unmap()
+	if addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified() || addr.IsMulticast() {
 		return "", fmt.Errorf("不可封鎖本機或保留網段 IP。")
 	}
 	for _, netw := range trustedProxies {
-		if netw.Contains(ip) {
+		if netw.Contains(addr) {
 			return "", fmt.Errorf("不可封鎖可信代理伺服器 IP。")
 		}
 	}
-	return ip.String(), nil
+	return addr.String(), nil
 }
 
 func (m *blocklistManager) pruneExpiredLocked(now time.Time) bool {

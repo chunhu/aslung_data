@@ -131,7 +131,10 @@ func sanitize(line []byte) event {
 	}
 	return e
 }
-func consume(r io.Reader, out io.Writer, mu *sync.Mutex, bl *blocklistManager, journals ...*journal) {
+func consume(r io.Reader, out io.Writer, mu *sync.Mutex, journals ...*journal) {
+	consumeWithBlocklist(r, out, mu, nil, journals...)
+}
+func consumeWithBlocklist(r io.Reader, out io.Writer, mu *sync.Mutex, bl *blocklistManager, journals ...*journal) {
 	b := bufio.NewReaderSize(r, 64*1024)
 	for {
 		var line []byte
@@ -289,8 +292,8 @@ func main() {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); consume(stdout, os.Stdout, &mu, bl, journals...) }()
-	go func() { defer wg.Done(); consume(stderr, os.Stdout, &mu, bl, journals...) }()
+	go func() { defer wg.Done(); consumeWithBlocklist(stdout, os.Stdout, &mu, bl, journals...) }()
+	go func() { defer wg.Done(); consumeWithBlocklist(stderr, os.Stdout, &mu, bl, journals...) }()
 	wg.Wait()
 	err = child.Wait()
 	close(stopHeartbeat)
