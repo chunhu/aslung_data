@@ -8,9 +8,11 @@ import {
   ensureWbgtSchema,
   parseWbgtFilename,
   uploadWbgtFile,
+  enqueueWbgtUpload,
   listWbgtData,
   previewWbgtVersion,
   setCurrentWbgtVersion,
+  deleteWbgtMonth,
   recordWbgtDownload,
   enqueueWbgtBatchExport,
   getWbgtExportJobFile,
@@ -106,6 +108,24 @@ test('WBGT upload compresses CSV to ZIP, tracks versions, previews 100 rows, log
     const batchZip = await JSZip.loadAsync(Buffer.concat(chunks));
     assert.ok(batchZip.file('manifest.txt'));
     assert.ok(batchZip.file(`AUTO/${v1.csv_filename}`));
+
+    // Background multi-CSV ZIP upload + deleteMonth
+    const multiZip = new JSZip();
+    multiZip.file('199001_auto_hr.csv', 'station,time,wbgt\nA1,1990-01-01 00:00,20\n');
+    multiZip.file('199001_cwa_hr.csv', 'station,time,wbgt\nS1,1990-01-01 00:00,21\n');
+    const multiBuf = await multiZip.generateAsync({type: 'nodebuffer'});
+    await enqueueWbgtUpload(d, {stationType: 'AUTO_DETECT', yearMonth: '2026-12', filename: 'bundle.zip', buffer: multiBuf, actor: 'chunhu.liu@gmail.com'});
+    for (let i = 0; i < 30; i++) {
+      const s = listWbgtData(d, {isAdmin: true, ownerEmail: 'chunhu.liu@gmail.com'});
+      if (s.uploadJobs[0]?.status === 'completed') break;
+      await new Promise(r => setTimeout(r, 50));
+    }
+    const afterUpload = listWbgtData(d, {isAdmin: true, ownerEmail: 'chunhu.liu@gmail.com'});
+    assert.equal(afterUpload.uploadJobs[0].status, 'completed');
+    assert.equal(afterUpload.uploadJobs[0].total_files, 2);
+    await deleteWbgtMonth(d, 'AUTO', '1990-01');
+    const afterDelete = listWbgtData(d, {isAdmin: true, ownerEmail: 'chunhu.liu@gmail.com'});
+    assert.ok(!afterDelete.files.some(f => f.station_type === 'AUTO' && f.year_month === '1990-01'));
   } finally {
     d.close();
     if (prevDbPath === undefined) delete process.env.DATABASE_PATH;

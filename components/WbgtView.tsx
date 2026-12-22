@@ -51,6 +51,19 @@ type DownloadLog={
   created_at:string;
 };
 
+type WbgtUploadJob={
+  id:string;
+  filename:string;
+  status:"queued"|"running"|"completed"|"failed";
+  progress:number;
+  total_files:number;
+  completed_files:number;
+  summary:string;
+  error?:string;
+  created:number;
+  finished?:number;
+};
+
 type Props={
   api:(url:string,options?:RequestInit)=>Promise<any>;
   isAdmin:boolean;
@@ -69,13 +82,14 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
   const [files,setFiles]=useState<WbgtVersion[]>([]);
   const [versionsByKey,setVersionsByKey]=useState<Record<string,WbgtVersion[]>>({});
   const [jobs,setJobs]=useState<WbgtJob[]>([]);
+  const [uploadJobs,setUploadJobs]=useState<WbgtUploadJob[]>([]);
   const [downloadLogs,setDownloadLogs]=useState<DownloadLog[]>([]);
   const [loading,setLoading]=useState(true);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
 
   const [stationTab,setStationTab]=useState<"AUTO"|"STD">("AUTO");
-  const [yearFilter,setYearFilter]=useState<string>("ALL");
+  const [yearFilter,setYearFilter]=useState<string>("");
   const [selectedIds,setSelectedIds]=useState<Set<number>>(new Set());
 
   // Admin upload state
@@ -96,6 +110,7 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
       setFiles(res.files||[]);
       setVersionsByKey(res.versionsByKey||{});
       setJobs(res.jobs||[]);
+      setUploadJobs(res.uploadJobs||[]);
       setDownloadLogs(res.downloadLogs||[]);
     }catch(e){
       if(!silent)setError((e as Error).message);
@@ -106,10 +121,10 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
 
   useEffect(()=>{void load();},[load]);
 
-  const hasActiveJob=jobs.some(j=>j.status==="queued"||j.status==="running");
+  const hasActiveJob=jobs.some(j=>j.status==="queued"||j.status==="running")||uploadJobs.some(j=>j.status==="queued"||j.status==="running");
   useEffect(()=>{
     if(!hasActiveJob)return;
-    const timer=setInterval(()=>void load(true),2500);
+    const timer=setInterval(()=>void load(true),2000);
     return()=>clearInterval(timer);
   },[hasActiveJob,load]);
 
@@ -118,9 +133,11 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
     return [...set].sort((a,b)=>b.localeCompare(a));
   },[files,stationTab]);
 
+  const activeYear=yearFilter===""?(years[0]||"ALL"):(yearFilter==="ALL"||years.includes(yearFilter)?yearFilter:(years[0]||"ALL"));
+
   const visibleFiles=useMemo(()=>{
-    return files.filter(f=>f.station_type===stationTab&&(yearFilter==="ALL"||f.year_month.startsWith(yearFilter+"-")));
-  },[files,stationTab,yearFilter]);
+    return files.filter(f=>f.station_type===stationTab&&(activeYear==="ALL"||f.year_month.startsWith(activeYear+"-")));
+  },[files,stationTab,activeYear]);
 
   function parseClientFilename(name:string){
     const lower=name.toLowerCase();
@@ -139,7 +156,6 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
     setBusy(true);
     let okCount=0;
     const failed:string[]=[];
-    let lastStation:"AUTO"|"STD"|null=null;
     try{
       for(let i=0;i<upFiles.length;i++){
         const file=upFiles[i];
@@ -149,26 +165,25 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
         setUpProgress({done:i,total:upFiles.length,current:`${file.name} → ${st} ${ym}`});
         try{
           const form=new FormData();
-          form.set("stationType",st);
+          form.set("stationType",upStation==="AUTO_DETECT"&&file.name.toLowerCase().endsWith(".zip")?"AUTO_DETECT":st);
           form.set("yearMonth",ym);
           form.set("note",upNote);
+          form.set("background","1");
           form.set("file",file);
-          const res=await api("/api/wbgt",{method:"POST",body:form});
+          await api("/api/wbgt",{method:"POST",body:form});
           okCount++;
-          lastStation=res.version.station_type;
         }catch(err){
           failed.push(`${file.name}: ${(err as Error).message}`);
         }
       }
       setUpProgress(null);
       if(okCount>0){
-        toast.success(en?`Uploaded ${okCount} file(s) and compressed to ZIP.`:`已成功上傳並壓縮存檔 ${okCount} 個檔案。`);
+        toast.success(en?`Queued ${okCount} file(s) for background compression.`:`已送出 ${okCount} 個檔案至背景壓縮排程，重新整理頁面仍會繼續執行。`);
         setUpNote("");
         setUpFiles([]);
         const el=document.getElementById("wbgt-upload-file") as HTMLInputElement|null;
         if(el)el.value="";
-        if(lastStation)setStationTab(lastStation);
-        await load();
+        await load(true);
       }
       if(failed.length){
         toast.error(failed.slice(0,3).join("\n")+(failed.length>3?`\n… (+${failed.length-3})`:"" ));
@@ -233,6 +248,20 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
     }
   }
 
+  async function removeMonth(stationType:"AUTO"|"STD",yearMonth:string){
+    if(!window.confirm(en?`Delete all versions for ${stationType} ${yearMonth}?`:`確定要刪除 ${stationType} ${yearMonth} 的所有上傳版本檔案？`))return;
+    setBusy(true);
+    try{
+      await api("/api/wbgt",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"deleteMonth",stationType,yearMonth})});
+      toast.success(en?`Deleted ${stationType} ${yearMonth}.`:`已刪除 ${stationType} ${yearMonth}。`);
+      await load();
+    }catch(e){
+      toast.error((e as Error).message);
+    }finally{
+      setBusy(false);
+    }
+  }
+
   const toggleAllVisible=(checked:boolean)=>{
     const next=new Set(selectedIds);
     for(const f of visibleFiles){
@@ -285,20 +314,31 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
           {upFiles.length>30&&<span className="text-slate-500">… (+{upFiles.length-30})</span>}
         </div>
       </div>}
+      {uploadJobs.length>0&&<div className="rounded border bg-slate-50/70 p-3 space-y-2 text-xs">
+        <div className="font-semibold text-slate-700">{en?"Background Upload & Compression Jobs (persists across refresh)":"背景上傳與壓縮處理工作（重新整理頁面仍會持續）"}</div>
+        <div className="space-y-1.5 max-h-40 overflow-y-auto">
+          {uploadJobs.map(j=><div key={j.id} className="rounded border bg-white px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mono">{j.filename}</span>
+            <span className={j.status==="completed"?"text-emerald-700":j.status==="failed"?"text-rose-700":"text-teal-700"}>
+              {j.status==="completed"?(en?`Done (${j.total_files}): ${j.summary}`:`完成 (${j.completed_files}/${j.total_files})：${j.summary}`):j.status==="failed"?(en?`Failed: ${j.error}`:`失敗：${j.error}`):(en?`Processing ${j.completed_files}/${j.total_files} (${j.progress}%)`:`背景壓縮中 ${j.completed_files}/${j.total_files} (${j.progress}%)`)}
+            </span>
+          </div>)}
+        </div>
+      </div>}
     </div>}
 
     <div className="panel p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant={stationTab==="AUTO"?"default":"outline"} size="sm" onClick={()=>{setStationTab("AUTO");setYearFilter("ALL");}}>
+          <Button type="button" variant={stationTab==="AUTO"?"default":"outline"} size="sm" onClick={()=>{setStationTab("AUTO");setYearFilter("");}}>
             {en?"AUTO STATION":"自動測站 (AUTO STATION)"}
           </Button>
-          <Button type="button" variant={stationTab==="STD"?"default":"outline"} size="sm" onClick={()=>{setStationTab("STD");setYearFilter("ALL");}}>
+          <Button type="button" variant={stationTab==="STD"?"default":"outline"} size="sm" onClick={()=>{setStationTab("STD");setYearFilter("");}}>
             {en?"STD STATION":"局屬測站 (STD STATION)"}
           </Button>
-          {years.length>0&&<select aria-label={en?"Filter by year":"年份篩選"} className="h-9 rounded-md border bg-white px-2.5 text-xs" value={yearFilter} onChange={e=>setYearFilter(e.target.value)}>
+          {years.length>0&&<select aria-label={en?"Filter by year":"年度篩選"} className="h-9 rounded-md border bg-white px-2.5 text-xs font-medium" value={activeYear} onChange={e=>setYearFilter(e.target.value)}>
+            {years.map(y=><option key={y} value={y}>{en?`${y}`:`${y} 年`}</option>)}
             <option value="ALL">{en?"All years":"全部年份"}</option>
-            {years.map(y=><option key={y} value={y}>{y}</option>)}
           </select>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -348,6 +388,7 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
                       <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>void openPreview(f.id)}><Eye size={13}/>{en?"Preview":"預覽 100 筆"}</Button>
                       <a className="inline-flex items-center gap-1 rounded-md border bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-slate-50" href={`/api/wbgt?download=${f.id}`} onClick={()=>setTimeout(()=>void load(true),1200)}><Download size={13}/>{en?"ZIP":"下載 ZIP"}</a>
                       {isAdmin&&<Button type="button" size="sm" variant="outline" onClick={()=>setHistoryKey(key)}><History size={13}/>{en?"Versions":"版本紀錄"}</Button>}
+                      {isAdmin&&<Button type="button" size="sm" variant="ghost" className="text-rose-700" disabled={busy} title={en?"Delete this month":"刪除此月份檔案"} onClick={()=>void removeMonth(f.station_type,f.year_month)}><Trash2 size={13}/></Button>}
                     </div>
                   </td>
                 </tr>;

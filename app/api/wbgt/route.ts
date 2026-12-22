@@ -9,8 +9,10 @@ import {
   WbgtError,
   listWbgtData,
   uploadWbgtFile,
+  enqueueWbgtUpload,
   setCurrentWbgtVersion,
   deleteWbgtVersion,
+  deleteWbgtMonth,
   previewWbgtVersion,
   getWbgtVersionFile,
   recordWbgtDownload,
@@ -101,7 +103,20 @@ async function handlePOST(req: Request) {
       const stationType = String(form.get("stationType") || "");
       const yearMonth = String(form.get("yearMonth") || "");
       const note = String(form.get("note") || "");
+      const background = String(form.get("background") || "") === "1";
       const buffer = Buffer.from(await file.arrayBuffer());
+      if (background) {
+        const job = await enqueueWbgtUpload(d, {
+          stationType,
+          yearMonth,
+          filename: file.name,
+          buffer,
+          note,
+          actor: me.email,
+        });
+        setActivityAction(req, "wbgt.upload.queue", `${file.name}:${job.id}`);
+        return Response.json({ok: true, job}, {status: 202, headers: noStore});
+      }
       const created = await uploadWbgtFile(d, {
         stationType,
         yearMonth,
@@ -142,6 +157,12 @@ async function handlePOST(req: Request) {
       await deleteWbgtVersion(d, p.versionId);
       setActivityAction(req, "wbgt.deleteVersion", String(p.versionId));
       return Response.json({ok: true}, {headers: noStore});
+    }
+
+    if (p.action === "deleteMonth") {
+      const res = await deleteWbgtMonth(d, p.stationType, p.yearMonth);
+      setActivityAction(req, "wbgt.deleteMonth", `${p.stationType}:${p.yearMonth}`);
+      return Response.json(res, {headers: noStore});
     }
 
     throw new AppError(400, "不支援的操作。");
