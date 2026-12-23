@@ -185,8 +185,8 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
       const otherFiles=upFiles.filter(f=>!f.name.toLowerCase().endsWith(".csv"));
       const chunks:{files:File[];label:string;count:number}[]=[];
 
-      const MAX_CHUNK_BYTES=80*1024*1024;
-      const MAX_CHUNK_FILES=15;
+      const MAX_CHUNK_BYTES=20*1024*1024;
+      const MAX_CHUNK_FILES=6;
       let curFiles:File[]=[],curBytes=0;
       for(const cf of csvFiles){
         if(curFiles.length>=MAX_CHUNK_FILES||(curFiles.length>0&&curBytes+cf.size>MAX_CHUNK_BYTES)){
