@@ -18,6 +18,7 @@ exec 9>"$meta_dir/.runner.lock"
 flock -n 9 || exit 0
 
 python3 - "$repo" "$data_dir" "$meta_dir" "$force" <<'PY'
+import calendar
 import datetime
 import gzip
 import hashlib
@@ -73,8 +74,21 @@ taipei_tz = datetime.timezone(datetime.timedelta(hours=8))
 now_tpe = datetime.datetime.now(taipei_tz)
 today_str = now_tpe.strftime("%Y-%m-%d")
 
+freq = cfg.get("schedule_frequency") or "daily"
+if freq == "weekly":
+    tpe_js_weekday = (now_tpe.weekday() + 1) % 7
+    allowed_days = {int(x) for x in (cfg.get("schedule_weekdays") or [0])}
+    day_matches = tpe_js_weekday in allowed_days
+elif freq == "monthly":
+    last_dom = calendar.monthrange(now_tpe.year, now_tpe.month)[1]
+    target_day = min(max(1, int(cfg.get("schedule_month_day") or 1)), last_dom)
+    day_matches = now_tpe.day == target_day
+else:
+    day_matches = True
+
 is_scheduled_due = (
     bool(cfg.get("enabled"))
+    and day_matches
     and now_tpe.hour == int(cfg.get("schedule_hour", 3))
     and now_tpe.minute == int(cfg.get("schedule_minute", 30))
     and status.get("last_scheduled_day") != today_str

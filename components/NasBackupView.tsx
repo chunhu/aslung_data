@@ -61,7 +61,9 @@ export default function NasBackupView({api,isEnglish:en,formatTime}:Props){
  const lastFailed=last&&last.status!=='OK'&&last.status!=='RUNNING';
  const lastFinishedMs=last?.finished_at?Date.parse(last.finished_at):NaN;
  const staleHours=Number.isFinite(lastFinishedMs)?(Date.now()-lastFinishedMs)/3600000:null;
- const isStale=!!settings?.enabled&&(!last||(staleHours!==null&&staleHours>48));
+ const staleLimitHours=settings?.schedule_frequency==='monthly'?792:settings?.schedule_frequency==='weekly'?192:48;
+ const isStale=!!settings?.enabled&&(!last||(staleHours!==null&&staleHours>staleLimitHours));
+ const weekdayLabels=en?[[0,'Sun'],[1,'Mon'],[2,'Tue'],[3,'Wed'],[4,'Thu'],[5,'Fri'],[6,'Sat']]:[[0,'日'],[1,'一'],[2,'二'],[3,'三'],[4,'四'],[5,'五'],[6,'六']];
  const suspiciousSize=last&&last.status==='OK'&&(!last.staging_size||['0','0B','0 B'].includes(String(last.staging_size).trim()));
 
  return <section className="space-y-5">
@@ -92,7 +94,7 @@ export default function NasBackupView({api,isEnglish:en,formatTime}:Props){
     <div className="flex flex-wrap items-center gap-6 rounded border p-3 bg-slate-50/50">
      <label className="flex items-center gap-2 text-sm font-medium">
       <input type="checkbox" checked={!!settings.enabled} onChange={e=>set('enabled',e.target.checked)}/>
-      {en?'Enable daily scheduled backup':'啟用每日自動排程備份'}
+      {en?'Enable scheduled backup':'啟用自動排程備份'}
      </label>
      <label className="flex items-center gap-2 text-sm">
       <input type="checkbox" checked={!!settings.include_mysql} onChange={e=>set('include_mysql',e.target.checked)}/>
@@ -113,9 +115,35 @@ export default function NasBackupView({api,isEnglish:en,formatTime}:Props){
       </select>
      </label>
      <label className="text-sm block">
-      {en?'Daily Run Time (Taipei)':'每日執行時間（臺灣時間）'}
+      {en?'Schedule Frequency':'排程頻率'}
+      <select className="mt-1 block h-10 w-full rounded border bg-white px-2 text-sm" value={settings.schedule_frequency||'daily'} onChange={e=>set('schedule_frequency',e.target.value)}>
+       <option value="daily">{en?'Daily':'每日'}</option>
+       <option value="weekly">{en?'Weekly (selected days)':'每週（指定星期幾）'}</option>
+       <option value="monthly">{en?'Monthly (selected day)':'每月（指定日期）'}</option>
+      </select>
+     </label>
+     <label className="text-sm block">
+      {en?'Run Time (Taipei)':'執行時間（臺灣時間）'}
       <Input className="mt-1 font-mono" type="time" value={`${String(settings.schedule_hour??3).padStart(2,'0')}:${String(settings.schedule_minute??30).padStart(2,'0')}`} onChange={e=>{const [h,m]=e.target.value.split(':').map(Number);if(Number.isInteger(h)&&Number.isInteger(m)){setSettings((old:any)=>({...old,schedule_hour:h,schedule_minute:m}));}}}/>
      </label>
+     {settings.schedule_frequency==='weekly'&&<div className="text-sm block md:col-span-3">
+      <span className="block mb-1">{en?'Days of Week':'每週執行日'}</span>
+      <div className="flex flex-wrap gap-2">
+       {weekdayLabels.map(([day,label])=>{
+        const selected=Array.isArray(settings.schedule_weekdays)?settings.schedule_weekdays.includes(day):day===0;
+        return <label key={day} className={`flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs cursor-pointer ${selected?'border-teal-600 bg-teal-50 text-teal-900 font-semibold':'bg-white'}`}>
+         <input type="checkbox" checked={selected} onChange={e=>{const cur=new Set<number>(Array.isArray(settings.schedule_weekdays)?settings.schedule_weekdays:[0]);if(e.target.checked)cur.add(day as number);else cur.delete(day as number);set('schedule_weekdays',[...cur].sort((a,b)=>a-b));}}/>
+         {en?label:`週${label}`}
+        </label>;
+       })}
+      </div>
+     </div>}
+     {settings.schedule_frequency==='monthly'&&<label className="text-sm block">
+      {en?'Day of Month (1–31)':'每月執行日期（1–31 日）'}
+      <select className="mt-1 block h-10 w-full rounded border bg-white px-2 text-sm" value={settings.schedule_month_day||1} onChange={e=>set('schedule_month_day',Number(e.target.value))}>
+       {Array.from({length:31},(_,i)=>i+1).map(day=><option key={day} value={day}>{en?`Day ${day}`:`每月 ${day} 日${day>=29?'（遇小月於月底執行）':''}`}</option>)}
+      </select>
+     </label>}
      <label className="text-sm block md:col-span-2">
       {en?'VMware Local Backup Staging Directory':'VMware 本機備份暫存目錄'}
       <Input className="mt-1 font-mono" value={settings.staging_dir} onChange={e=>set('staging_dir',e.target.value)}/>

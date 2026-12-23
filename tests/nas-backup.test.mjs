@@ -44,6 +44,29 @@ test('nas backup settings validate inputs, reject traversal, and write config/tr
     assert.equal(trig.ok, true);
     const trigFile = JSON.parse(readFileSync(join(root, 'nas-backup', 'trigger.json'), 'utf8'));
     assert.equal(trigFile.requested_at, trig.requested_at);
+
+    assert.throws(() => saveNasBackupSettings(d, {schedule_frequency: 'weekly', schedule_weekdays: []}), {status: 400});
+    assert.throws(() => saveNasBackupSettings(d, {schedule_frequency: 'monthly', schedule_month_day: 32}), {status: 400});
+
+    const weekly = saveNasBackupSettings(d, {
+      enabled: true,
+      mode: 'local_staging',
+      schedule_frequency: 'weekly',
+      schedule_weekdays: [5, 1, 3, 1],
+      staging_dir: '/home/chunhu/nas-backup',
+    });
+    assert.equal(weekly.settings.schedule_frequency, 'weekly');
+    assert.deepEqual(weekly.settings.schedule_weekdays, [1, 3, 5]);
+
+    const monthly = saveNasBackupSettings(d, {
+      enabled: true,
+      mode: 'local_staging',
+      schedule_frequency: 'monthly',
+      schedule_month_day: 15,
+      staging_dir: '/home/chunhu/nas-backup',
+    });
+    assert.equal(monthly.settings.schedule_frequency, 'monthly');
+    assert.equal(monthly.settings.schedule_month_day, 15);
   } finally {
     d.close();
     rmSync(root, {recursive: true, force: true});
