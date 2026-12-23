@@ -23,6 +23,7 @@ import gzip
 import hashlib
 import json
 import os
+import pwd
 import re
 import shutil
 import sqlite3
@@ -232,6 +233,24 @@ try:
                 shutil.rmtree(d, ignore_errors=True)
 
     run_entry["staging_size"] = dir_size_human(staging)
+
+    # Ensure non-root home staging owner (e.g. chunhu for SSH / QNAP HBS 3 pull) can inspect and read backups.
+    if os.geteuid() == 0:
+        target_uid, target_gid = None, None
+        parts = staging.parts
+        if len(parts) >= 3 and parts[0] == "/" and parts[1] == "home":
+            try:
+                pw = pwd.getpwnam(parts[2])
+                target_uid, target_gid = pw.pw_uid, pw.pw_gid
+            except KeyError:
+                pass
+        if target_uid is None and staging.parent.exists():
+            st = staging.parent.stat()
+            if st.st_uid != 0:
+                target_uid, target_gid = st.st_uid, st.st_gid
+        if target_uid is not None:
+            subprocess.check_call(["chown", "-R", f"{target_uid}:{target_gid}", str(staging)])
+            subprocess.check_call(["chmod", "-R", "u+rwX,go-rwx", str(staging)])
 
     # 6. Push to QNAP via SSH rsync if mode == ssh_push
     if cfg.get("mode") == "ssh_push":
