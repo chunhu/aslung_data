@@ -95,10 +95,7 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
     }
     return "AUTO";
   });
-  const [yearFilter,setYearFilter]=useState<string>(()=>{
-    if(typeof window!=="undefined")return sessionStorage.getItem("wbgt_year_filter")||"";
-    return "";
-  });
+  const [yearFilter,setYearFilter]=useState<string>("");
   const [selectedIds,setSelectedIds]=useState<Set<number>>(new Set());
 
   // Admin upload state
@@ -113,7 +110,6 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
   const [historyKey,setHistoryKey]=useState<string>("");
 
   useEffect(()=>{if(typeof window!=="undefined")sessionStorage.setItem("wbgt_station_tab",stationTab);},[stationTab]);
-  useEffect(()=>{if(typeof window!=="undefined")sessionStorage.setItem("wbgt_year_filter",yearFilter);},[yearFilter]);
   useEffect(()=>{
     if(!upProgress)return;
     const onBeforeUnload=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};
