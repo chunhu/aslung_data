@@ -114,6 +114,12 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
 
   useEffect(()=>{if(typeof window!=="undefined")sessionStorage.setItem("wbgt_station_tab",stationTab);},[stationTab]);
   useEffect(()=>{if(typeof window!=="undefined")sessionStorage.setItem("wbgt_year_filter",yearFilter);},[yearFilter]);
+  useEffect(()=>{
+    if(!upProgress)return;
+    const onBeforeUnload=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};
+    window.addEventListener("beforeunload",onBeforeUnload);
+    return()=>window.removeEventListener("beforeunload",onBeforeUnload);
+  },[upProgress]);
 
   const load=useCallback(async(silent=false)=>{
     if(!silent){setLoading(true);setError("");}
@@ -172,31 +178,72 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
     e.preventDefault();
     if(!upFiles.length||busy)return;
     setBusy(true);
-    let okCount=0;
+    let okFiles=0;
     const failed:string[]=[];
     try{
-      for(let i=0;i<upFiles.length;i++){
-        const file=upFiles[i];
-        const parsed=parseClientFilename(file.name);
-        const st:("AUTO"|"STD")=upStation==="AUTO_DETECT"?(parsed.station||"AUTO"):upStation;
-        const ym=parsed.ym||upMonth;
-        setUpProgress({done:i,total:upFiles.length,current:`${file.name} → ${st} ${ym}`});
-        try{
-          const form=new FormData();
-          form.set("stationType",upStation==="AUTO_DETECT"&&file.name.toLowerCase().endsWith(".zip")?"AUTO_DETECT":st);
-          form.set("yearMonth",ym);
-          form.set("note",upNote);
-          form.set("background","1");
-          form.set("file",file);
-          await api("/api/wbgt",{method:"POST",body:form});
-          okCount++;
-        }catch(err){
-          failed.push(`${file.name}: ${(err as Error).message}`);
+      const csvFiles=upFiles.filter(f=>f.name.toLowerCase().endsWith(".csv"));
+      const otherFiles=upFiles.filter(f=>!f.name.toLowerCase().endsWith(".csv"));
+      const queueItems:{file:File;station:string;ym:string;count:number;label:string}[]=[];
+
+      if(csvFiles.length>1){
+        setUpProgress({done:0,total:upFiles.length,current:en?"Packing CSV files into batch ZIP(s)…":"正在將多筆 CSV 打包壓縮以加速傳送至伺服器…"});
+        const {default:JSZip}=await import("jszip");
+        const MAX_CHUNK_RAW_BYTES=150*1024*1024;
+        const MAX_CHUNK_FILES=100;
+        let chunkFiles:File[]=[],chunkBytes=0,chunkIdx=1;
+        const flushChunk=async()=>{
+          if(!chunkFiles.length)return;
+          const zip=new JSZip();
+          for(const cf of chunkFiles)zip.file(cf.name,cf);
+          const blob=await zip.generateAsync({type:"blob",compression:"DEFLATE",compressionOptions:{level:6}});
+          const batchFile=new File([blob],`wbgt_batch_${chunkIdx}.zip`,{type:"application/zip"});
+          queueItems.push({file:batchFile,station:upStation,ym:upMonth,count:chunkFiles.length,label:`${batchFile.name} (${chunkFiles.length} 個檔案)`});
+          chunkIdx++;chunkFiles=[];chunkBytes=0;
+        };
+        for(const cf of csvFiles){
+          if(chunkFiles.length>=MAX_CHUNK_FILES||(chunkFiles.length>0&&chunkBytes+cf.size>MAX_CHUNK_RAW_BYTES)){
+            await flushChunk();
+          }
+          chunkFiles.push(cf);chunkBytes+=cf.size;
+        }
+        await flushChunk();
+      }else{
+        for(const f of csvFiles){
+          const parsed=parseClientFilename(f.name);
+          const st:("AUTO"|"STD")=upStation==="AUTO_DETECT"?(parsed.station||"AUTO"):upStation;
+          const ym=parsed.ym||upMonth;
+          queueItems.push({file:f,station:st,ym,count:1,label:`${f.name} → ${st} ${ym}`});
         }
       }
+
+      for(const f of otherFiles){
+        const parsed=parseClientFilename(f.name);
+        const st=upStation==="AUTO_DETECT"?"AUTO_DETECT":upStation;
+        const ym=parsed.ym||upMonth;
+        queueItems.push({file:f,station:st,ym,count:1,label:f.name});
+      }
+
+      let sentCount=0;
+      for(let i=0;i<queueItems.length;i++){
+        const item=queueItems[i];
+        setUpProgress({done:sentCount,total:upFiles.length,current:item.label});
+        try{
+          const form=new FormData();
+          form.set("stationType",item.station);
+          form.set("yearMonth",item.ym);
+          form.set("note",upNote);
+          form.set("background","1");
+          form.set("file",item.file);
+          await api("/api/wbgt",{method:"POST",body:form});
+          okFiles+=item.count;
+        }catch(err){
+          failed.push(`${item.label}: ${(err as Error).message}`);
+        }
+        sentCount+=item.count;
+      }
       setUpProgress(null);
-      if(okCount>0){
-        toast.success(en?`Queued ${okCount} file(s) for background compression.`:`已送出 ${okCount} 個檔案至背景壓縮排程，重新整理頁面仍會繼續執行。`);
+      if(okFiles>0){
+        toast.success(en?`Queued ${okFiles} file(s) on server. Safe to refresh now.`:`已將 ${okFiles} 個檔案送達伺服器背景排程，現在重新整理頁面仍會持續處理！`);
         setUpNote("");
         setUpFiles([]);
         const el=document.getElementById("wbgt-upload-file") as HTMLInputElement|null;
@@ -337,8 +384,8 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
         </div>
         <Button type="submit" disabled={busy||!upFiles.length}>{busy?(en?"Uploading…":"處理中…"):(en?`Upload (${upFiles.length})`:`上傳並壓縮 (${upFiles.length})`)}</Button>
       </form>
-      {upProgress&&<div className="rounded border border-teal-200 bg-teal-50 p-3 text-xs text-teal-900 space-y-1.5">
-        <div className="font-semibold">{en?`Uploading ${upProgress.done + 1} / ${upProgress.total}: ${upProgress.current}`:`正在上傳第 ${upProgress.done + 1} / ${upProgress.total} 個檔案：${upProgress.current}`}</div>
+      {upProgress&&<div className="rounded border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-1.5">
+        <div className="font-semibold">{en?`Sending to server (${upProgress.done} / ${upProgress.total}): ${upProgress.current} — please do not refresh until transfer completes`:`正在傳送至伺服器（${upProgress.done} / ${upProgress.total}）：${upProgress.current}（傳送完成前請勿重新整理）`}</div>
         <progress className="h-2 w-full accent-teal-700" value={upProgress.done} max={upProgress.total}/>
       </div>}
       {!upProgress&&upFiles.length>0&&<div className="rounded border bg-slate-50 p-3 text-xs text-slate-700 space-y-1">
@@ -349,18 +396,19 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
         </div>
       </div>}
       {uploadJobs.length>0&&(()=>{
-        const totalJobs=uploadJobs.length;
+        const totalFilesCount=uploadJobs.reduce((sum,j)=>sum+Math.max(1,Number(j.total_files||1)),0);
+        const doneFilesCount=uploadJobs.reduce((sum,j)=>sum+(j.status==="completed"?Math.max(1,Number(j.total_files||1)):Number(j.completed_files||0)),0);
         const doneJobs=uploadJobs.filter(j=>j.status==="completed").length;
         const failedJobs=uploadJobs.filter(j=>j.status==="failed").length;
         const activeJobs=uploadJobs.filter(j=>j.status==="queued"||j.status==="running").length;
-        const overallPct=Math.round(uploadJobs.reduce((sum,j)=>sum+(j.status==="completed"||j.status==="failed"?100:Number(j.progress||0)),0)/totalJobs);
+        const overallPct=totalFilesCount>0?Math.round(uploadJobs.reduce((sum,j)=>sum+(j.status==="completed"||j.status==="failed"?Math.max(1,Number(j.total_files||1))*100:Math.max(1,Number(j.total_files||1))*Number(j.progress||0)),0)/totalFilesCount):0;
         return <div className="rounded border bg-slate-50/70 p-3 space-y-2.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="font-semibold text-slate-700">
               {en?"Background Upload & Compression Progress (persists across refresh)":"背景上傳與壓縮處理進度（重新整理頁面仍會顯示與持續）"}
-              <span className="ml-2 font-mono text-teal-800">{doneJobs}/{totalJobs} ({overallPct}%)</span>
-              {activeJobs>0&&<span className="ml-2 text-teal-700">· {en?`${activeJobs} processing`:`${activeJobs} 筆處理中`}</span>}
-              {failedJobs>0&&<span className="ml-2 text-rose-700">· {en?`${failedJobs} failed`:`${failedJobs} 筆失敗`}</span>}
+              <span className="ml-2 font-mono text-teal-800">{doneFilesCount}/{totalFilesCount} ({overallPct}%)</span>
+              {activeJobs>0&&<span className="ml-2 text-teal-700">· {en?`${activeJobs} batch(es) processing`:`${activeJobs} 批處理中`}</span>}
+              {failedJobs>0&&<span className="ml-2 text-rose-700">· {en?`${failedJobs} failed`:`${failedJobs} 批失敗`}</span>}
             </div>
             {(doneJobs+failedJobs)>0&&<Button type="button" size="sm" variant="outline" disabled={busy} onClick={async()=>{setBusy(true);try{await api("/api/wbgt",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"clearUploadJobs"})});await load(true);}catch(e){toast.error((e as Error).message);}finally{setBusy(false);}}}>{en?"Clear finished":"清除已完成紀錄"}</Button>}
           </div>
@@ -398,7 +446,7 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
           {isAdmin&&selectedIds.size>0&&<Button type="button" size="sm" variant="destructive" disabled={busy} onClick={()=>void removeBatch()}>
             <Trash2 size={14}/>{en?`Delete selected (${selectedIds.size})`:`批量刪除 (${selectedIds.size} 筆)`}
           </Button>}
-          <Button type="button" size="sm" variant="secondary" disabled={busy||selectedIds.size===0} onClick={()=>void startBatchExport()}>
+          <Button type="button" size="sm" variant="default" className="bg-teal-700 hover:bg-teal-800 text-white shadow-sm disabled:bg-slate-200 disabled:text-slate-500" disabled={busy||selectedIds.size===0} onClick={()=>void startBatchExport()}>
             <Package size={14}/>{en?`Batch ZIP (${selectedIds.size})`:`打包下載已選 (${selectedIds.size} 筆)`}
           </Button>
           <Button type="button" size="sm" variant="outline" disabled={loading} onClick={()=>void load()}>
