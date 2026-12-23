@@ -10,6 +10,7 @@ import {
   listWbgtData,
   uploadWbgtFile,
   enqueueWbgtUpload,
+  enqueueWbgtBatchFiles,
   setCurrentWbgtVersion,
   deleteWbgtVersion,
   deleteWbgtMonth,
@@ -100,12 +101,19 @@ async function handlePOST(req: Request) {
       } catch {
         throw new AppError(400, "請使用檔案上傳表單。");
       }
-      const file = form.get("file");
-      if (!(file instanceof File) || !file.size) throw new AppError(400, "請選擇要上傳的 CSV 或 ZIP 檔案。");
       const stationType = String(form.get("stationType") || "");
       const yearMonth = String(form.get("yearMonth") || "");
       const note = String(form.get("note") || "");
       const background = String(form.get("background") || "") === "1";
+      const batchFiles = form.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
+      if (batchFiles.length > 0) {
+        const items = await Promise.all(batchFiles.map(async (f) => ({filename: f.name, buffer: Buffer.from(await f.arrayBuffer())})));
+        const job = await enqueueWbgtBatchFiles(d, {stationType, yearMonth, items, note, actor: me.email});
+        setActivityAction(req, "wbgt.upload.batchQueue", `${items.length}:${job.id}`);
+        return Response.json({ok: true, job}, {status: 202, headers: noStore});
+      }
+      const file = form.get("file");
+      if (!(file instanceof File) || !file.size) throw new AppError(400, "請選擇要上傳的 CSV 或 ZIP 檔案。");
       const buffer = Buffer.from(await file.arrayBuffer());
       if (background) {
         const job = await enqueueWbgtUpload(d, {

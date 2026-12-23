@@ -183,64 +183,47 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
     try{
       const csvFiles=upFiles.filter(f=>f.name.toLowerCase().endsWith(".csv"));
       const otherFiles=upFiles.filter(f=>!f.name.toLowerCase().endsWith(".csv"));
-      const queueItems:{file:File;station:string;ym:string;count:number;label:string}[]=[];
+      const chunks:{files:File[];label:string;count:number}[]=[];
 
-      if(csvFiles.length>1){
-        setUpProgress({done:0,total:upFiles.length,current:en?"Packing CSV files into batch ZIP(s)…":"正在將多筆 CSV 打包壓縮以加速傳送至伺服器…"});
-        const {default:JSZip}=await import("jszip");
-        const MAX_CHUNK_RAW_BYTES=150*1024*1024;
-        const MAX_CHUNK_FILES=100;
-        let chunkFiles:File[]=[],chunkBytes=0,chunkIdx=1;
-        const flushChunk=async()=>{
-          if(!chunkFiles.length)return;
-          const zip=new JSZip();
-          for(const cf of chunkFiles)zip.file(cf.name,cf);
-          const blob=await zip.generateAsync({type:"blob",compression:"DEFLATE",compressionOptions:{level:6}});
-          const batchFile=new File([blob],`wbgt_batch_${chunkIdx}.zip`,{type:"application/zip"});
-          queueItems.push({file:batchFile,station:upStation,ym:upMonth,count:chunkFiles.length,label:`${batchFile.name} (${chunkFiles.length} 個檔案)`});
-          chunkIdx++;chunkFiles=[];chunkBytes=0;
-        };
-        for(const cf of csvFiles){
-          if(chunkFiles.length>=MAX_CHUNK_FILES||(chunkFiles.length>0&&chunkBytes+cf.size>MAX_CHUNK_RAW_BYTES)){
-            await flushChunk();
+      const MAX_CHUNK_BYTES=80*1024*1024;
+      const MAX_CHUNK_FILES=15;
+      let curFiles:File[]=[],curBytes=0;
+      for(const cf of csvFiles){
+        if(curFiles.length>=MAX_CHUNK_FILES||(curFiles.length>0&&curBytes+cf.size>MAX_CHUNK_BYTES)){
+          chunks.push({files:curFiles,label:`${curFiles[0].name} 等 ${curFiles.length} 筆`,count:curFiles.length});
+          curFiles=[];curBytes=0;
+        }
+        curFiles.push(cf);curBytes+=cf.size;
+      }
+      if(curFiles.length)chunks.push({files:curFiles,label:curFiles.length===1?curFiles[0].name:`${curFiles[0].name} 等 ${curFiles.length} 筆`,count:curFiles.length});
+      for(const ofile of otherFiles)chunks.push({files:[ofile],label:ofile.name,count:1});
+
+      let sentCount=0,cursor=0;
+      setUpProgress({done:0,total:upFiles.length,current:chunks[0]?.label||""});
+      const worker=async()=>{
+        while(cursor<chunks.length){
+          const chunk=chunks[cursor++];
+          try{
+            const form=new FormData();
+            form.set("stationType",upStation);
+            form.set("yearMonth",upMonth);
+            form.set("note",upNote);
+            form.set("background","1");
+            if(chunk.files.length===1&&!chunk.files[0].name.toLowerCase().endsWith(".csv")){
+              form.set("file",chunk.files[0]);
+            }else{
+              for(const f of chunk.files)form.append("files",f);
+            }
+            await api("/api/wbgt",{method:"POST",body:form});
+            okFiles+=chunk.count;
+          }catch(err){
+            failed.push(`${chunk.label}: ${(err as Error).message}`);
           }
-          chunkFiles.push(cf);chunkBytes+=cf.size;
+          sentCount+=chunk.count;
+          setUpProgress({done:sentCount,total:upFiles.length,current:chunk.label});
         }
-        await flushChunk();
-      }else{
-        for(const f of csvFiles){
-          const parsed=parseClientFilename(f.name);
-          const st:("AUTO"|"STD")=upStation==="AUTO_DETECT"?(parsed.station||"AUTO"):upStation;
-          const ym=parsed.ym||upMonth;
-          queueItems.push({file:f,station:st,ym,count:1,label:`${f.name} → ${st} ${ym}`});
-        }
-      }
-
-      for(const f of otherFiles){
-        const parsed=parseClientFilename(f.name);
-        const st=upStation==="AUTO_DETECT"?"AUTO_DETECT":upStation;
-        const ym=parsed.ym||upMonth;
-        queueItems.push({file:f,station:st,ym,count:1,label:f.name});
-      }
-
-      let sentCount=0;
-      for(let i=0;i<queueItems.length;i++){
-        const item=queueItems[i];
-        setUpProgress({done:sentCount,total:upFiles.length,current:item.label});
-        try{
-          const form=new FormData();
-          form.set("stationType",item.station);
-          form.set("yearMonth",item.ym);
-          form.set("note",upNote);
-          form.set("background","1");
-          form.set("file",item.file);
-          await api("/api/wbgt",{method:"POST",body:form});
-          okFiles+=item.count;
-        }catch(err){
-          failed.push(`${item.label}: ${(err as Error).message}`);
-        }
-        sentCount+=item.count;
-      }
+      };
+      await Promise.all(Array.from({length:Math.min(3,chunks.length)},()=>worker()));
       setUpProgress(null);
       if(okFiles>0){
         toast.success(en?`Queued ${okFiles} file(s) on server. Safe to refresh now.`:`已將 ${okFiles} 個檔案送達伺服器背景排程，現在重新整理頁面仍會持續處理！`);
