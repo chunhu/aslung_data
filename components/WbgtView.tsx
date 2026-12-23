@@ -88,8 +88,17 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
 
-  const [stationTab,setStationTab]=useState<"AUTO"|"STD">("AUTO");
-  const [yearFilter,setYearFilter]=useState<string>("");
+  const [stationTab,setStationTab]=useState<"AUTO"|"STD">(()=>{
+    if(typeof window!=="undefined"){
+      const saved=sessionStorage.getItem("wbgt_station_tab");
+      if(saved==="AUTO"||saved==="STD")return saved;
+    }
+    return "AUTO";
+  });
+  const [yearFilter,setYearFilter]=useState<string>(()=>{
+    if(typeof window!=="undefined")return sessionStorage.getItem("wbgt_year_filter")||"";
+    return "";
+  });
   const [selectedIds,setSelectedIds]=useState<Set<number>>(new Set());
 
   // Admin upload state
@@ -103,15 +112,24 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
   const [previewData,setPreviewData]=useState<{version:WbgtVersion;columns:string[];rows:Record<string,string>[];total_rows:number}|null>(null);
   const [historyKey,setHistoryKey]=useState<string>("");
 
+  useEffect(()=>{if(typeof window!=="undefined")sessionStorage.setItem("wbgt_station_tab",stationTab);},[stationTab]);
+  useEffect(()=>{if(typeof window!=="undefined")sessionStorage.setItem("wbgt_year_filter",yearFilter);},[yearFilter]);
+
   const load=useCallback(async(silent=false)=>{
     if(!silent){setLoading(true);setError("");}
     try{
       const res=await api("/api/wbgt");
-      setFiles(res.files||[]);
+      const nextFiles:WbgtVersion[]=res.files||[];
+      setFiles(nextFiles);
       setVersionsByKey(res.versionsByKey||{});
       setJobs(res.jobs||[]);
       setUploadJobs(res.uploadJobs||[]);
       setDownloadLogs(res.downloadLogs||[]);
+      setStationTab(cur=>{
+        if(nextFiles.some(f=>f.station_type===cur))return cur;
+        const other=cur==="AUTO"?"STD":"AUTO";
+        return nextFiles.some(f=>f.station_type===other)?other:cur;
+      });
     }catch(e){
       if(!silent)setError((e as Error).message);
     }finally{
@@ -330,17 +348,36 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
           {upFiles.length>30&&<span className="text-slate-500">… (+{upFiles.length-30})</span>}
         </div>
       </div>}
-      {uploadJobs.length>0&&<div className="rounded border bg-slate-50/70 p-3 space-y-2 text-xs">
-        <div className="font-semibold text-slate-700">{en?"Background Upload & Compression Jobs (persists across refresh)":"背景上傳與壓縮處理工作（重新整理頁面仍會持續）"}</div>
-        <div className="space-y-1.5 max-h-40 overflow-y-auto">
-          {uploadJobs.map(j=><div key={j.id} className="rounded border bg-white px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
-            <span className="font-mono">{j.filename}</span>
-            <span className={j.status==="completed"?"text-emerald-700":j.status==="failed"?"text-rose-700":"text-teal-700"}>
-              {j.status==="completed"?(en?`Done (${j.total_files}): ${j.summary}`:`完成 (${j.completed_files}/${j.total_files})：${j.summary}`):j.status==="failed"?(en?`Failed: ${j.error}`:`失敗：${j.error}`):(en?`Processing ${j.completed_files}/${j.total_files} (${j.progress}%)`:`背景壓縮中 ${j.completed_files}/${j.total_files} (${j.progress}%)`)}
-            </span>
-          </div>)}
-        </div>
-      </div>}
+      {uploadJobs.length>0&&(()=>{
+        const totalJobs=uploadJobs.length;
+        const doneJobs=uploadJobs.filter(j=>j.status==="completed").length;
+        const failedJobs=uploadJobs.filter(j=>j.status==="failed").length;
+        const activeJobs=uploadJobs.filter(j=>j.status==="queued"||j.status==="running").length;
+        const overallPct=Math.round(uploadJobs.reduce((sum,j)=>sum+(j.status==="completed"||j.status==="failed"?100:Number(j.progress||0)),0)/totalJobs);
+        return <div className="rounded border bg-slate-50/70 p-3 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-semibold text-slate-700">
+              {en?"Background Upload & Compression Progress (persists across refresh)":"背景上傳與壓縮處理進度（重新整理頁面仍會顯示與持續）"}
+              <span className="ml-2 font-mono text-teal-800">{doneJobs}/{totalJobs} ({overallPct}%)</span>
+              {activeJobs>0&&<span className="ml-2 text-teal-700">· {en?`${activeJobs} processing`:`${activeJobs} 筆處理中`}</span>}
+              {failedJobs>0&&<span className="ml-2 text-rose-700">· {en?`${failedJobs} failed`:`${failedJobs} 筆失敗`}</span>}
+            </div>
+            {(doneJobs+failedJobs)>0&&<Button type="button" size="sm" variant="outline" disabled={busy} onClick={async()=>{setBusy(true);try{await api("/api/wbgt",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"clearUploadJobs"})});await load(true);}catch(e){toast.error((e as Error).message);}finally{setBusy(false);}}}>{en?"Clear finished":"清除已完成紀錄"}</Button>}
+          </div>
+          <progress className="h-2.5 w-full accent-teal-700" value={overallPct} max={100}/>
+          <div className="space-y-1.5 max-h-44 overflow-y-auto">
+            {uploadJobs.map(j=><div key={j.id} className="rounded border bg-white px-2.5 py-1.5 space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono">{j.filename}</span>
+                <span className={j.status==="completed"?"text-emerald-700":j.status==="failed"?"text-rose-700":"text-teal-700"}>
+                  {j.status==="completed"?(en?`Done (${j.total_files}): ${j.summary}`:`完成 (${j.completed_files}/${j.total_files})：${j.summary}`):j.status==="failed"?(en?`Failed: ${j.error}`:`失敗：${j.error}`):(en?`Processing ${j.completed_files}/${j.total_files} (${j.progress}%)`:`背景壓縮中 ${j.completed_files}/${j.total_files} (${j.progress}%)`)}
+                </span>
+              </div>
+              {(j.status==="queued"||j.status==="running")&&<progress className="h-1.5 w-full accent-teal-600" value={j.progress} max={100}/>}
+            </div>)}
+          </div>
+        </div>;
+      })()}
     </div>}
 
     <div className="panel p-5 space-y-4">

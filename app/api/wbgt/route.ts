@@ -19,6 +19,7 @@ import {
   recordWbgtDownload,
   enqueueWbgtBatchExport,
   getWbgtExportJobFile,
+  clearFinishedWbgtUploadJobs,
 } from "@/lib/wbgt.mjs";
 
 export const runtime = "nodejs";
@@ -169,6 +170,12 @@ async function handlePOST(req: Request) {
     if (p.action === "deleteBatch") {
       const res = await deleteWbgtBatch(d, p.versionIds);
       setActivityAction(req, "wbgt.deleteBatch", `${res.months} months`);
+      return Response.json(res, {headers: noStore});
+    }
+
+    if (p.action === "clearUploadJobs") {
+      const res = clearFinishedWbgtUploadJobs(d);
+      setActivityAction(req, "wbgt.clearUploadJobs", `${res.deleted}`);
       return Response.json(res, {headers: noStore});
     }
 
