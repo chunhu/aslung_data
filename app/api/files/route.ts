@@ -14,6 +14,102 @@ const headers={'Cache-Control':'private, no-store'};
 const CHUNK_SIZE=10*1024*1024;
 const chunksDir=()=>path.resolve('./data/uploads/.chunks');
 const safeUploadId=(id:string)=>{if(!/^[a-f0-9]{24,64}$/.test(id))throw new AppError(400,'上傳識別碼格式不正確。');return id;};
+const JOB_TTL_MS=24*60*60*1000;
+const STALE_PART_TTL_MS=7*24*60*60*1000;
+function writeChunkMeta(metaPath:string,meta:Record<string,any>){
+  fs.writeFileSync(metaPath,JSON.stringify(meta),{mode:0o600});
+}
+function cleanupOldChunkJobs(){
+  try{
+    const dir=chunksDir();
+    if(!fs.existsSync(dir))return;
+    const now=Date.now();
+    for(const entry of fs.readdirSync(dir)){
+      if(!entry.endsWith('.json'))continue;
+      const metaPath=path.join(dir,entry);
+      try{
+        const meta=JSON.parse(fs.readFileSync(metaPath,'utf8'));
+        const updated=Date.parse(meta.updated_at||meta.created_at||'')||0;
+        if((meta.status==='completed'||meta.status==='error')&&updated&&now-updated>JOB_TTL_MS){
+          fs.unlinkSync(metaPath);
+        }else if(updated&&now-updated>STALE_PART_TTL_MS){
+          fs.unlinkSync(metaPath);
+          const partPath=metaPath.replace(/\.json$/,'.part');
+          if(fs.existsSync(partPath))fs.unlinkSync(partPath);
+        }
+      }catch{}
+    }
+  }catch{}
+}
+function listUserChunkJobs(email:string){
+  const dir=chunksDir();
+  if(!fs.existsSync(dir))return [];
+  const jobs:any[]=[];
+  for(const entry of fs.readdirSync(dir)){
+    if(!entry.endsWith('.json'))continue;
+    const metaPath=path.join(dir,entry);
+    try{
+      const meta=JSON.parse(fs.readFileSync(metaPath,'utf8'));
+      if(meta.actor!==email)continue;
+      const uploadId=meta.uploadId||entry.slice(0,-5);
+      const partPath=path.join(dir,`${uploadId}.part`);
+      let received=Number(meta.received||0);
+      if(meta.status==='uploading'&&fs.existsSync(partPath)){
+        received=fs.statSync(partPath).size;
+      }else if(meta.status==='finalizing'||meta.status==='completed'){
+        received=Number(meta.size||received);
+      }
+      jobs.push({
+        uploadId,
+        name:meta.name,
+        size:Number(meta.size||0),
+        received,
+        status:meta.status||'uploading',
+        error:meta.error||'',
+        folder_id:meta.folder_id||'',
+        file_id:meta.file_id||'',
+        description:meta.description||'',
+        change_note:meta.change_note||'',
+        created_at:meta.created_at||'',
+        updated_at:meta.updated_at||meta.created_at||'',
+        completed_at:meta.completed_at||'',
+        result_file_id:meta.result_file_id||'',
+        version_number:meta.version_number||undefined
+      });
+    }catch{}
+  }
+  jobs.sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)));
+  return jobs;
+}
+function finalizeChunkUploadInBackground(d:any,me:any,uploadId:string,meta:any,metaPath:string,partPath:string){
+  void (async()=>{
+    try{
+      if(meta.file_id){
+        const res=await uploadFileVersion(d,me,{fileId:meta.file_id,fileName:meta.name,size:meta.size,mimeType:meta.mime_type,stagedPath:partPath,changeNote:meta.change_note});
+        const now=new Date().toISOString();
+        writeChunkMeta(metaPath,{...meta,uploadId,status:'completed',received:meta.size,updated_at:now,completed_at:now,result_file_id:meta.file_id,version_number:res?.version?.version_number});
+        return;
+      }
+      const id='f_'+randomUUID().replaceAll('-','').slice(0,16),directory=path.resolve('./data/uploads'),target=path.join(directory,id+path.extname(meta.name)),now=new Date().toISOString();
+      const sha=await sha256FileStream(partPath);
+      withFileWrite(d,me,meta.folder_id,()=>{
+        fs.mkdirSync(directory,{recursive:true,mode:0o700});
+        fs.renameSync(partPath,target);fs.chmodSync(target,0o600);
+        d.prepare('INSERT INTO files(id,name,size,mime_type,description,uploader_email,storage_path,created_at,folder_id) VALUES(?,?,?,?,?,?,?,?,?)').run(id,meta.name,meta.size,meta.mime_type,meta.description,me.email,target,now,meta.folder_id);
+        seedInitialVersionIfNeeded(d,{id,name:meta.name,size:meta.size,mime_type:meta.mime_type,uploader_email:me.email,storage_path:target,created_at:now},sha);
+        return {ok:true,fileId:id};
+      });
+      const doneAt=new Date().toISOString();
+      writeChunkMeta(metaPath,{...meta,uploadId,status:'completed',received:meta.size,updated_at:doneAt,completed_at:doneAt,result_file_id:id});
+    }catch(err){
+      const errAt=new Date().toISOString();
+      try{if(fs.existsSync(partPath))fs.unlinkSync(partPath);}catch{}
+      try{
+        writeChunkMeta(metaPath,{...meta,uploadId,status:'error',error:err instanceof Error?err.message:'上傳完成處理失敗。',updated_at:errAt});
+      }catch{}
+    }
+  })();
+}
 function failure(error:unknown){
   if(error instanceof FileAccessError||error instanceof FileLinkError||error instanceof HttpSecurityError)return fail(new AppError(error.status,error.message));
   if(error instanceof Error&&error.message.includes('UNIQUE constraint'))return fail(new AppError(409,'名稱已存在，請使用其他名稱。'));
@@ -22,6 +118,7 @@ function failure(error:unknown){
 async function handleGET(request:Request){try{
   const me=await identity(request),d=getConnection(),params=new URL(request.url).searchParams,id=params.get('id'),action=params.get('action');
   if(!id){
+    if(action==='uploadJobs')return Response.json({jobs:listUserChunkJobs(me.email)},{headers});
     if(action==='permissions')return Response.json(filePermissionList(d,me,params.get('resource_type'),params.get('resource_id')),{headers});
     return Response.json(fileWorkspace(d,me,{folder:params.get('folder')||'root',q:params.get('q')||'',page:Number(params.get('page')||1)}),{headers});
   }
@@ -65,7 +162,9 @@ async function handlePOST(request:Request){try{
     if(offset!==currentSize)throw new AppError(409,`分段位移不符（預期 ${currentSize}，收到 ${offset}）。`);
     if(currentSize+chunk.length>meta.size)throw new AppError(400,'上傳資料超過宣告大小。');
     fs.appendFileSync(partPath,chunk,{mode:0o600});
-    return Response.json({ok:true,received:currentSize+chunk.length,total:meta.size},{headers});
+    const received=currentSize+chunk.length;
+    writeChunkMeta(metaPath,{...meta,uploadId,status:'uploading',received,updated_at:new Date().toISOString()});
+    return Response.json({ok:true,received,total:meta.size},{headers});
   }
   if((request.headers.get('content-type')||'').includes('multipart/form-data')){
     const unlimited=isUnlimitedFileUploader(d,me);
@@ -116,42 +215,41 @@ async function handlePOST(request:Request){try{
     if(description.length>2000||changeNote.length>2000)throw new AppError(400,'說明最多 2000 字。');
     const uploadId=randomUUID().replaceAll('-','');
     const dir=chunksDir();fs.mkdirSync(dir,{recursive:true,mode:0o700});
-    fs.writeFileSync(path.join(dir,`${uploadId}.json`),JSON.stringify({actor:me.email,name,size,mime_type:String(input.mime_type||'application/octet-stream'),folder_id:folder,file_id:fileId,description,change_note:changeNote,created_at:new Date().toISOString()}),{mode:0o600});
+    cleanupOldChunkJobs();
+    const now=new Date().toISOString();
+    writeChunkMeta(path.join(dir,`${uploadId}.json`),{uploadId,actor:me.email,name,size,received:0,status:'uploading',error:'',mime_type:String(input.mime_type||'application/octet-stream'),folder_id:folder,file_id:fileId,description,change_note:changeNote,created_at:now,updated_at:now});
     fs.writeFileSync(path.join(dir,`${uploadId}.part`),Buffer.alloc(0),{mode:0o600});
     return Response.json({ok:true,uploadId,chunkSize:CHUNK_SIZE},{headers});
   }
   if(input.action==='chunkComplete'){
     const uploadId=safeUploadId(String(input.uploadId||''));
     const dir=chunksDir(),metaPath=path.join(dir,`${uploadId}.json`),partPath=path.join(dir,`${uploadId}.part`);
-    if(!fs.existsSync(metaPath)||!fs.existsSync(partPath))throw new AppError(404,'找不到上傳工作階段。');
+    if(!fs.existsSync(metaPath))throw new AppError(404,'找不到上傳工作階段。');
     const meta=JSON.parse(fs.readFileSync(metaPath,'utf8'));
     if(meta.actor!==me.email)throw new AppError(403,'沒有權限完成此上傳工作。');
+    if(meta.status==='finalizing'||meta.status==='completed'){
+      return Response.json({ok:true,uploadId,status:meta.status,fileId:meta.result_file_id||'',version_number:meta.version_number},{headers});
+    }
+    if(!fs.existsSync(partPath))throw new AppError(404,'找不到上傳暫存檔。');
     const actualSize=fs.statSync(partPath).size;
     if(actualSize!==meta.size)throw new AppError(400,`檔案大小不符（預期 ${meta.size}，實際 ${actualSize}）。`);
-    try{
-      if(meta.file_id){
-        setActivityAction(request,'file.version.upload',meta.file_id);
-        const res=await uploadFileVersion(d,me,{fileId:meta.file_id,fileName:meta.name,size:meta.size,mimeType:meta.mime_type,stagedPath:partPath,changeNote:meta.change_note});
-        try{fs.unlinkSync(metaPath);}catch{}
-        return Response.json(res,{headers});
-      }
-      const id='f_'+randomUUID().replaceAll('-','').slice(0,16),directory=path.resolve('./data/uploads'),target=path.join(directory,id+path.extname(meta.name)),now=new Date().toISOString();
-      const sha=await sha256FileStream(partPath);
-      setActivityAction(request,'file.upload',id);
-      const res=withFileWrite(d,me,meta.folder_id,()=>{
-        fs.mkdirSync(directory,{recursive:true,mode:0o700});
-        fs.renameSync(partPath,target);fs.chmodSync(target,0o600);
-        d.prepare('INSERT INTO files(id,name,size,mime_type,description,uploader_email,storage_path,created_at,folder_id) VALUES(?,?,?,?,?,?,?,?,?)').run(id,meta.name,meta.size,meta.mime_type,meta.description,me.email,target,now,meta.folder_id);
-        seedInitialVersionIfNeeded(d,{id,name:meta.name,size:meta.size,mime_type:meta.mime_type,uploader_email:me.email,storage_path:target,created_at:now},sha);
-        return {ok:true,fileId:id};
-      });
+    const now=new Date().toISOString();
+    const nextMeta={...meta,uploadId,status:'finalizing',received:meta.size,updated_at:now};
+    writeChunkMeta(metaPath,nextMeta);
+    setActivityAction(request,meta.file_id?'file.version.upload':'file.upload',meta.file_id||uploadId);
+    finalizeChunkUploadInBackground(d,me,uploadId,nextMeta,metaPath,partPath);
+    return Response.json({ok:true,uploadId,status:'finalizing'},{headers});
+  }
+  if(input.action==='chunkDismiss'){
+    const uploadId=safeUploadId(String(input.uploadId||''));
+    const dir=chunksDir(),metaPath=path.join(dir,`${uploadId}.json`);
+    if(fs.existsSync(metaPath)){
+      const meta=JSON.parse(fs.readFileSync(metaPath,'utf8'));
+      if(meta.actor!==me.email)throw new AppError(403,'沒有權限移除此上傳紀錄。');
+      if(meta.status==='finalizing')throw new AppError(409,'伺服器正在背景驗證寫入，請稍候完成。');
       try{fs.unlinkSync(metaPath);}catch{}
-      return Response.json(res,{headers});
-    }catch(err){
-      try{fs.unlinkSync(metaPath);}catch{}
-      try{fs.unlinkSync(partPath);}catch{}
-      throw err;
     }
+    return Response.json({ok:true},{headers});
   }
   if(input.action==='chunkAbort'){
     const uploadId=safeUploadId(String(input.uploadId||''));

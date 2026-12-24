@@ -1,11 +1,11 @@
 "use client";
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {formatInTimeZone,fromZonedTime} from 'date-fns-tz';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import GuestFilesAdmin from '@/components/GuestFilesAdmin';
 import FileVersionsDialog from '@/components/FileVersionsDialog';
-import {uploadFileInChunks} from '@/lib/file-chunk-upload';
+import {cancelOrDismissUploadJob,getServerUploadJobsSnapshot,getUploadJobsSnapshot,resumeBackgroundFileUpload,startBackgroundFileUpload,subscribeUploadJobs,syncServerUploadJobs,type UploadJob} from '@/lib/file-chunk-upload';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 type Props={api:(url:string,options?:RequestInit)=>Promise<any>;timezone:string;isEnglish:boolean};
 const rightNames=[['view','檢視','View'],['download','下載','Download'],['manage','管理','Manage'],['grant','授權','Share']];
@@ -18,7 +18,7 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
   const [subjectType,setSubjectType]=useState('user'),[selectedRights,setSelectedRights]=useState<Record<string,boolean>>({view:true,download:false,manage:false,grant:false});
   const [groupEmails,setGroupEmails]=useState<Set<string>>(new Set()),[memberSearch,setMemberSearch]=useState('');
   const [unlimitedAdmins,setUnlimitedAdmins]=useState<Set<string>>(new Set());
-  const [uploadProgress,setUploadProgress]=useState<{sent:number;total:number}|null>(null);
+  const uploadJobs=useSyncExternalStore(subscribeUploadJobs,getUploadJobsSnapshot,getServerUploadJobsSnapshot);
   const requestId=useRef(0),permissionRequest=useRef(0);
   async function reload(){
     const id=++requestId.current;setLoading(true);
@@ -27,6 +27,7 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
     finally{if(id===requestId.current)setLoading(false);}
   }
   useEffect(()=>{void reload();return()=>{requestId.current++;};},[folder,query,page]);
+  useEffect(()=>{void syncServerUploadJobs(api,async()=>{await reload();});},[]);
   useEffect(()=>{const refresh=()=>void reload();window.addEventListener('focus',refresh);return()=>window.removeEventListener('focus',refresh);},[folder,query,page]);
   async function post(body:any){return api('/api/files',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
   function close(){permissionRequest.current++;setDialog('');setError('');}
@@ -64,6 +65,51 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
       </div>
       <p className="text-xs leading-6 text-slate-500 break-words">{en?'New files inherit folder permissions. File-specific grants add access. Other permissions imply visibility, but managing and sharing do not automatically allow downloads. Only administrators may move files between folders because inherited permissions change.':'新檔案繼承資料夾授權；個別檔案可另外授權。下載、管理或授權權限均包含可見清單，但管理與授權不自動包含下載。跨資料夾移動會改變繼承授權，僅管理員可執行。'}</p>
     </section>
+    {uploadJobs.length>0&&<section className="panel p-5 space-y-3 border-teal-200 bg-teal-50/40">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="font-semibold text-sm text-teal-900">{en?'Background Upload Queue (persists across page refresh)':'背景上傳進度（重新整理後仍會保留）'}</h2>
+        <span className="text-xs text-teal-700">{uploadJobs.filter(j=>j.status==='uploading'||j.status==='finalizing').length} {en?'active':'執行中'}</span>
+      </div>
+      <div className="space-y-2.5">
+        {uploadJobs.map((job:UploadJob)=>{
+          const pct=Math.min(100,Math.round(job.sent*100/Math.max(1,job.size)));
+          const sentMb=(job.sent/1048576).toFixed(1),totalMb=(job.size/1048576).toFixed(1);
+          return <div key={job.id} className="rounded border bg-white p-3 text-xs space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-medium text-slate-800 break-all">
+                {job.name}
+                {job.file_id&&<span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">{en?'New version':'新版本'}</span>}
+                {job.version_number&&<span className="ml-1.5 rounded bg-teal-100 px-1.5 py-0.5 text-[11px] text-teal-800">v{job.version_number}</span>}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-teal-800">{pct}% ({sentMb} / {totalMb} MB)</span>
+                {job.status==='paused'&&job.uploadId&&<label className="cursor-pointer rounded border border-teal-700 bg-teal-700 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-teal-800">
+                  {en?'Resume (pick file)':'選取檔案續傳'}
+                  <input type="file" className="hidden" onChange={async e=>{
+                    const picked=e.target.files?.[0];e.target.value='';
+                    if(!picked||!job.uploadId)return;
+                    setError('');
+                    try{await resumeBackgroundFileUpload(api,job.uploadId,picked,async()=>{setPage(1);await reload();});}
+                    catch(err){setError((err as Error).message);}
+                  }}/>
+                </label>}
+                {job.status!=='finalizing'&&<Button type="button" size="sm" variant="outline" className="h-7 px-2 text-[11px]" onClick={()=>void cancelOrDismissUploadJob(api,job)}>
+                  {(job.status==='uploading'||job.status==='paused')?(en?'Cancel':'取消'):(en?'Dismiss':'清除')}
+                </Button>}
+              </div>
+            </div>
+            <progress className="h-2 w-full accent-teal-700" value={job.sent} max={Math.max(1,job.size)}/>
+            <div className="text-[11px] text-slate-600">
+              {job.status==='uploading'&&(en?'Uploading in background… you can keep using other pages.':'背景上傳中…您可繼續切換頁面操作。')}
+              {job.status==='finalizing'&&(en?'100% transferred. Server is verifying SHA-256 and saving in background (persists on refresh)…':'已傳送 100%，伺服器正在背景驗證雜湊與寫入（重新整理仍會持續）…')}
+              {job.status==='paused'&&(en?`Paused after refresh or network interruption at ${pct}%. Pick the same file to resume.`:`因重新整理或連線中斷暫停於 ${pct}%（${sentMb} / ${totalMb} MB），請點選「選取檔案續傳」並選擇相同檔案即可接續上傳。`)}
+              {job.status==='completed'&&(en?'Upload completed.':'上傳與寫入已完成。')}
+              {job.status==='error'&&<span className="text-red-700">{job.error||(en?'Upload failed.':'上傳失敗。')}</span>}
+            </div>
+          </div>;
+        })}
+      </div>
+    </section>}
     <section className="panel p-5">
       <h2 className="font-semibold mb-3">{folder==='all'?(en?'All categories':'全部分類'):current?.name|| (en?'Files':'檔案')} · {data?.total??0}</h2>
       {loading&&<p role="status">{en?'Loading…':'載入中…'}</p>}
@@ -111,13 +157,8 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
         try{
           if(dialog==='upload'){
             const payload=new FormData(form),file=payload.get('file');if(!(file instanceof File)||(!data?.unlimitedUpload&&file.size>100*1024*1024))throw new Error(en?'Choose a file up to 100 MB.':'請選擇不超過 100 MB 的檔案。');
-            if(file.size>20*1024*1024){
-              setUploadProgress({sent:0,total:file.size});
-              try{await uploadFileInChunks(api,{file,folder_id:String(values.folder_id||folder),description:String(values.description||'')},(sent,total)=>setUploadProgress({sent,total}));}
-              finally{setUploadProgress(null);}
-            }else{
-              await api('/api/files?folder='+encodeURIComponent(String(values.folder_id||folder)),{method:'POST',body:payload});
-            }
+            await startBackgroundFileUpload(api,{file,folder_id:String(values.folder_id||folder),description:String(values.description||'')},async()=>{setPage(1);await reload();});
+            setNotice(en?'Added to background upload queue.':'已加入背景上傳工作，可繼續操作或重新整理頁面。');setDialog('');return;
           }else if(dialog==='link')await post({action:'fileLink',...values,folder_id:String(values.folder_id||folder),emails:[]});
           else if(dialog==='folder')await post({action:'folderSave',id:editing?.id,revision:editing?.revision,name:values.name});
           else if(dialog==='group')await post({action:'groupSave',id:editing?.id,revision:editing?.revision,name:values.name,emails:[...groupEmails]});
@@ -133,7 +174,6 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
         {['folder','group','file','link'].includes(dialog)&&<label className="block text-sm">{en?'Name':'名稱'}<Input name="name" defaultValue={editing?.name||''} maxLength={['folder','group'].includes(dialog)?120:255} required/></label>}
         {dialog==='link'&&<label className="block text-sm">{en?'Original HTTP(S) URL':'原始 HTTP(S) 網址'}<Input type="url" name="url" required maxLength={4096}/></label>}
         {dialog==='upload'&&<label className="block text-sm">{data?.unlimitedUpload?(en?'File (no size limit)':'檔案（無大小限制）'):(en?'File (up to 100 MB)':'檔案（上限 100 MB）')}<Input type="file" name="file" required/></label>}
-        {dialog==='upload'&&uploadProgress&&<div className="rounded border border-teal-200 bg-teal-50 p-3 text-xs text-teal-900 space-y-1"><div className="flex justify-between font-medium"><span>{en?'Uploading chunks…':'分段上傳中…'}</span><span>{Math.round(uploadProgress.sent*100/Math.max(1,uploadProgress.total))}% ({(uploadProgress.sent/1048576).toFixed(1)} / {(uploadProgress.total/1048576).toFixed(1)} MB)</span></div><progress className="h-2 w-full accent-teal-700" value={uploadProgress.sent} max={uploadProgress.total}/></div>}
         {['file','upload','link'].includes(dialog)&&<label className="block text-sm">{en?'Description':'說明'}<Input name="description" maxLength={2000} defaultValue={editing?.description||''}/></label>}
         {['upload','link'].includes(dialog)&&<label className="block text-sm">{en?'Destination category':'存放分類'}<select name="folder_id" required className="block w-full h-10 border rounded px-2" defaultValue={folder==='all'?'':folder}><option value="">{en?'Choose a category':'請選擇存放分類'}</option>{manageableFolders.map((row:any)=><option key={row.id} value={row.id}>{row.name}</option>)}</select><span className="text-xs text-slate-500">{en?'New files inherit the selected category permissions.':'新增檔案會繼承所選分類的授權。'}</span></label>}
         {dialog==='file'&&data?.isAdmin&&<label className="block text-sm">{en?'Destination folder':'存放資料夾'}<select name="folder_id" className="block h-10 border rounded w-full px-2" defaultValue={editing.folder_id}>{data.folders.map((row:any)=><option key={row.id} value={row.id}>{row.name}</option>)}</select><span className="text-xs text-amber-800">{en?'Moving changes inherited folder access; individual file grants stay with the file.':'移動會改採目的資料夾的授權，個別檔案授權則隨檔案保留。'}</span></label>}

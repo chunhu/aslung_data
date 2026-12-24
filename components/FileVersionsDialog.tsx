@@ -1,10 +1,10 @@
 "use client";
-import {useEffect,useState} from 'react';
+import {useEffect,useState,useSyncExternalStore} from 'react';
 import {formatInTimeZone} from 'date-fns-tz';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '@/components/ui/dialog';
-import {uploadFileInChunks} from '@/lib/file-chunk-upload';
+import {cancelOrDismissUploadJob,getServerUploadJobsSnapshot,getUploadJobsSnapshot,resumeBackgroundFileUpload,startBackgroundFileUpload,subscribeUploadJobs} from '@/lib/file-chunk-upload';
 
 type Props={
   file:any;
@@ -24,7 +24,7 @@ export default function FileVersionsDialog({file,api,timezone,isEnglish:en,unlim
   const [notice,setNotice]=useState('');
   const [changeNote,setChangeNote]=useState('');
   const [selectedFile,setSelectedFile]=useState<File|null>(null);
-  const [uploadProgress,setUploadProgress]=useState<{sent:number;total:number}|null>(null);
+  const uploadJobs=useSyncExternalStore(subscribeUploadJobs,getUploadJobsSnapshot,getServerUploadJobsSnapshot).filter(j=>j.file_id===file.id);
   const [editingNoteVer,setEditingNoteVer]=useState<number|null>(null);
   const [editingNoteText,setEditingNoteText]=useState('');
 
@@ -67,23 +67,13 @@ export default function FileVersionsDialog({file,api,timezone,isEnglish:en,unlim
     if(!unlimitedUpload&&selectedFile.size>100*1024*1024){setError(en?'Choose a file up to 100 MB.':'請選擇不超過 100 MB 的檔案。');return;}
     setBusy(true);setError('');setNotice('');
     try{
-      let res:any;
-      if(selectedFile.size>20*1024*1024){
-        setUploadProgress({sent:0,total:selectedFile.size});
-        try{res=await uploadFileInChunks(api,{file:selectedFile,file_id:file.id,change_note:changeNote},(sent,total)=>setUploadProgress({sent,total}));}
-        finally{setUploadProgress(null);}
-      }else{
-        const form=new FormData();
-        form.append('file_id',file.id);
-        form.append('file',selectedFile);
-        form.append('change_note',changeNote);
-        res=await api('/api/files',{method:'POST',body:form});
-      }
-      setNotice(en?`Uploaded v${res.version?.version_number}.`:`已上傳 v${res.version?.version_number}。`);
+      await startBackgroundFileUpload(api,{file:selectedFile,file_id:file.id,change_note:changeNote},async()=>{
+        await loadVersions();
+        await onUpdated();
+      });
+      setNotice(en?'Added to background upload queue. Progress persists if you close this window or refresh.':'已加入背景上傳工作；關閉此視窗或重新整理頁面仍會保留進度。');
       setChangeNote('');setSelectedFile(null);
       (event.target as HTMLFormElement).reset();
-      await loadVersions();
-      await onUpdated();
     }catch(e){
       setError((e as Error).message);
     }finally{
@@ -184,9 +174,33 @@ export default function FileVersionsDialog({file,api,timezone,isEnglish:en,unlim
               </label>
             </div>
             <div className="flex justify-end">
-              <Button type="submit" size="sm" disabled={busy}>{busy?(en?'Uploading…':'上傳中…'):(en?'Upload new version':'上傳新版本')}</Button>
+              <Button type="submit" size="sm" disabled={busy}>{busy?(en?'Starting…':'啟動中…'):(en?'Upload new version':'上傳新版本')}</Button>
             </div>
-            {uploadProgress&&<div className="rounded border border-teal-200 bg-teal-50 p-2.5 text-xs text-teal-900 space-y-1"><div className="flex justify-between font-medium"><span>{en?'Uploading chunks…':'分段上傳中…'}</span><span>{Math.round(uploadProgress.sent*100/Math.max(1,uploadProgress.total))}% ({(uploadProgress.sent/1048576).toFixed(1)} / {(uploadProgress.total/1048576).toFixed(1)} MB)</span></div><progress className="h-2 w-full accent-teal-700" value={uploadProgress.sent} max={uploadProgress.total}/></div>}
+            {uploadJobs.map(job=>(
+              <div key={job.id} className="rounded border border-teal-200 bg-teal-50 p-2.5 text-xs text-teal-900 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
+                  <span>{job.name}</span>
+                  <div className="flex items-center gap-2">
+                    <span>{Math.min(100,Math.round(job.sent*100/Math.max(1,job.size)))}% ({(job.sent/1048576).toFixed(1)} / {(job.size/1048576).toFixed(1)} MB)</span>
+                    {job.status==='paused'&&job.uploadId&&(
+                      <label className="cursor-pointer rounded bg-teal-700 px-2 py-0.5 text-[11px] text-white">
+                        {en?'Resume':'選取檔案續傳'}
+                        <input type="file" className="hidden" onChange={async e=>{
+                          const picked=e.target.files?.[0];e.target.value='';
+                          if(!picked||!job.uploadId)return;
+                          setError('');
+                          try{await resumeBackgroundFileUpload(api,job.uploadId,picked,async()=>{await loadVersions();await onUpdated();});}
+                          catch(err){setError((err as Error).message);}
+                        }}/>
+                      </label>
+                    )}
+                    {job.status!=='finalizing'&&<button type="button" className="underline" onClick={()=>void cancelOrDismissUploadJob(api,job)}>{(job.status==='uploading'||job.status==='paused')?(en?'Cancel':'取消'):(en?'Dismiss':'清除')}</button>}
+                  </div>
+                </div>
+                <progress className="h-2 w-full accent-teal-700" value={job.sent} max={Math.max(1,job.size)}/>
+                {job.status==='error'&&job.error&&<p className="text-red-700">{job.error}</p>}
+              </div>
+            ))}
           </form>
         )}
 
