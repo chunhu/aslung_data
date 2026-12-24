@@ -5,6 +5,7 @@ import {limitedBody, HttpSecurityError} from "@/lib/http-security.mjs";
 import {registrationMailer} from "@/lib/registration-mail";
 import {identity, writeGuard, AppError, fail} from "@/lib/server";
 import {getConnection} from "@/lib/store.mjs";
+import {ensureFileAccessSchema, fileContext} from "@/lib/file-access.mjs";
 import {
   WbgtError,
   listWbgtData,
@@ -79,7 +80,30 @@ export async function GET(req: Request) {
       });
     }
 
-    return Response.json(listWbgtData(d, {isAdmin: me.role === "admin", ownerEmail: me.email}), {headers: noStore});
+    ensureFileAccessSchema(d);
+    let shortcutFile: {fileId:string;label:string;fileName:string;canDownload:boolean} | null = null;
+    const scRow = d.prepare("SELECT value FROM file_access_state WHERE key='wbgt_shortcut_file'").get() as {value:string}|undefined;
+    if (scRow?.value) {
+      try {
+        const parsed = JSON.parse(scRow.value);
+        if (parsed?.fileId) {
+          const ctx = fileContext(d, me);
+          const f = ctx.files.get(parsed.fileId);
+          if (f) {
+            shortcutFile = {
+              fileId: f.id,
+              label: String(parsed.label || "").trim() || f.name,
+              fileName: f.name,
+              canDownload: !!ctx.effective("file", f.id).download,
+            };
+          }
+        }
+      } catch {}
+    }
+    const availableFiles = me.role === "admin"
+      ? d.prepare("SELECT id, name FROM files WHERE external_url IS NULL OR external_url='' ORDER BY name").all()
+      : [];
+    return Response.json({...listWbgtData(d, {isAdmin: me.role === "admin", ownerEmail: me.email}), shortcutFile, availableFiles}, {headers: noStore});
   } catch (e) {
     return failure(e);
   }
@@ -185,6 +209,21 @@ async function handlePOST(req: Request) {
       const res = clearFinishedWbgtUploadJobs(d);
       setActivityAction(req, "wbgt.clearUploadJobs", `${res.deleted}`);
       return Response.json(res, {headers: noStore});
+    }
+
+    if (p.action === "shortcutSave") {
+      ensureFileAccessSchema(d);
+      const fileId = String(p.fileId || "").trim();
+      const label = String(p.label || "").trim().slice(0, 80);
+      if (fileId) {
+        const f = d.prepare("SELECT id FROM files WHERE id=?").get(fileId);
+        if (!f) throw new AppError(404, "找不到指定的檔案。");
+      }
+      d.prepare("INSERT OR REPLACE INTO file_access_state(key, value) VALUES('wbgt_shortcut_file', ?)").run(
+        JSON.stringify({fileId, label})
+      );
+      setActivityAction(req, "wbgt.shortcutSave", fileId || "clear");
+      return Response.json({ok: true, fileId, label}, {headers: noStore});
     }
 
     throw new AppError(400, "不支援的操作。");
