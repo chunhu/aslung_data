@@ -3,6 +3,7 @@ import {useEffect,useState} from 'react';
 import {formatInTimeZone,fromZonedTime} from 'date-fns-tz';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
+import AdminNotifySelector from '@/components/AdminNotifySelector';
 type Props={api:(url:string,options?:RequestInit)=>Promise<any>;file?:{id:string;name:string};timezone:string};
 const statuses:Record<string,string>={pending:'待審核',approved:'已核准',rejected:'未核准',started:'傳送中／結果未確認',completed:'伺服器傳送完成',interrupted:'中斷',failed:'失敗',redirected:'外部轉址'};
 export default function GuestFilesAdmin({api,file,timezone}:Props){
@@ -22,6 +23,7 @@ export default function GuestFilesAdmin({api,file,timezone}:Props){
   <p className="text-xs text-slate-500">訪客不需會員帳號；公開清單只顯示檔名及說明。申請須驗證 Email 並經管理員核准，下載前另驗證 Email。<a className="underline" href="/file-catalog" target="_blank" rel="noopener noreferrer">查看公開清單</a></p>
   <p className="text-xs text-amber-800">外部檔案只能限制透過本站開啟原始網址的次數，無法阻止取得網址後直接存取。需嚴格控制下載時，請分享上傳到本站的檔案。</p>
   {error&&<p role="alert" className="text-red-700">{error}</p>}{notice&&<p role="status" className="text-teal-800">{notice}</p>}
+  {!file&&data?.adminMembers&&<AdminNotifySelector title="訪客檔案下載申請通知管理員" description="當訪客完成 Email 驗證並送出下載申請時，將寄信通知以下勾選的管理員進行審核。" admins={data.adminMembers} selected={data.notifyAdminEmails||[]} busy={busy} onSave={async emails=>{await action({action:'notifySettings',emails});}}/>}
   {file&&<><label className="flex gap-2"><input type="checkbox" disabled={busy||!data} checked={data?.publication||false} onChange={e=>void action({action:'publication',file_id:file.id,enabled:e.target.checked})}/>公開檔案說明，接受訪客申請下載（不公開原檔）</label>
    <details className="rounded border p-3"><summary className="cursor-pointer font-medium">直接寄送訪客下載連結</summary><form className="space-y-3 mt-3" onSubmit={async e=>{e.preventDefault();const form=e.currentTarget,fields=Object.fromEntries(new FormData(form));if(await action({action:'create',file_id:file.id,...fields,...access(fields)}))form.reset();}}>
      <div className="grid gap-3 sm:grid-cols-2"><label>收件人姓名<Input name="name" required maxLength={160}/></label><label>單位<Input name="organization" required maxLength={160}/></label></div><label className="block">Email<Input type="email" name="email" required maxLength={254}/></label><label className="block">用途<Input name="purpose" required maxLength={2000}/></label>{accessFields()}<Button disabled={busy}>建立並寄送下載連結</Button>

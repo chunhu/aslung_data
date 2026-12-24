@@ -5,6 +5,7 @@ import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {Label} from "@/components/ui/label";
 import HomepageBody from "@/components/HomepageBody";
+import AdminNotifySelector from "@/components/AdminNotifySelector";
 import {Mail,Send,Trash2,CheckCheck,Reply} from "lucide-react";
 import {toast} from "sonner";
 
@@ -59,6 +60,8 @@ export default function MessagesView({api,isAdmin,isEnglish:en,formatTime}:Props
   const [replyOpenId,setReplyOpenId]=useState<number|null>(null);
   const [replyText,setReplyText]=useState("");
   const [replyJson,setReplyJson]=useState("");
+  const [adminMembers,setAdminMembers]=useState<any[]>([]);
+  const [notifyAdminEmails,setNotifyAdminEmails]=useState<string[]>([]);
 
   const load=useCallback(async()=>{
     setLoading(true);
@@ -69,6 +72,8 @@ export default function MessagesView({api,isAdmin,isEnglish:en,formatTime}:Props
       setAdmins(res.admins||[]);
       setMembers(res.members||[]);
       setUnreadCount(Number(res.unreadCount||0));
+      if(res.adminMembers)setAdminMembers(res.adminMembers);
+      if(res.notifyAdminEmails)setNotifyAdminEmails(res.notifyAdminEmails);
     }catch(e){
       setError((e as Error).message);
     }finally{
@@ -168,6 +173,7 @@ export default function MessagesView({api,isAdmin,isEnglish:en,formatTime}:Props
     </div>
 
     <div className="panel p-5 space-y-4">
+      {isAdmin&&adminMembers.length>0&&<AdminNotifySelector title={en?"Notify administrators on member messages":"會員站內信通知管理員（寄給管理團隊時）"} description={en?"Selected administrators receive an email when a member sends a message to All Administrators.":"當會員選擇寄給「全部管理員」時，將寄送 Email 通知以下勾選的管理員（指定單一管理員時則直接通知該位）。"} admins={adminMembers} selected={notifyAdminEmails} busy={busy} onSave={async emails=>{await api("/api/messages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"notifySettings",emails})});setNotifyAdminEmails(emails);toast.success(en?"Notification list saved":"通知名單已儲存");}}/>}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-semibold text-base">

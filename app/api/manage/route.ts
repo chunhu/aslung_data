@@ -749,6 +749,11 @@ async function handlePOST(r: Request){try{
   const chosen=list.filter((e:string)=>validAdmins.has(e));
   await db().prepare("UPDATE alert_settings SET registration_notify_emails=? WHERE id=1").bind(JSON.stringify(chosen)).run();
   return Response.json({ok:true,emails:chosen});
+} else if(p.action==="grantNotifySettings"){
+  requireAdmin();
+  const {setAdminNotifyEmails}=await import("@/lib/google-sync-notify.mjs");
+  const {getConnection}=await import("@/lib/store.mjs");
+  return Response.json({ok:true,emails:setAdminNotifyEmails(getConnection(),"grant_request_notify_emails",p.emails)});
 } else if(p.action==="alertSettingsUpdate" || p.action==="alertSettings"){
   requireAdmin();
   const enabled=p.enabled?1:0;
@@ -857,6 +862,24 @@ async function handlePOST(r: Request){try{
     const existingGrant = await db().prepare("SELECT id FROM grants WHERE email=? AND UPPER(device_id)=UPPER(?) AND (grant_type='device' OR grant_type IS NULL) AND (end IS NULL OR end>=?)").bind(me.email, aslungId, new Date().toISOString()).first();
     if(existingGrant) throw new AppError(400, "您目前已擁有此設備的有效資料授權，無須重複申請。");
     await db().prepare("INSERT INTO grant_requests(email,request_type,lab_id,aslung_id,reason,status,created_at) VALUES(?,'device',NULL,?,?,'PENDING',?)").bind(me.email, dev.id, reason, new Date().toISOString()).run();
+  }
+  {
+    const {sendAdminNotification}=await import("@/lib/google-sync-notify.mjs");
+    const {getConnection}=await import("@/lib/store.mjs");
+    const origin=String(process.env.APP_ORIGIN||process.env.NEXT_PUBLIC_APP_ORIGIN||"https://data.lunglab.rcec.sinica.edu.tw").replace(/\/+$/,"");
+    const targetCode=reqType==="lab"?String(p.labId||"").trim():String(p.aslungId||p.aslung_id||"").trim().toUpperCase();
+    await sendAdminNotification(getConnection(),{
+      column:"grant_request_notify_emails",
+      subject:`ASLUNG — 會員資料授權申請待審核 / Data grant request (${me.name||me.email})`,
+      lines:[
+        "有會員提出資料授權申請，請管理員登入審核：",
+        `申請會員：${me.name||me.email} (${me.email})`,
+        `申請類型：${reqType==="lab"?"地點授權 (Lab ID)":"設備授權 (ASLUNG ID)"}`,
+        `申請對象：${targetCode}`,
+        `事由／說明：${reason||"—"}`,
+        `前往審核：${origin}/#permissions`,
+      ],
+    });
   }
 } else if(p.action==="reviewGrantRequest"){
   requireAdmin();

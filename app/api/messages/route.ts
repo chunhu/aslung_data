@@ -1,6 +1,7 @@
 import {auditOperation} from "@/lib/activity-server";
 import {identity,writeGuard,AppError,fail} from "@/lib/server";
 import {getConnection} from "@/lib/store.mjs";
+import {getAdminNotifyEmails,listActiveAdmins,sendAdminNotification,setAdminNotifyEmails} from "@/lib/google-sync-notify.mjs";
 
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
@@ -28,7 +29,7 @@ export async function GET(req:Request){
       const members=d.prepare("SELECT email,name,nickname,role FROM members WHERE active=1 AND email NOT LIKE '%@local.aslung' ORDER BY name,email").all() as {email:string;name:string;nickname:string;role:string}[];
       const messages=d.prepare("SELECT * FROM member_messages ORDER BY CASE WHEN direction='member_to_admin' AND status='UNREAD' THEN 0 ELSE 1 END, created_at DESC, id DESC LIMIT 200").all();
       const unread=Number((d.prepare("SELECT COUNT(*) AS n FROM member_messages WHERE direction='member_to_admin' AND status='UNREAD'").get() as any)?.n||0);
-      return Response.json({messages,admins,members,unreadCount:unread},{headers:noStore});
+      return Response.json({messages,admins,members,unreadCount:unread,notifyAdminEmails:getAdminNotifyEmails(d,"message_notify_emails"),adminMembers:listActiveAdmins(d)},{headers:noStore});
     }
     const messages=d.prepare("SELECT * FROM member_messages WHERE (direction='member_to_admin' AND sender_email=?) OR (direction='admin_to_member' AND (recipient_email=? OR recipient_email='')) ORDER BY created_at DESC, id DESC LIMIT 100").all(me.email,me.email);
     const unread=Number((d.prepare("SELECT COUNT(*) AS n FROM member_messages WHERE direction='admin_to_member' AND (recipient_email=? OR recipient_email='') AND status='UNREAD'").get(me.email) as any)?.n||0);
@@ -45,6 +46,10 @@ async function handlePOST(req:Request){
     const d=getConnection();
     ensureMessagesSchema(d);
     const now=new Date().toISOString();
+    if(p.action==="notifySettings"){
+      if(me.role!=="admin")throw new AppError(403,"只有管理員可以設定站內信通知名單。");
+      return Response.json({ok:true,emails:setAdminNotifyEmails(d,"message_notify_emails",p.emails)},{headers:noStore});
+    }
     if(p.action==="send"){
       const subject=cleanText(p.subject,"主旨",160);
       const body=cleanText(p.body,"內容",8000);
@@ -67,6 +72,19 @@ async function handlePOST(req:Request){
       }
       const info=d.prepare("INSERT INTO member_messages(sender_email,sender_name,recipient_email,subject,body,body_json,status,direction,created_at) VALUES(?,?,?,?,?,?,'UNREAD','member_to_admin',?)")
         .run(me.email,me.name||me.email,recipientEmail,subject,body,bodyJson,now);
+      const origin=String(process.env.APP_ORIGIN||process.env.NEXT_PUBLIC_APP_ORIGIN||"https://data.lunglab.rcec.sinica.edu.tw").replace(/\/+$/,"");
+      await sendAdminNotification(d,{
+        column:"message_notify_emails",
+        directEmails:recipientEmail?[recipientEmail]:null,
+        subject:`ASLUNG — 會員站內信通知 / New member message: ${subject}`,
+        lines:[
+          "有會員寄送站內信給管理員：",
+          `寄件會員：${me.name||me.email} (${me.email})`,
+          `主旨：${subject}`,
+          `內容摘要：${body.slice(0,500)}`,
+          `前往查看與回覆：${origin}/#messages`,
+        ],
+      });
       return Response.json({ok:true,id:Number(info.lastInsertRowid)},{headers:noStore});
     }
     const id=Number(p.id);
