@@ -92,3 +92,13 @@ test('HOBO notices are checked after sync/storage failures and notification fail
  const f=fixture();f.tasks.archiveHobo=async()=>{throw new Error('storage unavailable');};let checked=0;f.tasks.notifyHobo=async()=>{checked++;throw new Error('SMTP/check unavailable');};f.tasks.notificationError=()=>f.calls.push('notificationError');
  await workerCycle(f.tasks,workerResourceOptions({}));assert.equal(checked,1);assert.ok(f.calls.includes('notificationError'));assert.ok(f.calls.includes('processNext'));
 });
+
+test('WORKER_JOBS_PER_CYCLE drains multiple queued jobs per cycle and stops early when empty',async()=>{
+ const {tasks,calls}=fixture();
+ let remaining=2;
+ tasks.processNext=async()=>{calls.push('processNext');if(remaining--<=0)return false;return true;};
+ const busy=await workerCycle(tasks,workerResourceOptions({WORKER_JOBS_PER_CYCLE:'5'}));
+ assert.equal(busy,true);
+ assert.equal(calls.filter(v=>v==='processNext').length,3);
+ assert.throws(()=>workerResourceOptions({WORKER_JOBS_PER_CYCLE:'0'}),/WORKER_JOBS_PER_CYCLE/);
+});
