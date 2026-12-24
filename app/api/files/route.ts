@@ -8,9 +8,12 @@ import {identity,writeGuard,fail,AppError} from '@/lib/server';
 import {getConnection} from '@/lib/store.mjs';
 import {createFileLink,externalFileUrl,FileLinkError} from '@/lib/file-links.mjs';
 import {fileContext,requireFileRight,fileWorkspace,filePermissionList,fileManagementAction,replaceLegacyFileGrants,deleteManagedFile,withFileWrite,addLegacyFileGrants,previewableFile,FileAccessError,DEFAULT_FILE_UPLOAD_LIMIT_BYTES,isUnlimitedFileUploader} from '@/lib/file-access.mjs';
-import {listFileVersions,uploadFileVersion,restoreFileVersion,updateFileVersionNote,resolveFileVersionForDownload,inspectFileVersion,diffFileVersions,seedInitialVersionIfNeeded} from '@/lib/file-versions.mjs';
+import {listFileVersions,uploadFileVersion,restoreFileVersion,updateFileVersionNote,resolveFileVersionForDownload,inspectFileVersion,diffFileVersions,seedInitialVersionIfNeeded,sha256FileStream} from '@/lib/file-versions.mjs';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const headers={'Cache-Control':'private, no-store'};
+const CHUNK_SIZE=10*1024*1024;
+const chunksDir=()=>path.resolve('./data/uploads/.chunks');
+const safeUploadId=(id:string)=>{if(!/^[a-f0-9]{24,64}$/.test(id))throw new AppError(400,'上傳識別碼格式不正確。');return id;};
 function failure(error:unknown){
   if(error instanceof FileAccessError||error instanceof FileLinkError||error instanceof HttpSecurityError)return fail(new AppError(error.status,error.message));
   if(error instanceof Error&&error.message.includes('UNIQUE constraint'))return fail(new AppError(409,'名稱已存在，請使用其他名稱。'));
@@ -48,8 +51,23 @@ async function handleGET(request:Request){try{
 }catch(error){return failure(error);}}
 async function handlePOST(request:Request){try{
   writeGuard(request);const me=await identity(request),d=getConnection();
+  const urlParams=new URL(request.url).searchParams;
+  if(urlParams.get('action')==='chunkAppend'){
+    const uploadId=safeUploadId(String(urlParams.get('uploadId')||''));
+    const offset=Number(urlParams.get('offset'));
+    if(!Number.isSafeInteger(offset)||offset<0)throw new AppError(400,'分段位移不正確。');
+    const dir=chunksDir(),metaPath=path.join(dir,`${uploadId}.json`),partPath=path.join(dir,`${uploadId}.part`);
+    if(!fs.existsSync(metaPath)||!fs.existsSync(partPath))throw new AppError(404,'找不到上傳工作階段，請重新上傳。');
+    const meta=JSON.parse(fs.readFileSync(metaPath,'utf8'));
+    if(meta.actor!==me.email)throw new AppError(403,'沒有權限寫入此上傳工作。');
+    const chunk=await limitedBody(request,12*1024*1024);
+    const currentSize=fs.statSync(partPath).size;
+    if(offset!==currentSize)throw new AppError(409,`分段位移不符（預期 ${currentSize}，收到 ${offset}）。`);
+    if(currentSize+chunk.length>meta.size)throw new AppError(400,'上傳資料超過宣告大小。');
+    fs.appendFileSync(partPath,chunk,{mode:0o600});
+    return Response.json({ok:true,received:currentSize+chunk.length,total:meta.size},{headers});
+  }
   if((request.headers.get('content-type')||'').includes('multipart/form-data')){
-    const urlParams=new URL(request.url).searchParams;
     const unlimited=isUnlimitedFileUploader(d,me);
     const bodyLimit=unlimited?2000*1024*1024:DEFAULT_FILE_UPLOAD_LIMIT_BYTES+5*1024*1024;
     const body=await limitedBody(request,bodyLimit),form=await new Request(request.url,{method:'POST',headers:request.headers,body:body as BodyInit}).formData();
@@ -61,7 +79,7 @@ async function handlePOST(request:Request){try{
     if(targetFileId){
       const changeNote=String(form.get('change_note')||'').trim();
       setActivityAction(request,'file.version.upload',targetFileId);
-      return Response.json(uploadFileVersion(d,me,{fileId:targetFileId,fileName:file.name,size:file.size,mimeType:file.type||'application/octet-stream',bytes,changeNote}),{headers});
+      return Response.json(await uploadFileVersion(d,me,{fileId:targetFileId,fileName:file.name,size:file.size,mimeType:file.type||'application/octet-stream',bytes,changeNote}),{headers});
     }
     const folder=urlParams.get('folder')||'root';requireFileRight(fileContext(d,me),'folder',folder,'manage');
     if(description.length>2000)throw new AppError(400,'說明最多 2000 字。');
@@ -84,6 +102,68 @@ async function handlePOST(request:Request){try{
   if(input.action==='fileGrantsUpdate')return Response.json(replaceLegacyFileGrants(d,me,String(input.id||input.fileId||''),input.emails),{headers});
   if(input.action==='fileVersionRestore')return Response.json(restoreFileVersion(d,me,String(input.id||''),input.version),{headers});
   if(input.action==='fileVersionUpdateNote')return Response.json(updateFileVersionNote(d,me,String(input.id||''),input.version,input.change_note),{headers});
+  if(input.action==='chunkInit'){
+    const name=String(input.name||'').trim(),size=Number(input.size);
+    if(!name||name.length>255||/[\u0000-\u001f\u007f]/.test(name))throw new AppError(400,'請選擇有效檔案。');
+    if(!Number.isSafeInteger(size)||size<=0)throw new AppError(400,'檔案大小不正確。');
+    const unlimited=isUnlimitedFileUploader(d,me);
+    if(!unlimited&&size>DEFAULT_FILE_UPLOAD_LIMIT_BYTES)throw new AppError(413,'檔案上限 100 MB。');
+    const fileId=String(input.file_id||'').trim(),folder=String(input.folder_id||'root').trim()||'root';
+    const ctx=fileContext(d,me);
+    if(fileId)requireFileRight(ctx,'file',fileId,'manage');
+    else requireFileRight(ctx,'folder',folder,'manage');
+    const description=String(input.description||'').trim(),changeNote=String(input.change_note||'').trim();
+    if(description.length>2000||changeNote.length>2000)throw new AppError(400,'說明最多 2000 字。');
+    const uploadId=randomUUID().replaceAll('-','');
+    const dir=chunksDir();fs.mkdirSync(dir,{recursive:true,mode:0o700});
+    fs.writeFileSync(path.join(dir,`${uploadId}.json`),JSON.stringify({actor:me.email,name,size,mime_type:String(input.mime_type||'application/octet-stream'),folder_id:folder,file_id:fileId,description,change_note:changeNote,created_at:new Date().toISOString()}),{mode:0o600});
+    fs.writeFileSync(path.join(dir,`${uploadId}.part`),Buffer.alloc(0),{mode:0o600});
+    return Response.json({ok:true,uploadId,chunkSize:CHUNK_SIZE},{headers});
+  }
+  if(input.action==='chunkComplete'){
+    const uploadId=safeUploadId(String(input.uploadId||''));
+    const dir=chunksDir(),metaPath=path.join(dir,`${uploadId}.json`),partPath=path.join(dir,`${uploadId}.part`);
+    if(!fs.existsSync(metaPath)||!fs.existsSync(partPath))throw new AppError(404,'找不到上傳工作階段。');
+    const meta=JSON.parse(fs.readFileSync(metaPath,'utf8'));
+    if(meta.actor!==me.email)throw new AppError(403,'沒有權限完成此上傳工作。');
+    const actualSize=fs.statSync(partPath).size;
+    if(actualSize!==meta.size)throw new AppError(400,`檔案大小不符（預期 ${meta.size}，實際 ${actualSize}）。`);
+    try{
+      if(meta.file_id){
+        setActivityAction(request,'file.version.upload',meta.file_id);
+        const res=await uploadFileVersion(d,me,{fileId:meta.file_id,fileName:meta.name,size:meta.size,mimeType:meta.mime_type,stagedPath:partPath,changeNote:meta.change_note});
+        try{fs.unlinkSync(metaPath);}catch{}
+        return Response.json(res,{headers});
+      }
+      const id='f_'+randomUUID().replaceAll('-','').slice(0,16),directory=path.resolve('./data/uploads'),target=path.join(directory,id+path.extname(meta.name)),now=new Date().toISOString();
+      const sha=await sha256FileStream(partPath);
+      setActivityAction(request,'file.upload',id);
+      const res=withFileWrite(d,me,meta.folder_id,()=>{
+        fs.mkdirSync(directory,{recursive:true,mode:0o700});
+        fs.renameSync(partPath,target);fs.chmodSync(target,0o600);
+        d.prepare('INSERT INTO files(id,name,size,mime_type,description,uploader_email,storage_path,created_at,folder_id) VALUES(?,?,?,?,?,?,?,?,?)').run(id,meta.name,meta.size,meta.mime_type,meta.description,me.email,target,now,meta.folder_id);
+        seedInitialVersionIfNeeded(d,{id,name:meta.name,size:meta.size,mime_type:meta.mime_type,uploader_email:me.email,storage_path:target,created_at:now},sha);
+        return {ok:true,fileId:id};
+      });
+      try{fs.unlinkSync(metaPath);}catch{}
+      return Response.json(res,{headers});
+    }catch(err){
+      try{fs.unlinkSync(metaPath);}catch{}
+      try{fs.unlinkSync(partPath);}catch{}
+      throw err;
+    }
+  }
+  if(input.action==='chunkAbort'){
+    const uploadId=safeUploadId(String(input.uploadId||''));
+    const dir=chunksDir(),metaPath=path.join(dir,`${uploadId}.json`),partPath=path.join(dir,`${uploadId}.part`);
+    if(fs.existsSync(metaPath)){
+      const meta=JSON.parse(fs.readFileSync(metaPath,'utf8'));
+      if(meta.actor!==me.email)throw new AppError(403,'沒有權限取消此上傳工作。');
+      try{fs.unlinkSync(metaPath);}catch{}
+    }
+    try{fs.unlinkSync(partPath);}catch{}
+    return Response.json({ok:true},{headers});
+  }
   return Response.json(fileManagementAction(d,me,input),{headers});
 }catch(error){return failure(error);}}
 export async function POST(request:Request){return auditOperation(request,()=>handlePOST(request));}

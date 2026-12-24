@@ -4,6 +4,7 @@ import {formatInTimeZone} from 'date-fns-tz';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '@/components/ui/dialog';
+import {uploadFileInChunks} from '@/lib/file-chunk-upload';
 
 type Props={
   file:any;
@@ -23,6 +24,7 @@ export default function FileVersionsDialog({file,api,timezone,isEnglish:en,unlim
   const [notice,setNotice]=useState('');
   const [changeNote,setChangeNote]=useState('');
   const [selectedFile,setSelectedFile]=useState<File|null>(null);
+  const [uploadProgress,setUploadProgress]=useState<{sent:number;total:number}|null>(null);
   const [editingNoteVer,setEditingNoteVer]=useState<number|null>(null);
   const [editingNoteText,setEditingNoteText]=useState('');
 
@@ -65,11 +67,18 @@ export default function FileVersionsDialog({file,api,timezone,isEnglish:en,unlim
     if(!unlimitedUpload&&selectedFile.size>100*1024*1024){setError(en?'Choose a file up to 100 MB.':'請選擇不超過 100 MB 的檔案。');return;}
     setBusy(true);setError('');setNotice('');
     try{
-      const form=new FormData();
-      form.append('file_id',file.id);
-      form.append('file',selectedFile);
-      form.append('change_note',changeNote);
-      const res=await api('/api/files',{method:'POST',body:form});
+      let res:any;
+      if(selectedFile.size>20*1024*1024){
+        setUploadProgress({sent:0,total:selectedFile.size});
+        try{res=await uploadFileInChunks(api,{file:selectedFile,file_id:file.id,change_note:changeNote},(sent,total)=>setUploadProgress({sent,total}));}
+        finally{setUploadProgress(null);}
+      }else{
+        const form=new FormData();
+        form.append('file_id',file.id);
+        form.append('file',selectedFile);
+        form.append('change_note',changeNote);
+        res=await api('/api/files',{method:'POST',body:form});
+      }
       setNotice(en?`Uploaded v${res.version?.version_number}.`:`已上傳 v${res.version?.version_number}。`);
       setChangeNote('');setSelectedFile(null);
       (event.target as HTMLFormElement).reset();
@@ -177,6 +186,7 @@ export default function FileVersionsDialog({file,api,timezone,isEnglish:en,unlim
             <div className="flex justify-end">
               <Button type="submit" size="sm" disabled={busy}>{busy?(en?'Uploading…':'上傳中…'):(en?'Upload new version':'上傳新版本')}</Button>
             </div>
+            {uploadProgress&&<div className="rounded border border-teal-200 bg-teal-50 p-2.5 text-xs text-teal-900 space-y-1"><div className="flex justify-between font-medium"><span>{en?'Uploading chunks…':'分段上傳中…'}</span><span>{Math.round(uploadProgress.sent*100/Math.max(1,uploadProgress.total))}% ({(uploadProgress.sent/1048576).toFixed(1)} / {(uploadProgress.total/1048576).toFixed(1)} MB)</span></div><progress className="h-2 w-full accent-teal-700" value={uploadProgress.sent} max={uploadProgress.total}/></div>}
           </form>
         )}
 

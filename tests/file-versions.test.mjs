@@ -47,10 +47,10 @@ test('single code file versioning lifecycle, permissions, inspect, diff, restore
 
     await assert.rejects(()=>inspectFileVersion(d,viewer,'f1',1),e=>e.status===403);
     assert.throws(()=>resolveFileVersionForDownload(d,viewer,'f1',1),e=>e.status===403);
-    assert.throws(()=>uploadFileVersion(d,viewer,{fileId:'f1',fileName:'calc_v2.py',size:1,mimeType:'text/x-python',bytes:code1,uploadDir:tmpDir}),e=>e.status===403);
+    await assert.rejects(()=>uploadFileVersion(d,viewer,{fileId:'f1',fileName:'calc_v2.py',size:1,mimeType:'text/x-python',bytes:code1,uploadDir:tmpDir}),e=>e.status===403);
 
     const code2=Buffer.from('def calc(t):\n    return t * 1.05 + 0.2\n','utf8');
-    const upRes=uploadFileVersion(d,manager,{
+    const upRes=await uploadFileVersion(d,manager,{
       fileId:'f1',
       fileName:'calc_v2.py',
       size:code2.length,
@@ -129,7 +129,7 @@ test('zip archive inspect and diff across differing root folders',async t=>{
       'WBGT-master_v2/README.md':'# WBGT v1\n',
       'WBGT-master_v2/new_helper.py':'def helper():\n    pass\n'
     });
-    uploadFileVersion(d,admin,{
+    await uploadFileVersion(d,admin,{
       fileId:'f1',
       fileName:'WBGT-master_20261222.zip',
       size:zip2.length,
