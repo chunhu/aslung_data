@@ -121,3 +121,20 @@ assert.equal(isUnlimitedFileUploader(d,{email:'other.admin@test',role:'admin'}),
 assert.equal(fileWorkspace(d,{email:'other.admin@test',role:'admin'}).unlimitedUpload,true);
 assert.equal(fileWorkspace(d,admin).maxUploadBytes,100*1024*1024);
 d.close();});
+
+test('nested subdirectories inherit directory permissions and guard against cycles or non-empty delete',()=>{const d=fixture();try{
+ const top=act(d,admin,{action:'folderSave',name:'Rooti'}).id;
+ const sub=act(d,admin,{action:'folderSave',name:'AP-076',parent_folder_id:top}).id;
+ const leaf=act(d,admin,{action:'folderSave',name:'Raw',parent_folder_id:sub}).id;
+ act(d,admin,{action:'fileUpdate',id:'url',name:'Link',folder_id:leaf});
+ permission(d,admin,{resource_type:'folder',resource_id:top,subject_type:'user',subject_id:'bob@test',permissions:rights({download:true,manage:true})});
+ assert.equal(allowed(d,bob,sub,'folder').manage,true);
+ assert.equal(allowed(d,bob,leaf,'folder').download,true);
+ assert.equal(allowed(d,bob,'url','file').download,true);
+ const ws=fileWorkspace(d,bob,{folder:leaf});
+ assert.equal(ws.folders.find(f=>f.id===leaf).path_name,'Rooti / AP-076 / Raw');
+ assert.equal(ws.files.length,1);
+ assert.throws(()=>act(d,admin,{action:'folderSave',id:top,revision:1,name:'Rooti',parent_folder_id:leaf}),e=>e.status===400);
+ assert.throws(()=>act(d,admin,{action:'folderDelete',id:top}),e=>e.status===409);
+ assert.equal(filePermissionList(d,admin,'file','url').permissions[0].inherited_from_folder_name,'Rooti');
+}finally{d.close();}});

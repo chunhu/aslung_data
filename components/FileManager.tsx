@@ -45,25 +45,44 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
     catch(e){setError((e as Error).message);return false;}finally{setBusy(false);}
   }
   const current=data?.folders.find((row:any)=>row.id===folder),manageableFolders=(data?.folders||[]).filter((row:any)=>row.permissions.manage),canManage=folder==='all'?manageableFolders.length>0:!!current?.permissions.manage;
+  const folderById=new Map<string,any>((data?.folders||[]).map((row:any)=>[row.id,row]));
+  const breadcrumbs:any[]=[];
+  if(folder!=='all'&&current){
+    let cur:any=current;const seen=new Set<string>();
+    while(cur&&!seen.has(cur.id)&&seen.size<16){
+      seen.add(cur.id);breadcrumbs.unshift(cur);
+      cur=cur.parent_folder_id?folderById.get(cur.parent_folder_id):null;
+    }
+  }
+  const childFolders=(data?.folders||[]).filter((row:any)=>row.id!=='root'&&(folder==='all'?!row.parent_folder_id:row.parent_folder_id===folder));
+  const isDescendant=(candidateId:string,ancestorId:string)=>{
+    let cur:any=folderById.get(candidateId);const seen=new Set<string>();
+    while(cur&&!seen.has(cur.id)&&seen.size<16){
+      if(cur.id===ancestorId)return true;
+      seen.add(cur.id);cur=cur.parent_folder_id?folderById.get(cur.parent_folder_id):null;
+    }
+    return false;
+  };
   const localTime=(value:string)=>value?formatInTimeZone(new Date(value),timezone,'yyyy/MM/dd HH:mm:ss'):(en?'No expiry':'不設到期時間');
-  const titles:Record<string,string>={folder:editing?(en?'Rename folder':'更名資料夾'):(en?'New folder':'新增資料夾'),group:editing?(en?'Edit member group':'編輯會員群組'):(en?'New member group':'新增會員群組'),upload:en?'Upload file':'上傳檔案',link:en?'Add external link':'新增外部連結',file:en?'Edit file':'編輯檔案',permission:en?'Permissions':'授權設定'};
+  const titles:Record<string,string>={folder:editing?(en?'Edit directory':'編輯目錄'):(en?'New directory / subdirectory':'新增目錄／子目錄'),group:editing?(en?'Edit member group':'編輯會員群組'):(en?'New member group':'新增會員群組'),upload:en?'Upload file':'上傳檔案',link:en?'Add external link':'新增外部連結',file:en?'Edit file':'編輯檔案',permission:en?'Permissions':'授權設定'};
   return <div className="space-y-5">
     {notice&&<p role="status" className="text-sm text-teal-800">{notice}</p>}
     {error&&!dialog&&<p role="alert" className="text-sm text-red-700">{error}</p>}
     <section className="panel p-5 space-y-4">
       <div className="flex flex-wrap gap-3 items-end">
-        <label className="text-sm">{en?'Folder':'資料夾'}<select aria-label={en?'File folder':'檔案資料夾'} className="block h-10 rounded border bg-white px-3 min-w-44" value={folder} onChange={event=>{setFolder(event.target.value);setPage(1);}}><option value="all">{en?'All categories':'全部分類'}</option><option value="root">{en?'Unfiled':'未分類'}</option>{data?.folders.filter((row:any)=>row.id!=='root').map((row:any)=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+        <label className="text-sm">{en?'Directory':'目錄'}<select aria-label={en?'File folder':'檔案資料夾'} className="block h-10 rounded border bg-white px-3 min-w-52" value={folder} onChange={event=>{setFolder(event.target.value);setPage(1);}}><option value="all">{en?'All directories':'全部目錄'}</option><option value="root">{en?'Unfiled':'未分類'}</option>{data?.folders.filter((row:any)=>row.id!=='root').map((row:any)=><option key={row.id} value={row.id}>{row.path_name||row.name}</option>)}</select></label>
         <form className="flex items-end gap-2" onSubmit={event=>{event.preventDefault();setPage(1);setQuery(search);}}><label className="text-sm">{en?'Find files':'搜尋檔案'}<Input value={search} maxLength={160} onChange={event=>setSearch(event.target.value)}/></label><Button variant="outline" disabled={loading}>{en?'Search':'搜尋'}</Button></form>
         <Button variant="outline" disabled={loading} onClick={()=>void reload()}>{en?'Refresh':'重新整理'}</Button>
       </div>
       <div className="flex flex-wrap gap-2">
-        {data?.isAdmin&&<Button variant="outline" onClick={()=>open('folder')}>{en?'New folder':'新增資料夾'}</Button>}
-        {current?.permissions.manage&&folder!=='root'&&<Button variant="outline" onClick={()=>open('folder',current)}>{en?'Rename folder':'更名資料夾'}</Button>}
-        {current?.permissions.grant&&<Button variant="outline" onClick={()=>share({type:'folder',id:folder,name:current.name})}>{en?'Folder permissions':'資料夾授權'}</Button>}
+        {data?.isAdmin&&<Button variant="outline" onClick={()=>open('folder')}>{en?'New directory':'新增目錄'}</Button>}
+        {folder!=='all'&&folder!=='root'&&(data?.isAdmin||current?.permissions.manage)&&<Button variant="outline" onClick={()=>open('folder',{parent_folder_id:folder})}>{en?'New subdirectory':'新增子目錄'}</Button>}
+        {current?.permissions.manage&&folder!=='root'&&<Button variant="outline" onClick={()=>open('folder',current)}>{en?'Edit directory':'編輯／更名目錄'}</Button>}
+        {current?.permissions.grant&&<Button variant="outline" onClick={()=>share({type:'folder',id:folder,name:current.path_name||current.name})}>{en?'Directory permissions':'目錄授權'}</Button>}
         {canManage&&<><Button onClick={()=>open('upload')}>{en?'Upload file':'上傳檔案'}</Button><Button variant="outline" onClick={()=>open('link')}>{en?'External link':'新增外部連結'}</Button></>}
-        {data?.isAdmin&&folder!=='root'&&folder!=='all'&&<Button variant="outline" disabled={!!data.total||busy} onClick={()=>void remove({action:'folderDelete',id:folder},en?'Delete this empty folder and its permissions?':'刪除此空資料夾及其授權？')}>{en?'Delete empty folder':'刪除空資料夾'}</Button>}
+        {data?.isAdmin&&folder!=='root'&&folder!=='all'&&<Button variant="outline" disabled={!!data.total||childFolders.length>0||busy} onClick={()=>void remove({action:'folderDelete',id:folder},en?'Delete this empty directory and its permissions?':'刪除此空目錄及其授權？')}>{en?'Delete empty directory':'刪除空目錄'}</Button>}
       </div>
-      <p className="text-xs leading-6 text-slate-500 break-words">{en?'New files inherit folder permissions. File-specific grants add access. Other permissions imply visibility, but managing and sharing do not automatically allow downloads. Only administrators may move files between folders because inherited permissions change.':'新檔案繼承資料夾授權；個別檔案可另外授權。下載、管理或授權權限均包含可見清單，但管理與授權不自動包含下載。跨資料夾移動會改變繼承授權，僅管理員可執行。'}</p>
+      <p className="text-xs leading-6 text-slate-500 break-words">{en?'Directory permissions automatically inherit down to all subdirectories and files inside. File-specific grants add access. Only administrators may move files or directories between parent directories.':'目錄授權會自動向下繼承至所有子目錄與目錄內檔案；個別檔案也可另外加開授權。跨目錄移動檔案或變更上層目錄會改變繼承授權，僅管理員可執行。'}</p>
     </section>
     {uploadJobs.length>0&&<section className="panel p-5 space-y-3 border-teal-200 bg-teal-50/40">
       <div className="flex items-center justify-between gap-2">
@@ -110,11 +129,24 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
         })}
       </div>
     </section>}
-    <section className="panel p-5">
-      <h2 className="font-semibold mb-3">{folder==='all'?(en?'All categories':'全部分類'):current?.name|| (en?'Files':'檔案')} · {data?.total??0}</h2>
+    <section className="panel p-5 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 text-sm">
+          <button type="button" className={`font-semibold hover:underline ${folder==='all'?'text-teal-800':'text-slate-600'}`} onClick={()=>{setFolder('all');setPage(1);}}>{en?'All directories':'全部目錄'}</button>
+          {breadcrumbs.map(bc=><span key={bc.id} className="flex items-center gap-1.5"><span className="text-slate-400">/</span><button type="button" className={`font-semibold hover:underline ${bc.id===folder?'text-teal-800':'text-slate-600'}`} onClick={()=>{setFolder(bc.id);setPage(1);}}>{bc.name}</button></span>)}
+          <span className="text-slate-400">· {data?.total??0}</span>
+        </div>
+      </div>
+      {childFolders.length>0&&<div className="flex flex-wrap gap-2 pb-1">
+        {childFolders.map((sub:any)=><div key={sub.id} className="flex items-center gap-1.5 rounded border bg-slate-50 px-2.5 py-1.5 text-xs">
+          <button type="button" className="font-medium text-teal-800 hover:underline" onClick={()=>{setFolder(sub.id);setPage(1);}}>📁 {sub.name}</button>
+          {sub.permissions?.grant&&<button type="button" className="rounded border bg-white px-1.5 py-0.5 text-[11px] text-slate-700 hover:bg-slate-100" onClick={()=>share({type:'folder',id:sub.id,name:sub.path_name||sub.name})}>{en?'Share':'授權'}</button>}
+          {sub.permissions?.manage&&<button type="button" className="rounded border bg-white px-1.5 py-0.5 text-[11px] text-slate-700 hover:bg-slate-100" onClick={()=>open('folder',sub)}>{en?'Edit':'編輯'}</button>}
+        </div>)}
+      </div>}
       {loading&&<p role="status">{en?'Loading…':'載入中…'}</p>}
       {data&&<><div className="overflow-auto"><table className="w-full text-left text-sm"><thead><tr>{(en?['File','Size / link','My permissions','Actions']:['檔案','大小／連結','我的權限','操作']).map(label=><th className="p-3 whitespace-nowrap" key={label}>{label}</th>)}</tr></thead><tbody>{data.files.map((file:any)=><tr key={file.id} className="border-t">
-        <td className="p-3 min-w-44"><strong>{file.name}</strong>{!file.external&&<span className="ml-2 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">v{file.current_version||1}{file.version_count>1?` (${file.version_count})`:''}</span>}{folder==='all'&&<p className="text-xs text-teal-700">{en?'Category: ':'分類：'}{file.folder_name||data.folders.find((f:any)=>f.id===file.folder_id)?.name||'未分類'}</p>}<p className="text-xs text-slate-500 whitespace-pre-wrap">{file.description}</p><p className="text-xs text-slate-400">{localTime(file.created_at)}</p></td>
+        <td className="p-3 min-w-44"><strong>{file.name}</strong>{!file.external&&<span className="ml-2 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">v{file.current_version||1}{file.version_count>1?` (${file.version_count})`:''}</span>}{folder==='all'&&<p className="text-xs text-teal-700">{en?'Directory: ':'目錄：'}{file.folder_path||file.folder_name||data.folders.find((f:any)=>f.id===file.folder_id)?.path_name||'未分類'}</p>}<p className="text-xs text-slate-500 whitespace-pre-wrap">{file.description}</p><p className="text-xs text-slate-400">{localTime(file.created_at)}</p></td>
         <td className="p-3 whitespace-nowrap text-xs">{file.external?(en?'External link':'外部連結'):(file.size/1024).toFixed(1)+' KB'}<p>{en?'Downloads':'下載次數'}：{file.download_count}</p></td>
         <td className="p-3 text-xs">{rightNames.filter(([key])=>file.permissions[key]).map(([key,zh,label])=><span key={key} className="inline-block mr-1 mb-1 rounded bg-teal-50 px-2 py-1 text-teal-800">{en?label:zh}</span>)}</td>
         <td className="p-3"><div className="flex flex-wrap gap-2 min-w-56">
@@ -160,7 +192,7 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
             await startBackgroundFileUpload(api,{file,folder_id:String(values.folder_id||folder),description:String(values.description||'')},async()=>{setPage(1);await reload();});
             setNotice(en?'Added to background upload queue.':'已加入背景上傳工作，可繼續操作或重新整理頁面。');setDialog('');return;
           }else if(dialog==='link')await post({action:'fileLink',...values,folder_id:String(values.folder_id||folder),emails:[]});
-          else if(dialog==='folder')await post({action:'folderSave',id:editing?.id,revision:editing?.revision,name:values.name});
+          else if(dialog==='folder')await post({action:'folderSave',id:editing?.id,revision:editing?.revision,name:values.name,parent_folder_id:values.parent_folder_id||null});
           else if(dialog==='group')await post({action:'groupSave',id:editing?.id,revision:editing?.revision,name:values.name,emails:[...groupEmails]});
           else if(dialog==='file')await post({action:'fileUpdate',id:editing.id,name:values.name,description:values.description,folder_id:values.folder_id||editing.folder_id});
           else if(dialog==='permission'){
@@ -172,11 +204,15 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
         }catch(e){setError((e as Error).message);}finally{setBusy(false);}
       }}>
         {['folder','group','file','link'].includes(dialog)&&<label className="block text-sm">{en?'Name':'名稱'}<Input name="name" defaultValue={editing?.name||''} maxLength={['folder','group'].includes(dialog)?120:255} required/></label>}
+        {dialog==='folder'&&(data?.isAdmin||!editing?.id)&&<label className="block text-sm">{en?'Parent directory':'上層目錄'}<select name="parent_folder_id" className="block w-full h-10 border rounded px-2 bg-white" defaultValue={editing?.parent_folder_id??(folder!=='all'&&folder!=='root'?folder:'')} disabled={!data?.isAdmin&&!!editing?.id}>
+          {(data?.isAdmin||editing?.parent_folder_id==='')&&<option value="">{en?'None (Top-level directory)':'無（頂層目錄）'}</option>}
+          {(data?.folders||[]).filter((row:any)=>row.id!=='root'&&row.permissions?.manage&&(!editing?.id||!isDescendant(row.id,editing.id))).map((row:any)=><option key={row.id} value={row.id}>{row.path_name||row.name}</option>)}
+        </select></label>}
         {dialog==='link'&&<label className="block text-sm">{en?'Original HTTP(S) URL':'原始 HTTP(S) 網址'}<Input type="url" name="url" required maxLength={4096}/></label>}
         {dialog==='upload'&&<label className="block text-sm">{data?.unlimitedUpload?(en?'File (no size limit)':'檔案（無大小限制）'):(en?'File (up to 100 MB)':'檔案（上限 100 MB）')}<Input type="file" name="file" required/></label>}
         {['file','upload','link'].includes(dialog)&&<label className="block text-sm">{en?'Description':'說明'}<Input name="description" maxLength={2000} defaultValue={editing?.description||''}/></label>}
-        {['upload','link'].includes(dialog)&&<label className="block text-sm">{en?'Destination category':'存放分類'}<select name="folder_id" required className="block w-full h-10 border rounded px-2" defaultValue={folder==='all'?'':folder}><option value="">{en?'Choose a category':'請選擇存放分類'}</option>{manageableFolders.map((row:any)=><option key={row.id} value={row.id}>{row.name}</option>)}</select><span className="text-xs text-slate-500">{en?'New files inherit the selected category permissions.':'新增檔案會繼承所選分類的授權。'}</span></label>}
-        {dialog==='file'&&data?.isAdmin&&<label className="block text-sm">{en?'Destination folder':'存放資料夾'}<select name="folder_id" className="block h-10 border rounded w-full px-2" defaultValue={editing.folder_id}>{data.folders.map((row:any)=><option key={row.id} value={row.id}>{row.name}</option>)}</select><span className="text-xs text-amber-800">{en?'Moving changes inherited folder access; individual file grants stay with the file.':'移動會改採目的資料夾的授權，個別檔案授權則隨檔案保留。'}</span></label>}
+        {['upload','link'].includes(dialog)&&<label className="block text-sm">{en?'Destination directory':'存放目錄'}<select name="folder_id" required className="block w-full h-10 border rounded px-2" defaultValue={folder==='all'?'':folder}><option value="">{en?'Choose a directory':'請選擇存放目錄'}</option>{manageableFolders.map((row:any)=><option key={row.id} value={row.id}>{row.path_name||row.name}</option>)}</select><span className="text-xs text-slate-500">{en?'New files inherit the selected directory permissions (and its parent directories).':'新增檔案會繼承所選目錄及其上層目錄的授權。'}</span></label>}
+        {dialog==='file'&&data?.isAdmin&&<label className="block text-sm">{en?'Destination directory':'存放目錄'}<select name="folder_id" className="block h-10 border rounded w-full px-2" defaultValue={editing.folder_id}>{data.folders.map((row:any)=><option key={row.id} value={row.id}>{row.path_name||row.name}</option>)}</select><span className="text-xs text-amber-800">{en?'Moving changes inherited directory access; individual file grants stay with the file.':'移動會改採目的目錄的授權，個別檔案授權則隨檔案保留。'}</span></label>}
         {dialog==='group'&&<><p className="text-xs text-amber-800">{en?'This group is shared with feature access settings. Changing membership affects both menu access and file permissions.':'此群組與功能存取設定共用；成員異動會同時影響選單功能與檔案權限。'}</p><Input aria-label={en?'Find members':'搜尋會員'} placeholder={en?'Find by email':'搜尋會員 Email'} value={memberSearch} onChange={event=>setMemberSearch(event.target.value)}/><div className="max-h-64 overflow-auto border rounded p-3 space-y-2">{data.members.filter((member:any)=>member.email.toLowerCase().includes(memberSearch.toLowerCase())).map((member:any)=><label key={member.email} className="flex gap-2 items-center text-sm"><input type="checkbox" checked={groupEmails.has(member.email)} disabled={!member.active&&!groupEmails.has(member.email)} onChange={event=>setGroupEmails(previous=>{const next=new Set(previous);if(event.target.checked)next.add(member.email);else next.delete(member.email);return next;})}/>{member.email} {!member.active&&(en?'(disabled)':'（已停用）')}</label>)}</div></>}
         {dialog==='permission'&&<>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2"><label className="text-sm">{en?'Recipient type':'授權對象'}<select className="block w-full h-10 border rounded px-2" value={subjectType} onChange={event=>setSubjectType(event.target.value)}><option value="user">{en?'Member':'個別會員'}</option><option value="group">{en?'Member group':'會員群組'}</option></select></label>
@@ -186,7 +222,7 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2"><label className="text-sm">{en?'Starts (blank = now)':'生效時間（空白為立即）'}<Input type="datetime-local" step={1} name="valid_from"/></label><label className="text-sm">{en?'Expires (blank = no expiry)':'到期時間（空白為不限期）'}<Input type="datetime-local" step={1} name="valid_until"/></label></div>
           <p className="text-xs leading-6 text-slate-500 break-words">{en?'Times use':'時間使用'} {timezone}。{en?'Sharing cannot exceed the rights or expiry of your own grant. Removing its source revokes dependent shares. Preview cannot prevent saving or screenshots; external originals require download permission.':'轉授不得超過自身權限或期限；上層授權失效時，依賴的轉授也會失效。預覽無法保證防止另存或截圖，外部原始連結需下載權限。'}</p>
           {permissionLoading&&<p role="status">{en?'Loading permissions…':'載入授權中…'}</p>}
-          {permissionData&&<div className="overflow-auto max-h-64"><table className="w-full text-left text-xs"><thead><tr>{(en?['Recipient','Rights','Validity','Actions']:['對象','權限','有效期間','操作']).map(label=><th className="p-2" key={label}>{label}</th>)}</tr></thead><tbody>{permissionData.permissions.map((row:any)=><tr key={row.id} className="border-t"><td className="p-2">{row.user_name||row.user_email||permissionData.groups.find((group:any)=>group.id===row.group_id)?.name||row.group_id}{row.inherited&&<p className="text-slate-400">{en?'From folder':'繼承自資料夾'}</p>}</td><td className="p-2">{rightNames.filter(([key])=>row['can_'+key]).map(([,zh,label])=>en?label:zh).join('、')}</td><td className="p-2 whitespace-nowrap">{localTime(row.valid_from)}<br/>{localTime(row.valid_until)}<p className={row.active?'text-teal-700':'text-slate-500'}>{row.active?(en?'Active':'目前有效'):(en?'Inactive':'目前無效')}</p></td><td className="p-2">{row.canRevoke&&<Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>void remove({action:'permissionDelete',id:row.id},en?'Revoke this permission and dependent shares?':'撤銷此授權與依賴它的轉授？')}>{en?'Revoke':'撤銷'}</Button>}</td></tr>)}</tbody></table></div>}
+          {permissionData&&<div className="overflow-auto max-h-64"><table className="w-full text-left text-xs"><thead><tr>{(en?['Recipient','Rights','Validity','Actions']:['對象','權限','有效期間','操作']).map(label=><th className="p-2" key={label}>{label}</th>)}</tr></thead><tbody>{permissionData.permissions.map((row:any)=><tr key={row.id} className="border-t"><td className="p-2">{row.user_name||row.user_email||permissionData.groups.find((group:any)=>group.id===row.group_id)?.name||row.group_id}{row.inherited&&<p className="text-slate-400">{en?`Inherited from ${row.inherited_from_folder_name||'directory'}`:`繼承自目錄：${row.inherited_from_folder_name||'上層目錄'}`}</p>}</td><td className="p-2">{rightNames.filter(([key])=>row['can_'+key]).map(([,zh,label])=>en?label:zh).join('、')}</td><td className="p-2 whitespace-nowrap">{localTime(row.valid_from)}<br/>{localTime(row.valid_until)}<p className={row.active?'text-teal-700':'text-slate-500'}>{row.active?(en?'Active':'目前有效'):(en?'Inactive':'目前無效')}</p></td><td className="p-2">{row.canRevoke&&<Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>void remove({action:'permissionDelete',id:row.id},en?'Revoke this permission and dependent shares?':'撤銷此授權與依賴它的轉授？')}>{en?'Revoke':'撤銷'}</Button>}</td></tr>)}</tbody></table></div>}
         </>}
         <div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={busy} onClick={close}>{en?'Close':'關閉'}</Button><Button type="submit" disabled={busy||permissionLoading}>{busy?(en?'Saving…':'儲存中…'):dialog==='permission'?(en?'Add permission':'新增授權'):(en?'Save':'儲存')}</Button></div>
       </form>
