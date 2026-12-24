@@ -6,6 +6,7 @@ import {RegistrationError} from '@/lib/registration.mjs';
 import {limitedJson,safeFileHeaders,HttpSecurityError} from '@/lib/http-security.mjs';
 import {clientIp} from '@/lib/activity.mjs';
 import {externalFileUrl} from '@/lib/file-links.mjs';
+import {fileContext} from '@/lib/file-access.mjs';
 import {setActivityAction,auditOperation} from '@/lib/activity-server';
 import {GuestFileError,publicGuestFiles,guestRate,setGuestPublication,beginGuestRequest,verifyGuestRequest,createGuestShare,reviewGuestRequest,disableGuestShare,reissueGuestShare,markGuestMail,beginGuestDownload,verifyGuestDownload,guestDownloadFile,reserveGuestDownload,finishGuestDownload,guestAdminOverview,exportGuestDownloads} from '@/lib/guest-files.mjs';
 export const runtime='nodejs';export const dynamic='force-dynamic';
@@ -13,7 +14,15 @@ const headers={'Cache-Control':'private, no-store','Referrer-Policy':'no-referre
 function failure(e:unknown){if(e instanceof GuestFileError||e instanceof HttpSecurityError||e instanceof RegistrationError)return fail(new AppError(e.status,e.message));return fail(e);}
 export async function GET(r:Request){try{
  const d=getConnection(),p=Object.fromEntries(new URL(r.url).searchParams);
- if(!p.action)return Response.json(publicGuestFiles(d,p),{headers});
+ if(!p.action){
+   const list=publicGuestFiles(d,p);
+   let ctx:ReturnType<typeof fileContext>|null=null;
+   try{const me=await identity(r);ctx=fileContext(d,me);}catch{}
+   if(ctx){
+     list.rows=list.rows.map((row:any)=>({...row,can_direct_download:!!ctx?.files.has(row.id)&&ctx.effective('file',row.id).download}));
+   }
+   return Response.json(list,{headers});
+ }
  const me=await identity(r);
  if(p.action==='admin')return Response.json(guestAdminOverview(d,me,p),{headers});
  if(p.action==='export')return new Response(exportGuestDownloads(d,me,p),{headers:{...headers,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="guest-downloads.csv"'}});
