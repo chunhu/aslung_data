@@ -3,11 +3,12 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {Readable} from 'node:stream';
 import {limitedBody,limitedJson,safeFileHeaders,HttpSecurityError} from '@/lib/http-security.mjs';
+import {clientIp} from '@/lib/activity.mjs';
 import {auditOperation,setActivityAction} from '@/lib/activity-server';
 import {identity,writeGuard,fail,AppError} from '@/lib/server';
 import {getConnection} from '@/lib/store.mjs';
 import {createFileLink,externalFileUrl,FileLinkError} from '@/lib/file-links.mjs';
-import {fileContext,requireFileRight,fileWorkspace,filePermissionList,fileManagementAction,replaceLegacyFileGrants,deleteManagedFile,withFileWrite,addLegacyFileGrants,previewableFile,FileAccessError,DEFAULT_FILE_UPLOAD_LIMIT_BYTES,isUnlimitedFileUploader} from '@/lib/file-access.mjs';
+import {fileContext,requireFileRight,fileWorkspace,filePermissionList,fileManagementAction,replaceLegacyFileGrants,deleteManagedFile,withFileWrite,addLegacyFileGrants,previewableFile,FileAccessError,DEFAULT_FILE_UPLOAD_LIMIT_BYTES,isUnlimitedFileUploader,recordFileDownload,listFileDownloadLogs} from '@/lib/file-access.mjs';
 import {listFileVersions,uploadFileVersion,restoreFileVersion,updateFileVersionNote,resolveFileVersionForDownload,inspectFileVersion,diffFileVersions,seedInitialVersionIfNeeded,sha256FileStream} from '@/lib/file-versions.mjs';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const headers={'Cache-Control':'private, no-store'};
@@ -119,9 +120,20 @@ async function handleGET(request:Request){try{
   const me=await identity(request),d=getConnection(),params=new URL(request.url).searchParams,id=params.get('id'),action=params.get('action');
   if(!id){
     if(action==='uploadJobs')return Response.json({jobs:listUserChunkJobs(me.email)},{headers});
+    if(action==='downloadLogs')return Response.json(listFileDownloadLogs(d,me,{fileId:params.get('file_id')||'',limit:Number(params.get('limit')||100),offset:Number(params.get('offset')||0)}),{headers});
+    if(action==='downloadLogsExport'){
+      const {logs}=listFileDownloadLogs(d,me,{fileId:params.get('file_id')||'',limit:500,offset:0});
+      const csvCell=(v:unknown)=>{const s=String(v??'').replace(/"/g,'""');return `"${s}"`;};
+      const rows=[['時間(UTC)','檔案名稱','版本','動作','下載者名稱','下載者 Email','檔案大小(Bytes)','IP','User-Agent'].map(csvCell).join(',')];
+      for(const r of logs as any[]){
+        rows.push([r.created_at,r.file_name,r.version_number?`v${r.version_number}`:'',r.action,r.actor_name,r.actor_email,r.size,r.ip,r.user_agent].map(csvCell).join(','));
+      }
+      return new Response('\uFEFF'+rows.join('\r\n'),{headers:{...headers,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="file-download-logs.csv"'}});
+    }
     if(action==='permissions')return Response.json(filePermissionList(d,me,params.get('resource_type'),params.get('resource_id')),{headers});
     return Response.json(fileWorkspace(d,me,{folder:params.get('folder')||'root',q:params.get('q')||'',page:Number(params.get('page')||1)}),{headers});
   }
+  const ip=clientIp(request),userAgent=request.headers.get('user-agent')||'';
   if(action==='versions')return Response.json(listFileVersions(d,me,id),{headers});
   if(action==='inspect')return Response.json(await inspectFileVersion(d,me,id,params.get('version'),params.get('path')||''),{headers});
   if(action==='diff')return Response.json(await diffFileVersions(d,me,id,params.get('from'),params.get('to'),params.get('path')||''),{headers});
@@ -131,6 +143,7 @@ async function handleGET(request:Request){try{
     if(!fs.existsSync(target.storage_path))throw new AppError(404,`v${target.version_number}（${target.file_name}）的檔案實體不存在。`);
     const size=fs.statSync(target.storage_path).size;
     d.prepare('UPDATE files SET download_count=download_count+1 WHERE id=?').run(id);
+    recordFileDownload(d,{fileId:id,fileName:target.file_name,versionNumber:target.version_number,actor:me,action:'version_download',size,ip,userAgent});
     return new Response(Readable.toWeb(fs.createReadStream(target.storage_path)) as ReadableStream,{headers:{...safeFileHeaders({name:target.file_name,mime_type:target.mime_type},true),'Content-Length':String(size)}});
   }
   const ctx=fileContext(d,me),file=ctx.files.get(id);if(!file)throw new AppError(404,'找不到此檔案。');
@@ -139,11 +152,15 @@ async function handleGET(request:Request){try{
   if(!download&&!previewableFile(file))throw new AppError(403,'此檔案不支援安全預覽；下載原檔或開啟外部連結需具下載權限。');
   if(file.external_url){
     const url=externalFileUrl(file.external_url);d.prepare('UPDATE files SET download_count=download_count+1 WHERE id=?').run(id);
+    recordFileDownload(d,{fileId:id,fileName:file.name,actor:me,action:'external_redirect',size:0,ip,userAgent});
     return new Response(null,{status:303,headers:{...headers,Location:url,'Referrer-Policy':'no-referrer'}});
   }
   if(!fs.existsSync(file.storage_path))throw new AppError(404,'檔案實體不存在。');
   const size=fs.statSync(file.storage_path).size;
-  if(download)d.prepare('UPDATE files SET download_count=download_count+1 WHERE id=?').run(id);
+  if(download){
+    d.prepare('UPDATE files SET download_count=download_count+1 WHERE id=?').run(id);
+    recordFileDownload(d,{fileId:id,fileName:file.name,actor:me,action:'download',size,ip,userAgent});
+  }
   return new Response(Readable.toWeb(fs.createReadStream(file.storage_path)) as ReadableStream,{headers:{...safeFileHeaders(file,download),'Content-Length':String(size)}});
 }catch(error){return failure(error);}}
 async function handlePOST(request:Request){try{

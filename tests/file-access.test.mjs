@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {ensureFileAccessSchema,fileManagementAction as act,fileContext,requireFileRight,fileWorkspace,filePermissionList,accessibleFileMetadata,withFileWrite,replaceLegacyFileGrants,DEFAULT_FILE_UPLOAD_LIMIT_BYTES,getUnlimitedUploadAdmins,isUnlimitedFileUploader,setUnlimitedUploadAdmins} from '../lib/file-access.mjs';
+import {ensureFileAccessSchema,fileManagementAction as act,fileContext,requireFileRight,fileWorkspace,filePermissionList,accessibleFileMetadata,withFileWrite,replaceLegacyFileGrants,DEFAULT_FILE_UPLOAD_LIMIT_BYTES,getUnlimitedUploadAdmins,isUnlimitedFileUploader,setUnlimitedUploadAdmins,recordFileDownload,listFileDownloadLogs} from '../lib/file-access.mjs';
 const admin={email:'admin@test',role:'admin'},alice={email:'alice@test',role:'member'},bob={email:'bob@test',role:'member'},carol={email:'carol@test',role:'member'};
 function fixture(){const d=new DatabaseSync(':memory:');d.exec(`PRAGMA foreign_keys=ON;
 CREATE TABLE members(email TEXT PRIMARY KEY,role TEXT NOT NULL,active INTEGER DEFAULT 1);
@@ -137,4 +137,17 @@ test('nested subdirectories inherit directory permissions and guard against cycl
  assert.throws(()=>act(d,admin,{action:'folderSave',id:top,revision:1,name:'Rooti',parent_folder_id:leaf}),e=>e.status===400);
  assert.throws(()=>act(d,admin,{action:'folderDelete',id:top}),e=>e.status===409);
  assert.equal(filePermissionList(d,admin,'file','url').permissions[0].inherited_from_folder_name,'Rooti');
+}finally{d.close();}});
+
+test('file download logs record actor, version, IP and enforce file/admin scope',()=>{const d=fixture();try{
+ recordFileDownload(d,{fileId:'f',fileName:'Private',versionNumber:2,actor:alice,action:'version_download',size:1024,ip:'140.109.1.1',userAgent:'TestAgent'});
+ const all=listFileDownloadLogs(d,admin,{});
+ assert.equal(all.total,1);
+ assert.equal(all.logs[0].actor_email,'alice@test');
+ assert.equal(all.logs[0].version_number,2);
+ denied(()=>listFileDownloadLogs(d,alice,{}));
+ denied(()=>listFileDownloadLogs(d,alice,{fileId:'f'}));
+ permission(d,admin,{subject_id:'bob@test',permissions:rights({manage:true})});
+ const scoped=listFileDownloadLogs(d,bob,{fileId:'f'});
+ assert.equal(scoped.total,1);
 }finally{d.close();}});

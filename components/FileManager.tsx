@@ -12,6 +12,8 @@ const rightNames=[['view','檢視','View'],['download','下載','Download'],['ma
 export default function FileManager({api,timezone,isEnglish:en}:Props){
   const [guestFile,setGuestFile]=useState<any>(null);
   const [versionFile,setVersionFile]=useState<any>(null);
+  const [logFile,setLogFile]=useState<any>(null),[fileLogs,setFileLogs]=useState<any[]>([]),[fileLogsTotal,setFileLogsTotal]=useState(0),[fileLogsLoading,setFileLogsLoading]=useState(false);
+  const [allLogs,setAllLogs]=useState<any[]|null>(null),[allLogsLoading,setAllLogsLoading]=useState(false);
   const [data,setData]=useState<any>(null),[folder,setFolder]=useState('all'),[page,setPage]=useState(1),[search,setSearch]=useState(''),[query,setQuery]=useState('');
   const [loading,setLoading]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [dialog,setDialog]=useState(''),[editing,setEditing]=useState<any>(null),[resource,setResource]=useState<any>(null),[permissionData,setPermissionData]=useState<any>(null),[permissionLoading,setPermissionLoading]=useState(false);
@@ -30,6 +32,18 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
   useEffect(()=>{void syncServerUploadJobs(api,async()=>{await reload();});},[]);
   useEffect(()=>{const refresh=()=>void reload();window.addEventListener('focus',refresh);return()=>window.removeEventListener('focus',refresh);},[folder,query,page]);
   async function post(body:any){return api('/api/files',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
+  async function openDownloadLogs(target:any){
+    setLogFile(target);setFileLogs([]);setFileLogsTotal(0);setFileLogsLoading(true);
+    try{const res=await api('/api/files?'+new URLSearchParams({action:'downloadLogs',file_id:target.id,limit:'100'}));setFileLogs(res.logs||[]);setFileLogsTotal(res.total||0);}
+    catch(e){setError((e as Error).message);}
+    finally{setFileLogsLoading(false);}
+  }
+  async function loadAllDownloadLogs(){
+    setAllLogsLoading(true);
+    try{const res=await api('/api/files?'+new URLSearchParams({action:'downloadLogs',limit:'100'}));setAllLogs(res.logs||[]);}
+    catch(e){setError((e as Error).message);}
+    finally{setAllLogsLoading(false);}
+  }
   function close(){permissionRequest.current++;setDialog('');setError('');}
   function open(kind:string,value:any=null){setEditing(value);setDialog(kind);setError('');setNotice('');if(kind==='group'){setGroupEmails(new Set(value?.emails||[]));setMemberSearch('');}}
   async function loadPermissions(target:any){
@@ -153,7 +167,7 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
           {file.permissions.view&&file.previewable&&<Button size="sm" variant="outline" asChild><a href={'/api/files?id='+encodeURIComponent(file.id)+'&view=1'} target="_blank" rel="noopener noreferrer">{en?'Preview':'預覽'}</a></Button>}
           {file.permissions.download&&<Button size="sm" variant="outline" asChild><a href={'/api/files?id='+encodeURIComponent(file.id)+'&download=1'} target="_blank" rel="noopener noreferrer">{file.external?(en?'Open original link':'開啟原始連結'):(en?'Download original':'下載原檔')}</a></Button>}
           {!file.external&&<Button size="sm" variant="outline" onClick={()=>setVersionFile(file)}>{en?'Versions':'版本紀錄'}</Button>}
-          {file.permissions.manage&&<><Button size="sm" variant="outline" onClick={()=>open('file',file)}>{en?'Edit':'編輯'}</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>void remove({action:'fileDelete',id:file.id},en?'Permanently delete this file and its permissions?':'永久刪除此檔案及其授權？此階段尚無回收桶。')}>{en?'Delete':'刪除'}</Button></>}
+          {file.permissions.manage&&<><Button size="sm" variant="outline" onClick={()=>void openDownloadLogs(file)}>{en?'Download log':'下載紀錄'}</Button><Button size="sm" variant="outline" onClick={()=>open('file',file)}>{en?'Edit':'編輯'}</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>void remove({action:'fileDelete',id:file.id},en?'Permanently delete this file and its permissions?':'永久刪除此檔案及其授權？此階段尚無回收桶。')}>{en?'Delete':'刪除'}</Button></>}
           {file.permissions.grant&&<Button size="sm" variant="outline" onClick={()=>share({type:'file',id:file.id,name:file.name})}>{en?'Permissions':'授權'}</Button>}
           {data?.isAdmin&&<Button size="sm" variant="outline" onClick={()=>setGuestFile(file)}>{en?'Guest sharing':'訪客分享'}</Button>}
         </div>{!file.previewable&&!file.permissions.download&&<p className="text-xs text-slate-500 mt-2">{en?'Metadata only; this format requires permission to download the original.':'目前僅可查看檔案資訊；此格式需下載權限才能取得原檔。'}</p>}</td>
@@ -179,7 +193,20 @@ export default function FileManager({api,timezone,isEnglish:en}:Props){
         </label>)}
       </div>
     </section>}
+    {data?.isAdmin&&<details className="panel p-5" onToggle={e=>{if((e.currentTarget as HTMLDetailsElement).open&&allLogs===null)void loadAllDownloadLogs();}}><summary className="cursor-pointer font-semibold">{en?'Member file download history (all files)':'會員檔案下載紀錄（所有檔案）'}</summary><div className="mt-4 space-y-3">
+      <div className="flex flex-wrap gap-2 justify-end">
+        <Button type="button" size="sm" variant="outline" disabled={allLogsLoading} onClick={()=>void loadAllDownloadLogs()}>{en?'Refresh':'重新整理'}</Button>
+        <Button type="button" size="sm" variant="outline" asChild><a href="/api/files?action=downloadLogsExport" target="_blank" rel="noopener noreferrer">{en?'Export CSV':'匯出 CSV'}</a></Button>
+      </div>
+      {allLogsLoading?<p className="text-sm text-slate-500">{en?'Loading…':'載入中…'}</p>:<div className="overflow-auto max-h-96 border rounded"><table className="w-full text-left text-xs"><thead className="bg-slate-50"><tr><th className="p-2">{en?'Time':'下載時間'}</th><th className="p-2">{en?'File':'檔案'}</th><th className="p-2">{en?'Member':'下載會員'}</th><th className="p-2">{en?'Action':'動作'}</th><th className="p-2">IP</th></tr></thead><tbody>{(allLogs||[]).map((r:any)=><tr key={r.id} className="border-t"><td className="p-2 whitespace-nowrap">{formatInTimeZone(new Date(r.created_at),timezone,'yyyy/MM/dd HH:mm:ss')}</td><td className="p-2">{r.file_name}{r.version_number?` (v${r.version_number})`:''}</td><td className="p-2">{r.actor_name||r.actor_email}<span className="block text-[11px] text-slate-400">{r.actor_email}</span></td><td className="p-2 whitespace-nowrap">{r.action==='version_download'?(en?'Version':'指定版本'):r.action==='external_redirect'?(en?'External link':'外部連結'):(en?'Original':'下載原檔')}</td><td className="p-2 whitespace-nowrap text-slate-500">{r.ip||'—'}</td></tr>)}{allLogs&&!allLogs.length&&<tr><td colSpan={5} className="p-4 text-center text-slate-400">{en?'No download records yet.':'尚無下載紀錄。'}</td></tr>}</tbody></table></div>}
+    </div></details>}
     {data?.isAdmin&&<details className="panel p-5"><summary className="cursor-pointer font-semibold">訪客申請審核與下載紀錄（所有檔案）</summary><div className="mt-4"><GuestFilesAdmin api={api} timezone={timezone}/></div></details>}
+    <Dialog open={!!logFile} onOpenChange={open=>{if(!open)setLogFile(null);}}><DialogContent className="max-h-[90vh] overflow-auto sm:max-w-4xl"><DialogHeader><DialogTitle>{en?'File Download History':'檔案下載紀錄'}</DialogTitle><DialogDescription>{logFile?.name}（{en?`${fileLogsTotal} records`:`共 ${fileLogsTotal} 筆`}）</DialogDescription></DialogHeader>
+      <div className="flex justify-end gap-2">
+        {logFile&&<Button size="sm" variant="outline" asChild><a href={'/api/files?action=downloadLogsExport&file_id='+encodeURIComponent(logFile.id)} target="_blank" rel="noopener noreferrer">{en?'Export CSV':'匯出 CSV'}</a></Button>}
+      </div>
+      {fileLogsLoading?<p className="text-sm text-slate-500">{en?'Loading…':'載入中…'}</p>:<div className="overflow-auto max-h-96 border rounded"><table className="w-full text-left text-xs"><thead className="bg-slate-50"><tr><th className="p-2">{en?'Time':'下載時間'}</th><th className="p-2">{en?'Member':'下載會員'}</th><th className="p-2">{en?'Version / Action':'版本／動作'}</th><th className="p-2">{en?'Size':'大小'}</th><th className="p-2">IP</th></tr></thead><tbody>{fileLogs.map((r:any)=><tr key={r.id} className="border-t"><td className="p-2 whitespace-nowrap">{formatInTimeZone(new Date(r.created_at),timezone,'yyyy/MM/dd HH:mm:ss')}</td><td className="p-2">{r.actor_name||r.actor_email}<span className="block text-[11px] text-slate-400">{r.actor_email}</span></td><td className="p-2 whitespace-nowrap">{r.version_number?`v${r.version_number} · `:''}{r.action==='version_download'?(en?'Version':'指定版本'):r.action==='external_redirect'?(en?'External link':'外部連結'):(en?'Original':'下載原檔')}</td><td className="p-2 whitespace-nowrap">{r.size?(r.size/1024).toFixed(1)+' KB':'—'}</td><td className="p-2 whitespace-nowrap text-slate-500">{r.ip||'—'}</td></tr>)}{!fileLogs.length&&<tr><td colSpan={5} className="p-4 text-center text-slate-400">{en?'No download records yet.':'尚無下載紀錄。'}</td></tr>}</tbody></table></div>}
+    </DialogContent></Dialog>
     {data?.isAdmin&&<Dialog open={!!guestFile} onOpenChange={open=>{if(!open)setGuestFile(null);}}><DialogContent className="max-h-[90vh] overflow-auto sm:max-w-5xl"><DialogHeader><DialogTitle>訪客分享</DialogTitle><DialogDescription>{guestFile?.name}</DialogDescription></DialogHeader>{guestFile&&<GuestFilesAdmin key={guestFile.id} api={api} timezone={timezone} file={guestFile}/>}</DialogContent></Dialog>}
     {versionFile&&<FileVersionsDialog file={versionFile} api={api} timezone={timezone} isEnglish={en} unlimitedUpload={!!data?.unlimitedUpload} onClose={()=>setVersionFile(null)} onUpdated={reload}/>}
     <Dialog open={!!dialog} onOpenChange={value=>{if(!value&&!busy)close();}}><DialogContent className="max-h-[90vh] overflow-auto min-w-0 sm:max-w-3xl [&>*]:min-w-0"><DialogHeader><DialogTitle>{titles[dialog]}</DialogTitle><DialogDescription>{dialog==='permission'?resource?.name:en?'Changes are checked against your current permissions.':'儲存時會重新確認您的目前權限。'}</DialogDescription></DialogHeader>
