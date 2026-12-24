@@ -12,7 +12,7 @@ import {storageConfiguration} from '../lib/s3-storage.mjs';
 import {runNextCleanup} from '../lib/processing-cleanup.mjs';
 import {runGarminSync} from '../lib/garmin.mjs';
 import {runHoboSync} from '../lib/hobo.mjs';
-import {archiveNextHoboDay,hoboStorageConfiguration} from '../lib/hobo-storage.mjs';
+import {archiveNextHoboDay,pullNextHoboArchiveToLocal,hoboStorageConfiguration} from '../lib/hobo-storage.mjs';
 import {runHoboCleanup} from '../lib/hobo-cleanup.mjs';
 
 import {workerResourceOptions,workerLoop} from '../lib/worker-resources.mjs';
@@ -32,7 +32,7 @@ try{
     syncGarmin:()=>runGarminSync(d),
     garminError:()=>console.error('[Garmin] 同步檢查失敗，請至 Garmin 頁面查看。'),
     cleanupHobo:()=>runHoboCleanup(d),
-    archiveHobo:()=>archiveNextHoboDay(d),
+    archiveHobo:()=>hoboStorageConfiguration().mode==='s3'?archiveNextHoboDay(d):pullNextHoboArchiveToLocal(d),
     syncHobo:()=>runHoboSync(d),
     notifyHobo:()=>runHoboNotifications(d),
     notificationError:()=>console.error('[HOBO] notification check failed; see notification status and retry.'),
