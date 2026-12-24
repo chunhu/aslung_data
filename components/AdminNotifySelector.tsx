@@ -2,7 +2,7 @@
 import {useEffect,useState} from 'react';
 import {Button} from '@/components/ui/button';
 
-type AdminMember={email:string;name?:string;nickname?:string};
+type AdminMember={email:string;name?:string|null;nickname?:string|null};
 
 export default function AdminNotifySelector({
   title,
@@ -18,7 +18,7 @@ export default function AdminNotifySelector({
   admins:AdminMember[];
   selected:string[];
   busy?:boolean;
-  onSave:(emails:string[])=>Promise<void>|void;
+  onSave:(emails:string[])=>Promise<unknown>|void;
   saveLabel?:string;
 }){
   const [chosen,setChosen]=useState<Set<string>>(()=>new Set(selected||[]));
