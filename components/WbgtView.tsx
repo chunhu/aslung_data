@@ -441,7 +441,7 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b text-xs text-slate-500">
+              <tr className="border-b text-xs text-slate-500 whitespace-nowrap">
                 <th className="p-2.5 w-10"><input type="checkbox" aria-label={en?"Select all visible":"全選目前清單"} checked={allVisibleSelected} onChange={e=>toggleAllVisible(e.target.checked)}/></th>
                 <th className="p-2.5">{en?"Month":"月份"}</th>
                 <th className="p-2.5">{en?"Version":"目前版本"}</th>
@@ -449,7 +449,6 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
                 <th className="p-2.5">{en?"Size (ZIP / Raw)":"檔案大小 (壓縮 / 原始)"}</th>
                 <th className="p-2.5">{en?"Downloads":"下載次數"}</th>
                 <th className="p-2.5">{en?"Updated":"更新時間"}</th>
-                <th className="p-2.5">{en?"Note":"說明"}</th>
                 <th className="p-2.5">{en?"Actions":"操作"}</th>
               </tr>
             </thead>
@@ -457,7 +456,7 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
               {visibleFiles.map(f=>{
                 const key=`${f.station_type}:${f.year_month}`;
                 const verCount=(versionsByKey[key]||[]).length;
-                return <tr key={f.id} className="border-b hover:bg-slate-50/70">
+                return <tr key={f.id} className="border-b hover:bg-slate-50/70 whitespace-nowrap">
                   <td className="p-2.5"><input type="checkbox" aria-label={`${f.station_type} ${f.year_month}`} checked={selectedIds.has(f.id)} onChange={e=>{const next=new Set(selectedIds);if(e.target.checked)next.add(f.id);else next.delete(f.id);setSelectedIds(next);}}/></td>
                   <td className="p-2.5 font-mono font-semibold">{f.year_month}</td>
                   <td className="p-2.5"><span className="rounded bg-teal-50 px-2 py-0.5 font-mono text-xs font-semibold text-teal-800 border border-teal-200">v{f.version}</span>{verCount>1&&<span className="ml-1.5 text-xs text-slate-500">({verCount})</span>}</td>
@@ -465,9 +464,8 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
                   <td className="p-2.5 font-mono text-xs">{fmtBytes(f.compressed_size_bytes)} <span className="text-slate-400">/ {fmtBytes(f.raw_size_bytes)}</span></td>
                   <td className="p-2.5 font-mono">{f.total_downloads||0}</td>
                   <td className="p-2.5 text-xs text-slate-500">{formatTime(f.created_at)}</td>
-                  <td className="p-2.5 text-xs text-slate-600 max-w-xs truncate" title={f.note||""}>{f.note||"—"}</td>
                   <td className="p-2.5">
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-nowrap items-center gap-1.5">
                       <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>void openPreview(f.id)}><Eye size={13}/>{en?"Preview":"預覽 100 筆"}</Button>
                       <a className="inline-flex items-center gap-1 rounded-md border bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-slate-50" href={`/api/wbgt?download=${f.id}`} onClick={()=>setTimeout(()=>void load(true),1200)}><Download size={13}/>{en?"ZIP":"下載 ZIP"}</a>
                       {isAdmin&&<Button type="button" size="sm" variant="outline" onClick={()=>setHistoryKey(key)}><History size={13}/>{en?"Versions":"版本紀錄"}</Button>}
