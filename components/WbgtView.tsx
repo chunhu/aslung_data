@@ -105,6 +105,8 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
   const [shortcutModal,setShortcutModal]=useState(false);
   const [shortcutFileId,setShortcutFileId]=useState("");
   const [shortcutLabel,setShortcutLabel]=useState("");
+  const [shortcutFile,setShortcutFile]=useState<{fileId:string;label:string;fileName:string;canDownload:boolean}|null>(null);
+  const [availableFiles,setAvailableFiles]=useState<{id:string;name:string}[]>([]);
   const [upFiles,setUpFiles]=useState<File[]>([]);
   const [upProgress,setUpProgress]=useState<{done:number;total:number;current:string}|null>(null);
 
@@ -130,6 +132,8 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
       setJobs(res.jobs||[]);
       setUploadJobs(res.uploadJobs||[]);
       setDownloadLogs(res.downloadLogs||[]);
+      setShortcutFile(res.shortcutFile||null);
+      setAvailableFiles(res.availableFiles||[]);
       setStationTab(cur=>{
         if(nextFiles.some(f=>f.station_type===cur))return cur;
         const other=cur==="AUTO"?"STD":"AUTO";
@@ -429,12 +433,12 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
               const id=e.target.value;
               setShortcutFileId(id);
               if(!shortcutLabel&&id){
-                const f=(data?.availableFiles||[]).find((item:any)=>item.id===id);
+                const f=availableFiles.find((item:any)=>item.id===id);
                 if(f)setShortcutLabel(f.name);
               }
             }}>
               <option value="">{en?"None (hide button)":"不顯示捷徑按鈕"}</option>
-              {(data?.availableFiles||[]).map((f:any)=><option key={f.id} value={f.id}>{f.name}</option>)}
+              {availableFiles.map((f:any)=><option key={f.id} value={f.id}>{f.name}</option>)}
             </select>
           </div>
           <div className="space-y-1">
@@ -465,27 +469,27 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
             {years.map(y=><option key={y} value={y}>{en?`${y}`:`${y} 年`}</option>)}
             <option value="ALL">{en?"All years":"全部年份"}</option>
           </select>}
-          {data?.shortcutFile?.fileId&&(
-            data.shortcutFile.canDownload?(
+          {shortcutFile?.fileId&&(
+            shortcutFile.canDownload?(
               <Button asChild size="sm" variant="outline" className="rounded-full border-teal-600 bg-teal-50/60 px-4 text-teal-800 hover:bg-teal-100">
-                <a href={`/api/files?id=${encodeURIComponent(data.shortcutFile.fileId)}&download=1`} target="_blank" rel="noopener noreferrer">
-                  <Download size={14}/>{data.shortcutFile.label}
+                <a href={`/api/files?id=${encodeURIComponent(shortcutFile.fileId)}&download=1`} target="_blank" rel="noopener noreferrer">
+                  <Download size={14}/>{shortcutFile.label}
                 </a>
               </Button>
             ):(
               <Button asChild size="sm" variant="outline" className="rounded-full border-teal-600 bg-teal-50/60 px-4 text-teal-800 hover:bg-teal-100">
                 <a href="/file-catalog" target="_blank" rel="noopener noreferrer">
-                  <Download size={14}/>{data.shortcutFile.label}
+                  <Download size={14}/>{shortcutFile.label}
                 </a>
               </Button>
             )
           )}
           {isAdmin&&<Button type="button" size="sm" variant="ghost" className="h-8 px-2 text-xs text-slate-600" onClick={()=>{
-            setShortcutFileId(data?.shortcutFile?.fileId||"");
-            setShortcutLabel(data?.shortcutFile?.label||"");
+            setShortcutFileId(shortcutFile?.fileId||"");
+            setShortcutLabel(shortcutFile?.label||"");
             setShortcutModal(true);
           }}>
-            <Pencil size={13}/>{data?.shortcutFile?.fileId?(en?"Edit link":"編輯下載捷徑"):(en?"Add file link":"新增檔案下載捷徑")}
+            <Pencil size={13}/>{shortcutFile?.fileId?(en?"Edit link":"編輯下載捷徑"):(en?"Add file link":"新增檔案下載捷徑")}
           </Button>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
