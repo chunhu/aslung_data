@@ -5,6 +5,7 @@ import {roleFeatureAllowed} from '@/lib/feature-options.mjs';
 import {DATA_MODES,GROUP_DATA_MODES} from '@/lib/data-modes.mjs';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
+import SharedGroupManager from '@/components/SharedGroupManager';
 function Selection({label,options,value,onChange,disabled}:{label:string;options:{id:string;label:string}[];value:string[];onChange:(v:string[])=>void;disabled:boolean}){
  const [search,setSearch]=useState(''),shown=options.filter(r=>r.label.toLowerCase().includes(search.trim().toLowerCase()));
  return <fieldset disabled={disabled} className="rounded border p-3 space-y-2"><legend>{label}（已選 {value.length}）</legend><Input aria-label={'搜尋'+label} value={search} onChange={e=>setSearch(e.target.value)} placeholder="搜尋編號、名稱或 Email"/><div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" disabled={disabled} onClick={()=>onChange(options.map(r=>r.id))}>全選 {options.length}</Button><Button type="button" size="sm" variant="outline" disabled={disabled} onClick={()=>onChange([...new Set([...value,...shown.map(r=>r.id)])])}>選取搜尋結果</Button><Button type="button" size="sm" variant="outline" disabled={disabled} onClick={()=>onChange([])}>清除</Button></div><div className="max-h-52 overflow-auto space-y-1">{shown.map(r=><label key={r.id} className="flex gap-2 items-start text-sm p-1"><input type="checkbox" className="mt-1" checked={value.includes(r.id)} onChange={e=>onChange(e.target.checked?[...value,r.id]:value.filter(v=>v!==r.id))}/><span>{r.label}</span></label>)}</div></fieldset>;
@@ -31,6 +32,7 @@ export default function FeatureAccessSettings({api,onSaved,isEnglish:en}:Props){
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[previewEmail,setPreviewEmail]=useState('');
  const [editingGroup,setEditingGroup]=useState<any>(null),[groupEmails,setGroupEmails]=useState<string[]>([]),[groupName,setGroupName]=useState('');
  const [selectedMemberEmail,setSelectedMemberEmail]=useState(''),[memberFeatureSelection,setMemberFeatureSelection]=useState<Set<string>>(new Set());
+ const [selectedGroupId,setSelectedGroupId]=useState(''),[groupFeatureSelection,setGroupFeatureSelection]=useState<Set<string>>(new Set());
  async function reload(email=previewEmail){setData(await api('/api/feature-access'+(email?'?'+new URLSearchParams({preview_email:email}):'')));}
  useEffect(()=>{let active=true;api('/api/feature-access').then(r=>{if(active)setData(r);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[]);
  useEffect(()=>{const row=data?.features.find((r:any)=>r.id===feature);if(row){setMode(row.mode);setEmails(row.emails);setGroups(row.group_ids);}},[data,feature]);
@@ -54,6 +56,15 @@ export default function FeatureAccessSettings({api,onSaved,isEnglish:en}:Props){
   if(targetMember)setMemberFeatureSelection(computeMemberFeatureSet(targetMember));
   else setMemberFeatureSelection(new Set());
  },[data,selectedMemberEmail]);
+ const targetGroup=data?.groups.find((g:any)=>g.id===selectedGroupId);
+ useEffect(()=>{
+  if(!targetGroup||!data?.features){setGroupFeatureSelection(new Set());return;}
+  const enabled=new Set<string>();
+  for(const f of data.features){
+   if(f.mode==='role'||f.group_ids?.includes(targetGroup.id))enabled.add(f.id);
+  }
+  setGroupFeatureSelection(enabled);
+ },[data,selectedGroupId]);
  return <div className="space-y-5"><section className="panel p-5 space-y-4"><h2 className="font-semibold">{en?'Feature access settings':'功能存取設定'}</h2><p className="text-sm text-slate-600">角色權限是上限；指定會員或群組只能進一步限制，不能取得原角色沒有的管理權限。未設定的功能沿用角色預設。管理員永遠保留全部權限。</p><p className="text-xs text-slate-500">此處控制會員工作空間，不會把公開文章或已核准的訪客分享改為私密。設備、資料期間及檔案授權仍需分別設定。</p>
  {error&&<p role="alert" className="text-red-700">{error}</p>}{notice&&<p role="status" className="text-teal-800">{notice}</p>}
  <form className="space-y-4" onSubmit={e=>{e.preventDefault();if(mode==='selected'&&!emails.length&&!groups.length&&!window.confirm('未選擇任何會員或群組，將只允許管理員進入此功能。確認儲存？'))return;void save({action:'policySave',feature,mode,emails,group_ids:groups,revision:row?.revision});}}>
@@ -109,12 +120,41 @@ export default function FeatureAccessSettings({api,onSaved,isEnglish:en}:Props){
    )}
   </form>}
  </section>
- <section className="panel p-5 space-y-4"><h2 className="font-semibold">全站共用會員群組</h2><p className="text-xs text-slate-500">群組同時用於功能存取、資料模式及檔案授權。成員可使用其所屬群組授予的資料模式，仍須符合角色及設備使用條件。</p>
-  <div className="flex flex-wrap gap-2">{data?.groups.map((g:any)=><Button key={g.id} variant="outline" disabled={busy} onClick={()=>{setEditingGroup(g);setGroupName(g.name);setGroupEmails(g.emails);}}>{g.name}（{g.emails.length}）</Button>)}<Button variant="outline" disabled={busy||!data} onClick={()=>{setEditingGroup(null);setGroupName('');setGroupEmails([]);}}>新增群組</Button></div>
-  <form className="space-y-3" onSubmit={async e=>{e.preventDefault();if(editingGroup&&!window.confirm('更新共用群組將同步影響功能、資料模式及檔案授權，確認儲存？'))return;if(await save({action:'groupSave',id:editingGroup?.id,revision:editingGroup?.revision,name:groupName,emails:groupEmails})){setEditingGroup(null);setGroupName('');setGroupEmails([]);}}}>
-   <label>群組名稱<Input required maxLength={120} disabled={busy||!data} value={groupName} onChange={e=>setGroupName(e.target.value)}/></label><Selection label="群組成員" options={people} value={groupEmails} onChange={setGroupEmails} disabled={busy}/><div className="flex gap-3"><Button disabled={busy||!data}>{editingGroup?'儲存群組':'建立群組'}</Button>{editingGroup&&<Button type="button" variant="outline" disabled={busy} onClick={async()=>{if(window.confirm('刪除此群組並移除相關的功能、資料模式及檔案授權？')&&await save({action:'groupDelete',id:editingGroup.id,revision:editingGroup.revision})){setEditingGroup(null);setGroupName('');setGroupEmails([]);}}}>刪除群組</Button>}</div>
-  </form>
+ <section className="panel p-5 space-y-4">
+  <div>
+   <h2 className="font-semibold">{en?'Group-based feature access':'依群組設定可用功能（以群組為主體）'}</h2>
+   <p className="text-xs text-slate-500 mt-1">{en?'Pre-configure which features a group can use. Members added to this group inherit these feature permissions (subject to role ceiling).':'先預設好群組可使用的功能權限；後續只要將會員加入該群組，即可自動繼承這些功能權限（仍受會員角色上限規範）。'}</p>
+  </div>
+  <label className="block text-sm">
+   {en?'Group':'選擇群組'}
+   <select className="mt-1 block w-full rounded border bg-white p-2" disabled={busy||!data} value={selectedGroupId} onChange={e=>setSelectedGroupId(e.target.value)}>
+    <option value="">{en?'Choose a group…':'請選擇群組…'}</option>
+    {(data?.groups||[]).map((g:any)=><option key={g.id} value={g.id}>{g.name}（{g.emails?.length||0} {en?'members':'位會員'}）</option>)}
+   </select>
+  </label>
+  {targetGroup&&<form className="space-y-3" onSubmit={async e=>{
+   e.preventDefault();
+   await save({action:'groupFeaturesSave',id:targetGroup.id,features:[...groupFeatureSelection]});
+  }}>
+   <div className="flex flex-wrap gap-2">
+    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setGroupFeatureSelection(new Set((data?.features||[]).map((f:any)=>f.id)))}>{en?'Select all':'全選所有功能'}</Button>
+    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setGroupFeatureSelection(new Set())}>{en?'Clear all':'全部取消'}</Button>
+   </div>
+   <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+    {(data?.features||[]).map((f:any)=>(
+     <label key={f.id} className="flex items-start gap-2 rounded border bg-white p-2.5 text-sm">
+      <input type="checkbox" className="mt-0.5" disabled={busy} checked={groupFeatureSelection.has(f.id)} onChange={e=>setGroupFeatureSelection(prev=>{const next=new Set(prev);if(e.target.checked)next.add(f.id);else next.delete(f.id);return next;})}/>
+      <span className="min-w-0">
+       <span className="block font-medium">{f.label}</span>
+       {f.mode==='role'&&<span className="block text-[11px] text-slate-500">{en?'Default by role':'目前依角色預設開放'}</span>}
+      </span>
+     </label>
+    ))}
+   </div>
+   <Button type="submit" disabled={busy}>{en?'Save group features':'儲存此群組功能設定'}</Button>
+  </form>}
  </section>
+ <SharedGroupManager api={api} isEnglish={en} groupsData={data?.groups} membersData={data?.members} onSaved={async()=>{await reload();await onSaved();}}/>
  <section className="panel p-5 space-y-4">
   <h2 className="font-semibold">{en?'Data mode access':'資料模式授權'}</h2>
   <p className="text-sm text-slate-600">{en?'Original values are the default for members with data access. Enable additional query and download modes per group.':'有資料查詢權限的會員預設使用原始值。可逐群組開放其他查詢與下載模式。'}</p>
