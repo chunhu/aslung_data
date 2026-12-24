@@ -410,49 +410,7 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
               {(j.status==="queued"||j.status==="running")&&<progress className="h-1.5 w-full accent-teal-600" value={j.progress} max={100}/>}
             </div>)}
           </div>
-          <Dialog open={shortcutModal} onOpenChange={open=>{if(!open&&!busy)setShortcutModal(false);}}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{en?"Customize File Download Shortcut":"設定檔案下載捷徑按鈕"}</DialogTitle>
-          <DialogDescription>{en?"Choose a file from File Manager and customize the button label displayed in the WBGT toolbar.":"選擇「檔案專區」中的檔案並自訂按鈕顯示名稱，將顯示於上方工具列。"}</DialogDescription>
-        </DialogHeader>
-        <form className="space-y-4 text-sm" onSubmit={async e=>{
-          e.preventDefault();
-          setBusy(true);
-          try{
-            await api("/api/wbgt",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"shortcutSave",fileId:shortcutFileId,label:shortcutLabel})});
-            toast.success(en?"Shortcut saved":"已儲存下載捷徑設定");
-            setShortcutModal(false);
-            await load();
-          }catch(err){toast.error((err as Error).message);}
-          finally{setBusy(false);}
-        }}>
-          <div className="space-y-1">
-            <Label htmlFor="wbgt-shortcut-file">{en?"Target file":"選擇檔案"}</Label>
-            <select id="wbgt-shortcut-file" className="block h-10 w-full rounded-md border bg-white px-2.5 text-sm" value={shortcutFileId} onChange={e=>{
-              const id=e.target.value;
-              setShortcutFileId(id);
-              if(!shortcutLabel&&id){
-                const f=availableFiles.find((item:any)=>item.id===id);
-                if(f)setShortcutLabel(f.name);
-              }
-            }}>
-              <option value="">{en?"None (hide button)":"不顯示捷徑按鈕"}</option>
-              {availableFiles.map((f:any)=><option key={f.id} value={f.id}>{f.name}</option>)}
-            </select>
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="wbgt-shortcut-label">{en?"Button display name":"按鈕顯示名稱"}</Label>
-            <Input id="wbgt-shortcut-label" maxLength={80} placeholder={en?"e.g. Download WBGT Calculator":"例如：下載 WBGT 計算程式"} value={shortcutLabel} onChange={e=>setShortcutLabel(e.target.value)}/>
-          </div>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" disabled={busy} onClick={()=>setShortcutModal(false)}>{en?"Cancel":"取消"}</Button>
-            <Button type="submit" disabled={busy}>{busy?(en?"Saving…":"儲存中…"):(en?"Save":"儲存")}</Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
-  </div>;
+        </div>;
       })()}
     </div>}
 
@@ -635,6 +593,49 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
             </div>
           </div>)}
         </div>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog open={shortcutModal} onOpenChange={open=>{if(!open&&!busy)setShortcutModal(false);}}>
+      <DialogContent className="bg-white sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{en?"Customize File Download Shortcut":"設定檔案下載捷徑按鈕"}</DialogTitle>
+          <DialogDescription>{en?"Choose a file from File Manager and customize the button label displayed in the WBGT toolbar.":"選擇「檔案專區」中的檔案並自訂按鈕顯示名稱，將顯示於上方工具列。"}</DialogDescription>
+        </DialogHeader>
+        <form className="space-y-4 text-sm" onSubmit={async e=>{
+          e.preventDefault();
+          setBusy(true);
+          try{
+            await api("/api/wbgt",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"shortcutSave",fileId:shortcutFileId,label:shortcutLabel})});
+            toast.success(en?"Shortcut saved":"已儲存下載捷徑設定");
+            setShortcutModal(false);
+            await load();
+          }catch(err){toast.error((err as Error).message);}
+          finally{setBusy(false);}
+        }}>
+          <div className="space-y-1">
+            <Label htmlFor="wbgt-shortcut-file">{en?"Target file":"選擇檔案"}</Label>
+            <select id="wbgt-shortcut-file" className="block h-10 w-full rounded-md border bg-white px-2.5 text-sm" value={shortcutFileId} onChange={e=>{
+              const id=e.target.value;
+              setShortcutFileId(id);
+              if(!shortcutLabel&&id){
+                const f=availableFiles.find((item:any)=>item.id===id);
+                if(f)setShortcutLabel(f.name);
+              }
+            }}>
+              <option value="">{en?"None (hide button)":"不顯示捷徑按鈕"}</option>
+              {availableFiles.map((f:any)=><option key={f.id} value={f.id}>{f.name}</option>)}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="wbgt-shortcut-label">{en?"Button display name":"按鈕顯示名稱"}</Label>
+            <Input id="wbgt-shortcut-label" maxLength={80} placeholder={en?"e.g. Download WBGT Calculator":"例如：下載 WBGT 計算程式"} value={shortcutLabel} onChange={e=>setShortcutLabel(e.target.value)}/>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" disabled={busy} onClick={()=>setShortcutModal(false)}>{en?"Cancel":"取消"}</Button>
+            <Button type="submit" disabled={busy}>{busy?(en?"Saving…":"儲存中…"):(en?"Save":"儲存")}</Button>
+          </div>
+        </form>
       </DialogContent>
     </Dialog>
   </section>;
