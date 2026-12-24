@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useState} from 'react';
 import {canExportData,roleLabel} from '@/lib/permissions.mjs';
+import {roleFeatureAllowed} from '@/lib/feature-options.mjs';
 import {DATA_MODES,GROUP_DATA_MODES} from '@/lib/data-modes.mjs';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -29,12 +30,30 @@ export default function FeatureAccessSettings({api,onSaved,isEnglish:en}:Props){
  const [data,setData]=useState<any>(null),[feature,setFeature]=useState('news'),[mode,setMode]=useState('role'),[emails,setEmails]=useState<string[]>([]),[groups,setGroups]=useState<string[]>([]);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[previewEmail,setPreviewEmail]=useState('');
  const [editingGroup,setEditingGroup]=useState<any>(null),[groupEmails,setGroupEmails]=useState<string[]>([]),[groupName,setGroupName]=useState('');
+ const [selectedMemberEmail,setSelectedMemberEmail]=useState(''),[memberFeatureSelection,setMemberFeatureSelection]=useState<Set<string>>(new Set());
  async function reload(email=previewEmail){setData(await api('/api/feature-access'+(email?'?'+new URLSearchParams({preview_email:email}):'')));}
  useEffect(()=>{let active=true;api('/api/feature-access').then(r=>{if(active)setData(r);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[]);
  useEffect(()=>{const row=data?.features.find((r:any)=>r.id===feature);if(row){setMode(row.mode);setEmails(row.emails);setGroups(row.group_ids);}},[data,feature]);
  async function save(p:any){setBusy(true);setError('');setNotice('');try{await api('/api/feature-access',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)});await reload();await onSaved();setNotice('已更新設定。');return true;}catch(e){setError((e as Error).message);if((e as {status?:number}).status===409)await reload().catch(()=>{});return false;}finally{setBusy(false);}}
  const row=data?.features.find((r:any)=>r.id===feature),people=(data?.members||[]).map((m:any)=>({id:m.email,label:`${m.name} · ${m.email} · ${roleLabel(m.role,en)}${m.active?'':'（已停用）'}`}));
  const previewMember=data?.members.find((member:any)=>member.email===previewEmail);
+ const targetMember=data?.members.find((m:any)=>m.email===selectedMemberEmail);
+ const computeMemberFeatureSet=(member:any)=>{
+  if(!member||!data?.features)return new Set<string>();
+  const memberGroups=new Set((data?.groups||[]).filter((g:any)=>g.emails?.includes(member.email)).map((g:any)=>g.id));
+  const enabled=new Set<string>();
+  for(const f of data.features){
+   if(!roleFeatureAllowed(member.role,f.id))continue;
+   if(member.role==='admin'||f.mode==='role'||f.emails?.includes(member.email)||f.group_ids?.some((gid:string)=>memberGroups.has(gid))){
+    enabled.add(f.id);
+   }
+  }
+  return enabled;
+ };
+ useEffect(()=>{
+  if(targetMember)setMemberFeatureSelection(computeMemberFeatureSet(targetMember));
+  else setMemberFeatureSelection(new Set());
+ },[data,selectedMemberEmail]);
  return <div className="space-y-5"><section className="panel p-5 space-y-4"><h2 className="font-semibold">{en?'Feature access settings':'功能存取設定'}</h2><p className="text-sm text-slate-600">角色權限是上限；指定會員或群組只能進一步限制，不能取得原角色沒有的管理權限。未設定的功能沿用角色預設。管理員永遠保留全部權限。</p><p className="text-xs text-slate-500">此處控制會員工作空間，不會把公開文章或已核准的訪客分享改為私密。設備、資料期間及檔案授權仍需分別設定。</p>
  {error&&<p role="alert" className="text-red-700">{error}</p>}{notice&&<p role="status" className="text-teal-800">{notice}</p>}
  <form className="space-y-4" onSubmit={e=>{e.preventDefault();if(mode==='selected'&&!emails.length&&!groups.length&&!window.confirm('未選擇任何會員或群組，將只允許管理員進入此功能。確認儲存？'))return;void save({action:'policySave',feature,mode,emails,group_ids:groups,revision:row?.revision});}}>
@@ -43,6 +62,53 @@ export default function FeatureAccessSettings({api,onSaved,isEnglish:en}:Props){
   {mode==='selected'&&<><p className="text-xs text-amber-800">會員本人在名單內，或屬於任一勾選群組即可通過此層限制；仍須符合角色與原有資料權限。空名單代表僅管理員可進入。</p><div className="grid gap-4 lg:grid-cols-2"><Selection label="會員" options={people} value={emails} onChange={setEmails} disabled={busy}/><Selection label="共用群組" options={(data?.groups||[]).map((g:any)=>({id:g.id,label:g.name+'（'+g.emails.length+' 位）'}))} value={groups} onChange={setGroups} disabled={busy}/></div></>}
   <Button disabled={busy||!data}>儲存功能存取設定</Button>
  </form></section>
+ <section className="panel p-5 space-y-4">
+  <div>
+   <h2 className="font-semibold">{en?'Member-based feature access':'依會員設定可用功能（以會員為主體）'}</h2>
+   <p className="text-xs text-slate-500 mt-1">{en?'Select a member to view and toggle which features they can use within their role ceiling.':'選擇單一會員，直接勾選該會員可使用哪些功能項目（仍受該會員角色權限上限規範）。'}</p>
+  </div>
+  <label className="block text-sm">
+   {en?'Member':'選擇會員'}
+   <select className="mt-1 block w-full rounded border bg-white p-2" disabled={busy||!data} value={selectedMemberEmail} onChange={e=>setSelectedMemberEmail(e.target.value)}>
+    <option value="">{en?'Choose a member…':'請選擇會員…'}</option>
+    {(data?.members||[]).map((m:any)=><option key={m.email} value={m.email}>{m.name} · {m.email} · {roleLabel(m.role,en)}{m.active?'':'（已停用）'}</option>)}
+   </select>
+  </label>
+  {targetMember&&<form className="space-y-3" onSubmit={async e=>{
+   e.preventDefault();
+   await save({action:'memberFeaturesSave',email:targetMember.email,features:[...memberFeatureSelection]});
+  }}>
+   {targetMember.role==='admin'?<p className="text-xs text-teal-800">{en?'Administrators always retain access to all features.':'系統管理員永遠保留全部功能權限，無需個別限制。'}</p>:(
+    <>
+     <div className="flex flex-wrap gap-2">
+      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>{
+       const all=new Set<string>();
+       for(const f of data?.features||[])if(roleFeatureAllowed(targetMember.role,f.id))all.add(f.id);
+       setMemberFeatureSelection(all);
+      }}>{en?'Select all allowed by role':'全選此角色可用功能'}</Button>
+      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setMemberFeatureSelection(new Set())}>{en?'Clear all':'全部取消'}</Button>
+     </div>
+     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      {(data?.features||[]).map((f:any)=>{
+       const allowedByRole=roleFeatureAllowed(targetMember.role,f.id);
+       const memberGroups=(data?.groups||[]).filter((g:any)=>g.emails?.includes(targetMember.email)&&f.group_ids?.includes(g.id)).map((g:any)=>g.name);
+       const checked=memberFeatureSelection.has(f.id);
+       return <label key={f.id} className={`flex items-start gap-2 rounded border p-2.5 text-sm ${allowedByRole?'bg-white':'bg-slate-50 text-slate-400'}`}>
+        <input type="checkbox" className="mt-0.5" disabled={busy||!allowedByRole} checked={checked} onChange={e=>setMemberFeatureSelection(prev=>{const next=new Set(prev);if(e.target.checked)next.add(f.id);else next.delete(f.id);return next;})}/>
+        <span className="min-w-0">
+         <span className="block font-medium">{f.label}</span>
+         {!allowedByRole&&<span className="block text-[11px]">{en?'Not available for this role':'此角色不開放'}</span>}
+         {allowedByRole&&f.mode==='role'&&<span className="block text-[11px] text-slate-500">{en?'Default by role':'目前依角色預設開放'}</span>}
+         {allowedByRole&&f.mode==='selected'&&memberGroups.length>0&&<span className="block text-[11px] text-teal-700">{en?`Via group: ${memberGroups.join(', ')}`:`透過群組開放：${memberGroups.join('、')}`}</span>}
+        </span>
+       </label>;
+      })}
+     </div>
+     <Button type="submit" disabled={busy}>{en?'Save member features':'儲存此會員功能設定'}</Button>
+    </>
+   )}
+  </form>}
+ </section>
  <section className="panel p-5 space-y-4"><h2 className="font-semibold">全站共用會員群組</h2><p className="text-xs text-slate-500">群組同時用於功能存取、資料模式及檔案授權。成員可使用其所屬群組授予的資料模式，仍須符合角色及設備使用條件。</p>
   <div className="flex flex-wrap gap-2">{data?.groups.map((g:any)=><Button key={g.id} variant="outline" disabled={busy} onClick={()=>{setEditingGroup(g);setGroupName(g.name);setGroupEmails(g.emails);}}>{g.name}（{g.emails.length}）</Button>)}<Button variant="outline" disabled={busy||!data} onClick={()=>{setEditingGroup(null);setGroupName('');setGroupEmails([]);}}>新增群組</Button></div>
   <form className="space-y-3" onSubmit={async e=>{e.preventDefault();if(editingGroup&&!window.confirm('更新共用群組將同步影響功能、資料模式及檔案授權，確認儲存？'))return;if(await save({action:'groupSave',id:editingGroup?.id,revision:editingGroup?.revision,name:groupName,emails:groupEmails})){setEditingGroup(null);setGroupName('');setGroupEmails([]);}}}>
