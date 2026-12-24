@@ -4,6 +4,7 @@ import {identity,writeGuard,AppError,fail} from '@/lib/server';
 import {getConnection} from '@/lib/store.mjs';
 import {CalibrationError,ensureCalibrationSchema,saveCalibrationSource,setCalibrationSourceEnabled,syncCalibrationSource,archiveCalibrationSource,mutateCalibrationRecords,setCalibrationOverwrite} from '@/lib/calibration.mjs';
 import {fetchCalibrationCsv,calibrationAuthentication} from '@/lib/calibration-google.mjs';
+import {getGoogleSyncNotifyEmails,listActiveAdmins,setGoogleSyncNotifyEmails} from '@/lib/google-sync-notify.mjs';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -29,7 +30,9 @@ export async function GET(req:Request){try{
     records,total,offset,hasMore:offset+records.length<Number(total),authentication:calibrationAuthentication(),
     versions:d.prepare('SELECT * FROM calibration_versions WHERE (?=\'\' OR source_id=?) ORDER BY id DESC LIMIT 200').all(source,source),
     logs:d.prepare('SELECT l.*,s.name AS source_name FROM calibration_sync_logs l JOIN calibration_sources s ON s.id=l.source_id WHERE (?=\'\' OR l.source_id=?) ORDER BY l.id DESC LIMIT 50').all(source,source),
-    devices:[...new Set(records.map((r:any)=>r.aslung_id))]
+    devices:[...new Set(records.map((r:any)=>r.aslung_id))],
+    notifyAdminEmails:getGoogleSyncNotifyEmails(d),
+    adminMembers:me.role==='admin'?listActiveAdmins(d):[]
   },{headers:{'Cache-Control':'no-store'}});
 }catch(e){return failure(e);}}
 async function handlePOST(req: Request){try{
@@ -37,6 +40,7 @@ async function handlePOST(req: Request){try{
   const p=await req.json();if(!p||typeof p!=='object'||Array.isArray(p))throw new AppError(400,'表單內容不正確。');
   const d=getConnection();ensureCalibrationSchema(d);
   if(p.action==='records')return Response.json(mutateCalibrationRecords(d,p,me.email),{headers:{'Cache-Control':'no-store'}});
+  if(p.action==='googleSyncNotifySettings'){if(me.role!=='admin')throw new AppError(403,'只有系統管理員可以設定通知名單。');return Response.json({ok:true,emails:setGoogleSyncNotifyEmails(d,p.emails)},{headers:{'Cache-Control':'no-store'}});}
   if(p.action==='save')return Response.json({ok:true,id:saveCalibrationSource(d,p,me.email)});
   if(p.action==='archive')return Response.json(archiveCalibrationSource(d,p.id,me.email));
   if(typeof p.id!=='string'||!d.prepare('SELECT id FROM calibration_sources WHERE id=? AND archived=0').get(p.id))throw new AppError(404,'來源不存在。');

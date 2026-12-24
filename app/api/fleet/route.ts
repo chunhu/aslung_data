@@ -5,6 +5,7 @@ import {quickUpdateDevice} from "@/lib/fleet-quick-edit.mjs";
 import {ensureFleetSchema,updateFleetDevices,previewFleetImport,applyFleetImport,FleetError} from "@/lib/fleet-store.mjs";
 
 import {ensureFleetSyncSchema,fetchFleetCsv,fleetSyncState,saveFleetSchedule,updateFleetSchedule} from "@/lib/fleet-sync.mjs";
+import {getGoogleSyncNotifyEmails,listActiveAdmins,setGoogleSyncNotifyEmails} from "@/lib/google-sync-notify.mjs";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
 function failure(e: unknown) {
@@ -14,7 +15,7 @@ function failure(e: unknown) {
 export async function GET(req:Request) {
   try {
     const me=await identity(req);if(me.role!=="admin")throw new AppError(403,"只有管理員可以檢視設備歷程。");
-    if(new URL(req.url).searchParams.get("sync")==="1")return Response.json(fleetSyncState(getConnection()),{headers:{"Cache-Control":"no-store"}});
+    if(new URL(req.url).searchParams.get("sync")==="1"){const d=getConnection();return Response.json({...fleetSyncState(d),notifyAdminEmails:getGoogleSyncNotifyEmails(d),adminMembers:listActiveAdmins(d)},{headers:{"Cache-Control":"no-store"}});}
     const id=new URL(req.url).searchParams.get("id");
     if(!id||id.length>80)throw new AppError(400,"請提供設備編號。");
     const d=getConnection();ensureFleetSchema(d);
@@ -36,6 +37,7 @@ async function handlePOST(req: Request) {
       return Response.json({text:await fetchFleetCsv(p.url)},{headers:{"Cache-Control":"no-store"}});
     }
     if(p.action==="scheduleSettings")return Response.json(updateFleetSchedule(d,p,me.email));
+    if(p.action==="googleSyncNotifySettings")return Response.json({ok:true,emails:setGoogleSyncNotifyEmails(d,p.emails)});
     if(p.action==="previewImport")return Response.json(previewFleetImport(d,p),{headers:{"Cache-Control":"no-store"}});
     if(p.action==="applyImport"){
       if(p.schedule)ensureFleetSyncSchema(d);

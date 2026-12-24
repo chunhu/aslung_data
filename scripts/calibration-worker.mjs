@@ -6,6 +6,7 @@ import {advanceHistoricalBatch} from '../lib/historical-batches.mjs';
 import {runArchiveAutomation} from '../lib/archive-automation.mjs';
 import {syncCalibrationSource,ensureCalibrationSchema} from '../lib/calibration.mjs';
 import {fetchCalibrationCsv} from '../lib/calibration-google.mjs';
+import {notifyGoogleSyncError} from '../lib/google-sync-notify.mjs';
 import {uploadNextProcessingResult} from '../lib/processing-storage.mjs';
 import {storageConfiguration} from '../lib/s3-storage.mjs';
 import {runNextCleanup} from '../lib/processing-cleanup.mjs';
@@ -43,8 +44,12 @@ try{
     syncSources:async limit=>{
       // Bound each round and serve the oldest due source first.
       ensureCalibrationSchema(d);
-      const sources=d.prepare('SELECT id FROM calibration_sources WHERE enabled=1 AND next_check<=? AND lease_until<=? ORDER BY next_check,id LIMIT ?').all(new Date().toISOString(),Date.now(),limit);
-      for(const source of sources){if(shutdown.signal.aborted)break;await syncCalibrationSource(d,source.id,'processing-worker',fetchCalibrationCsv);}
+      const sources=d.prepare('SELECT id,name,url FROM calibration_sources WHERE enabled=1 AND next_check<=? AND lease_until<=? ORDER BY next_check,id LIMIT ?').all(new Date().toISOString(),Date.now(),limit);
+      for(const source of sources){
+        if(shutdown.signal.aborted)break;
+        const result=await syncCalibrationSource(d,source.id,'processing-worker',fetchCalibrationCsv);
+        if(result?.status==='FAILED')await notifyGoogleSyncError(d,{kind:'calibration',sourceName:source.name||source.id,sourceUrl:source.url||'',errorMessage:result.message||'同步失敗',actor:'processing-worker'});
+      }
     },
     schedule:async()=>{
       if(!pool)return;

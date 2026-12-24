@@ -13,7 +13,7 @@ import {toast} from 'sonner';
 
 type Source={allow_manual_overwrite?:number;manual_edit?:number;id:string;name:string;url:string;description:string;enabled:number;current_version:number|null;last_status:string;last_error:string;last_success:string;next_check:string};
 type RecordRow=CalibrationRecordRow;
-type Data={sources:Source[];records:RecordRow[];devices:string[];total:number;hasMore:boolean;authentication:string;versions:{id:number;source_id:string;name:string;record_count:number;created_at:string}[];logs:{id:number;source_name:string;status:string;message:string;created_at:string}[]};
+type Data={sources:Source[];records:RecordRow[];devices:string[];total:number;hasMore:boolean;authentication:string;notifyAdminEmails?:string[];adminMembers?:{email:string;name:string;nickname:string}[];versions:{id:number;source_id:string;name:string;record_count:number;created_at:string}[];logs:{id:number;source_name:string;status:string;message:string;created_at:string}[]};
 type Props={api:(path:string,options?:RequestInit)=>Promise<any>;formatTime:(s:string)=>string;isEnglish:boolean;isAdmin?:boolean};
 const statusLabel:Record<string,string>={UPDATED:'已更新',UNCHANGED:'內容無變更',FAILED:'同步失敗',SKIPPED:'已略過',MANUAL:'手動修改（同步暫停）'};
 export default function CalibrationView({api,formatTime,isEnglish:en,isAdmin=false}:Props){
@@ -23,10 +23,11 @@ export default function CalibrationView({api,formatTime,isEnglish:en,isAdmin=fal
   const generation=useRef(0);
   const syncingRef=useRef(new Set<string>()),[syncing,setSyncing]=useState(new Set<string>());
   const [historyRefresh,setHistoryRefresh]=useState(0),[removeSource,setRemoveSource]=useState<Source|null>(null);
+  const [notifyAdmins,setNotifyAdmins]=useState<Set<string>>(new Set());
   const [lookup,setLookup]=useState(''),[lookupRecordId,setLookupRecordId]=useState('');
   const load=useCallback(async()=>{
     const id=++generation.current;setLoading(true);setError('');
-    try{const result=await api('/api/calibration?'+new URLSearchParams({q:lookup,record_id:lookupRecordId,source,version,offset:String(offset)}));if(id===generation.current)setData(result);}
+    try{const result=await api('/api/calibration?'+new URLSearchParams({q:lookup,record_id:lookupRecordId,source,version,offset:String(offset)}));if(id===generation.current){setData(result);if(result?.notifyAdminEmails)setNotifyAdmins(new Set(result.notifyAdminEmails));}}
     catch(e){if(id===generation.current)setError((e as Error).message);}
     finally{if(id===generation.current)setLoading(false);}
   },[api,lookup,lookupRecordId,source,version,offset]);
@@ -86,6 +87,22 @@ export default function CalibrationView({api,formatTime,isEnglish:en,isAdmin=fal
       })}</div>}
       <p className="mt-3 text-xs leading-6 text-slate-400">{en?'Sync now only checks the selected source tab. Full reports and downloads are available in the import history below.':'「立即同步」僅檢查所點來源的分頁。完整錯誤報告與下載統一放在下方「匯入紀錄」，點擊詳細資料即可查看。'}</p>
     </section>
+    {isAdmin&&data?.adminMembers&&data.adminMembers.length>0&&<section className="panel p-5 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-semibold text-sm">{en?'Notify administrators on Google Sheet sync errors':'Google 表單自動同步異常通知管理員'}</h2>
+          <p className="text-xs text-slate-500">{en?'Selected administrators receive an email whenever scheduled Google Sheet calibration or fleet sync fails.':'當定期／自動從 Google 表單（試算表）同步匯入資料發生錯誤時，將寄信通知以下勾選的管理員。'}</p>
+        </div>
+        <Button size="sm" variant="outline" disabled={busy} onClick={()=>void post({action:'googleSyncNotifySettings',emails:[...notifyAdmins]})}>{en?'Save notification list':'儲存通知名單'}</Button>
+      </div>
+      <div className="flex flex-wrap gap-3">
+        {data.adminMembers.map(m=><label key={m.email} className="flex items-center gap-2 rounded border bg-white px-3 py-1.5 text-sm">
+          <input type="checkbox" checked={notifyAdmins.has(m.email)} onChange={e=>setNotifyAdmins(prev=>{const next=new Set(prev);if(e.target.checked)next.add(m.email);else next.delete(m.email);return next;})}/>
+          <span>{m.nickname||m.name||m.email}</span>
+          <span className="text-xs text-slate-400">({m.email})</span>
+        </label>)}
+      </div>
+    </section>}
     <CalibrationHistory api={api} formatTime={formatTime} isEnglish={en} source={source} refreshKey={historyRefresh} onEditSource={id=>{const s=data?.sources.find(item=>item.id===id);if(s)open(s);}}/>
     <section className="panel p-5"><h2 className="mb-4 font-semibold">{en?'Device calibration lookup':'設備校正參數查詢'}</h2><form className="mb-4 grid items-end gap-3 md:grid-cols-5" onSubmit={e=>{e.preventDefault();const next=device.trim(),nextRec=recordId.trim();if(!next&&!nextRec)return;setData(old=>old?{...old,records:[],total:0,hasMore:false}:old);setLookup(next);setLookupRecordId(nextRec);setOffset(0);if(next===lookup&&nextRec===lookupRecordId&&offset===0)void load();}}><div><Label htmlFor="cal-device">{en?'Keyword':'查詢關鍵字'}</Label><Input id="cal-device" aria-label={en?'Calibration keyword':'校正參數關鍵字'} value={device} maxLength={160} placeholder={en?'Device ID, channel or source':'設備 ID、通道或來源名稱'} onChange={e=>{setDevice(e.target.value);if(!e.target.value.trim()){setLookup('');setOffset(0);}}}/></div><div><Label htmlFor="cal-record-id">{en?'Record ID':'係數記錄 ID'}</Label><Input id="cal-record-id" aria-label={en?'Calibration record ID':'係數記錄 ID'} value={recordId} maxLength={24} placeholder={en?'e.g. 1234 (*_calibration_record)':'例如 1234（CSV 欄位）'} onChange={e=>{const v=e.target.value.replace(/[^\d]/g,'');setRecordId(v);if(!v){setLookupRecordId('');setOffset(0);}}}/></div><div><Label htmlFor="cal-source">{en?'Source':'來源'}</Label><select id="cal-source" className="h-10 w-full rounded-md border bg-white px-3 text-sm" value={source} onChange={e=>{setSource(e.target.value);setVersion('');setOffset(0);}}><option value="">{en?'All sources':'所有來源'}</option>{data?.sources.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></div><div><Label htmlFor="cal-version">{en?'Version':'版本'}</Label><select id="cal-version" className="h-10 w-full rounded-md border bg-white px-3 text-sm" value={version} onChange={e=>{setVersion(e.target.value);setOffset(0);}}><option value="">{en?'Current source versions':'各來源目前版本'}</option>{data?.versions.map(v=><option key={v.id} value={v.id}>#{v.id} · {v.name} · {formatTime(v.created_at)}</option>)}</select></div><div className="flex gap-2"><Button type="submit" disabled={loading||(!device.trim()&&!recordId.trim())}>{en?'Search':'查詢'}</Button><Button type="button" variant="outline" disabled={loading} onClick={()=>{setDevice('');setRecordId('');setLookup('');setLookupRecordId('');setSource('');setVersion('');setOffset(0);}}>{en?'Clear':'清除'}</Button></div></form>{(!lookup&&!lookupRecordId)?<p className="py-6 text-sm text-slate-500">{en?'Enter a keyword or Record ID and select Search to display calibration parameters. No records are listed automatically.':'請輸入關鍵字或係數記錄 ID（*_calibration_record）並按「查詢」，才會顯示校正參數；不會自動列出全部資料。'}</p>:<><p className="mb-3 text-xs text-slate-500">{en?'Displayed end times are inclusive. A blank End_date applies until immediately before the next start time for the same device and channel, with no gap. Same-day handovers prioritize the new rule and retain the original dates. Exactly at the breakpoint uses segment 2.':'結束時間包含顯示時刻。未填 End_date 時，適用至同設備同通道下一筆開始時間的前一刻，新舊參數連續銜接。同日交接時新參數優先；保留原表日期與調整原因。原始值等於分段點時採第二段；第二段未填則全程採第一段。'} · {data?.total||0} {en?'records':'筆'}</p>
     <CalibrationRecordTable records={data?.records||[]} api={api} formatTime={formatTime} isEnglish={en} disabled={busy||loading} onChange={()=>{setVersion('');setHistoryRefresh(n=>n+1);void load();}}/>{!data?.records.length&&<p className="py-8 text-center text-sm text-slate-400">{loading?'載入中…':en?'No matching calibration records.':'尚無符合條件的校正參數。'}</p>}<div className="mt-4 flex items-center justify-between text-xs text-slate-500"><span>{data?.records.length?offset+1:0}–{offset+(data?.records.length||0)} / {data?.total||0}</span><div className="flex gap-2"><Button size="sm" variant="outline" disabled={!offset||loading} onClick={()=>setOffset(Math.max(0,offset-200))}>{en?'Previous':'上一頁'}</Button><Button size="sm" variant="outline" disabled={!data?.hasMore||loading} onClick={()=>setOffset(offset+200)}>{en?'Next':'下一頁'}</Button></div></div></>}</section>

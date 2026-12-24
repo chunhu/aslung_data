@@ -115,6 +115,36 @@ export function registrationMailer() {
           `Review here: ${reviewUrl}`,
         ].join('\n'),
       });
+    },
+    async notifyAdminsGoogleSyncError(info:{kind:'calibration'|'fleet';sourceName:string;sourceUrl?:string;errorMessage:string;actor?:string}) {
+      const raw=String(settings?.google_sync_notify_emails||'').trim();
+      if(!raw)return;
+      let emails:string[]=[];
+      try{const parsed=JSON.parse(raw);if(Array.isArray(parsed))emails=parsed.map(v=>String(v||"").trim()).filter(Boolean);}
+      catch{emails=raw.split(/[,\s;]+/).map(v=>v.trim()).filter(Boolean);}
+      if(!emails.length)return;
+      const targetUrl=new URL(info.kind==='calibration'?'/#calibration':'/#devices',origin).href;
+      const kindZh=info.kind==='calibration'?'校正表單自動同步':'設備名單 Google 試算表同步';
+      const kindEn=info.kind==='calibration'?'Calibration Google Sheet sync':'Fleet Google Sheet sync';
+      await transport.sendMail({
+        from:settings.smtp_from,
+        to:emails,
+        subject:`ASLUNG — ${kindZh}失敗通知 / ${kindEn} failed (${info.sourceName})`,
+        text:[
+          `${kindZh}發生錯誤，請管理員登入檢查設定或試算表內容：`,
+          `來源名稱：${info.sourceName}`,
+          ...(info.sourceUrl?[`試算表網址：${info.sourceUrl}`]:[]),
+          ...(info.actor?[`執行身分：${info.actor}`]:[]),
+          `錯誤訊息：\n${info.errorMessage}`,
+          '',
+          `前往管理頁面：${targetUrl}`,
+          '',
+          `${kindEn} failed:`,
+          `Source: ${info.sourceName}`,
+          `Error:\n${info.errorMessage}`,
+          `Manage here: ${targetUrl}`,
+        ].join('\n'),
+      });
     }
   };
 }
