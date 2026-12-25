@@ -128,6 +128,7 @@ test('bulk update modifies start and end dates atomically and rejects stale rows
   const rows=d.prepare('SELECT start,end FROM grants ORDER BY id').all();
   assert.equal(rows[0].start,'2026-02-01T00:00:00.000Z');
   assert.equal(rows[1].end,'2026-03-01T00:00:00.000Z');
+  d.prepare("INSERT INTO devices VALUES('D3')").run();
   const up=grants.createBulkGrants(d,actor,{...input,targets:['D1','D3'],start:'2026-04-01T00:00:00.000Z',end:null,updateExisting:true});
   assert.deepEqual(up,{created:1,updated:1,skipped:0});
  }finally{d.close();}
