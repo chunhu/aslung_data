@@ -534,7 +534,7 @@ async function handlePOST(r: Request){try{
  }
  else if(p.action==="updateBulk"){
   requireAdmin();const {updateBulkGrants,DataGrantError}=await import("@/lib/data-grants.mjs");
-  try{return Response.json({ok:true,...updateBulkGrants(getConnection(),me,{grants:p.grants,start:p.start,end:p.end??null})},{headers:{"Cache-Control":"no-store"}});}
+  try{return Response.json({ok:true,...updateBulkGrants(getConnection(),me,{grants:p.grants,start:String(p.start||""),end:p.end==null?null:String(p.end)})},{headers:{"Cache-Control":"no-store"}});}
   catch(e){if(e instanceof DataGrantError)throw new AppError(e.status,e.message);throw e;}
  }
  else if(p.action==="revoke"){requireAdmin();await db().prepare("DELETE FROM grants WHERE id=?").bind(required(p.id)).run();}
