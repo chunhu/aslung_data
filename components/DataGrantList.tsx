@@ -3,7 +3,7 @@ import {useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Table,TableHeader,TableRow,TableHead,TableBody,TableCell} from '@/components/ui/table';
-type Props={grants:any[];members:any[];busy:boolean;canAdd:boolean;formatTime:(value:string)=>string;onAdd:()=>void;onEdit:(grant:any)=>void;onBulkEdit?:(grants:any[])=>void;onRevoke:(grants:any[])=>void};
+type Props={grants:any[];members:any[];devices?:any[];locations?:any[];busy:boolean;canAdd:boolean;formatTime:(value:string)=>string;onAdd:()=>void;onEdit:(grant:any)=>void;onBulkEdit?:(grants:any[])=>void;onRevoke:(grants:any[])=>void};
 function normalizeSearch(text:string){return text.toLowerCase().replace(/臺/g,'台').replace(/\s+/g,' ').trim();}
 function splitTerms(input:string){return normalizeSearch(input.replace(/[,，、;；]+/g,' ')).split(' ').filter(Boolean);}
 function matchesGrantSearch(values:unknown[],searchInput:string,excludeInput:string){
@@ -24,7 +24,7 @@ function matchesGrantSearch(values:unknown[],searchInput:string,excludeInput:str
   if(excludeTerms.some(termMatches))return false;
   return true;
 }
-export default function DataGrantList({grants,members,busy,canAdd,formatTime,onAdd,onEdit,onBulkEdit,onRevoke}:Props){
+export default function DataGrantList({grants,members,devices=[],locations=[],busy,canAdd,formatTime,onAdd,onEdit,onBulkEdit,onRevoke}:Props){
   const [selected,setSelected]=useState<Set<number>>(new Set()),[member,setMember]=useState(''),[kind,setKind]=useState(''),[search,setSearch]=useState(''),[exclude,setExclude]=useState('');
   const memberSummaries=Array.from(
     grants.reduce((map,row)=>{
@@ -61,7 +61,21 @@ export default function DataGrantList({grants,members,busy,canAdd,formatTime,onA
       <p className="text-xs text-slate-500">全選僅包含目前篩選結果，變更篩選條件會清除選取。撤銷地點授權會取消其設備的繼承存取；其他仍有效的授權會保留。</p>
     </div>
     <Table><TableHeader><TableRow><TableHead className="w-10"><input type="checkbox" aria-label={`全選篩選結果 ${shown.length} 筆授權`} disabled={busy||!shown.length} checked={!!shown.length&&chosen.length===shown.length} ref={node=>{if(node)node.indeterminate=chosen.length>0&&chosen.length<shown.length;}} onChange={event=>setSelected(event.target.checked?new Set(shown.map(row=>row.id)):new Set())}/></TableHead><TableHead>序號</TableHead><TableHead>授權類型與標的</TableHead><TableHead>會員</TableHead><TableHead>可存取資料期間（UTC+8）</TableHead><TableHead>操作</TableHead></TableRow></TableHeader>
-      <TableBody>{!shown.length?<TableRow><TableCell colSpan={6} className="text-center py-8">沒有符合條件的授權紀錄</TableCell></TableRow>:shown.map((row,index)=><TableRow key={row.id}><TableCell><input type="checkbox" aria-label={`選取授權 ${row.id} ${row.lab_id||row.device_id} ${row.email}`} disabled={busy} checked={selected.has(row.id)} onChange={event=>toggle(row.id,event.target.checked)}/></TableCell><TableCell>{index+1}</TableCell><TableCell><span className="font-semibold">{row.grant_type==='lab'?'地點授權':'設備授權'} · {row.lab_id||row.device_id}</span><p className="cell-note">{[row.city_name,row.town_name,row.location_name].filter(Boolean).join(' ')}</p>{row.grant_type==='lab'&&<p className="text-xs text-blue-700">設備動態繼承地點授權</p>}</TableCell><TableCell>{members.find(m=>m.email===row.email)?.name||row.email}<p className="cell-note">{members.find(m=>m.email===row.email)?.nickname||row.email}</p></TableCell><TableCell>{row.grant_type==='lab'?<><span>動態繼承設備在站期間</span><p className="cell-note">{formatTime(row.start)} ～ {row.end?formatTime(row.end):'無限制'}</p></>:<>{formatTime(row.start)}<br/>{row.end?formatTime(row.end):'無限制'}</>}</TableCell><TableCell><div className="flex gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>onEdit(row)}>編輯</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>onRevoke([row])}>撤銷授權</Button></div></TableCell></TableRow>)}</TableBody>
+      <TableBody>{!shown.length?<TableRow><TableCell colSpan={6} className="text-center py-8">沒有符合條件的授權紀錄</TableCell></TableRow>:shown.map((row,index)=><TableRow key={row.id}><TableCell><input type="checkbox" aria-label={`選取授權 ${row.id} ${row.lab_id||row.device_id} ${row.email}`} disabled={busy} checked={selected.has(row.id)} onChange={event=>toggle(row.id,event.target.checked)}/></TableCell><TableCell>{index+1}</TableCell><TableCell><span className="font-semibold">{row.grant_type==='lab'?'地點授權':'設備授權'} · {row.lab_id||row.device_id}</span><p className="cell-note">{[row.city_name,row.town_name,row.location_name].filter(Boolean).join(' ')}</p>{row.grant_type==='lab'&&(()=>{
+  const labKey=String(row.lab_id||'').trim().toLowerCase();
+  const activeDevs=devices.filter((d:any)=>String(d.location||'').trim().toLowerCase()===labKey);
+  const locHist=locations.filter((l:any)=>String(l.lab_id||'').trim().toLowerCase()===labKey);
+  const allIds=[...new Set([...activeDevs.map((d:any)=>d.id),...locHist.map((l:any)=>l.aslung_id)])];
+  return <details className="mt-1 text-xs text-blue-700">
+    <summary className="cursor-pointer hover:underline">設備動態繼承地點授權（涵蓋 {allIds.length} 台設備）</summary>
+    <div className="mt-1 space-y-1 rounded border bg-slate-50 p-2 text-[11px] text-slate-700">
+      {!allIds.length?<p className="text-slate-400">目前此地點尚無設備或進駐紀錄。</p>:<>
+        {activeDevs.length>0&&<p><strong>目前在站：</strong>{activeDevs.map((d:any)=>d.id).join('、')}</p>}
+        {locHist.map((l:any)=><p key={l.id} className="font-mono">{l.aslung_id} · {l.active?'使用中':'已移出'} · {formatTime(l.start_time)} ～ {l.end_time?formatTime(l.end_time):'現在'}</p>)}
+      </>}
+    </div>
+  </details>;
+})()}</TableCell><TableCell>{members.find(m=>m.email===row.email)?.name||row.email}<p className="cell-note">{members.find(m=>m.email===row.email)?.nickname||row.email}</p></TableCell><TableCell>{row.grant_type==='lab'?<><span>動態繼承設備在站期間</span><p className="cell-note">{formatTime(row.start)} ～ {row.end?formatTime(row.end):'無限制'}</p></>:<>{formatTime(row.start)}<br/>{row.end?formatTime(row.end):'無限制'}</>}</TableCell><TableCell><div className="flex gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>onEdit(row)}>編輯</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>onRevoke([row])}>撤銷授權</Button></div></TableCell></TableRow>)}</TableBody>
     </Table>
   </section>;
 }

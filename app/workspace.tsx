@@ -1028,7 +1028,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
   {section==="permissions"&&admin&&<div className="space-y-6">
     <AdminNotifySelector title={isEn?"Notify administrators on data grant requests":"會員資料授權申請通知管理員"} description={isEn?"Selected administrators receive an email when a member submits a location or device grant request.":"當會員在資料查詢頁面申請地點或設備資料授權時，將寄信通知以下勾選的管理員進行審核。"} admins={members.filter(m=>m.role==="admin"&&m.active).map(m=>({email:m.email,name:m.name,nickname:m.nickname}))} selected={(()=>{try{const v=JSON.parse(String((alertSettings as any)?.grant_request_notify_emails||"[]"));return Array.isArray(v)?v:[];}catch{return [];}})()} busy={busy} onSave={emails=>mutate({action:"grantNotifySettings",emails})}/>
     <section className="panel"><div className="list-heading"><div><h2 className="flex items-center gap-2">會員資料授權申請審核 <span className="count">{grantRequests.length}</span>{grantRequests.filter(r=>r.status==="PENDING").length>0&&<span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-amber-100 text-amber-800 border border-amber-300">{grantRequests.filter(r=>r.status==="PENDING").length} 筆待審核</span>}</h2><p className="text-xs text-slate-500 mt-1">會員在資料查詢時提出之地點 (Lab ID) 或設備 (ASLUNG ID) 權限申請；核准後系統將自動開通授權。</p></div></div>{!grantRequests.length?<Blank title="尚無任何申請紀錄" description="當一般會員在資料查詢頁面申請地點或設備資料授權時，將會顯示於此處供管理員審核。" icon={KeyRound}/>:<Table><TableHeader><TableRow><TableHead className="w-12 text-center font-semibold">序號</TableHead><TableHead>申請時間</TableHead><TableHead>申請會員</TableHead><TableHead>申請項目 (類型 / 代碼)</TableHead><TableHead>事由 / 說明</TableHead><TableHead>狀態</TableHead><TableHead>審核紀錄</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{grantRequests.map((req,idx)=><TableRow key={req.id}><TableCell className="text-center font-mono text-xs text-slate-500">{idx+1}</TableCell><TableCell className="mono text-xs">{localTime(req.created_at)}</TableCell><TableCell><span className="font-semibold text-slate-800">{req.member_name||req.email}</span><p className="cell-note">{req.member_nickname||(req.email.endsWith("@local.aslung")?"":req.email)}</p></TableCell><TableCell>{req.request_type==="lab"?<div className="flex items-center gap-1.5 flex-wrap"><span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-800 border border-blue-200">📍 地點授權</span><span className="mono font-bold text-blue-900">{req.lab_id}</span><span className="text-xs text-slate-500">{[req.city_name,req.town_name,req.location_name].filter(Boolean).join(" ")}</span></div>:<div className="flex items-center gap-1.5"><span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">📟 設備授權</span><span className="mono font-bold text-teal-700">{req.aslung_id}</span></div>}</TableCell><TableCell className="max-w-xs text-sm text-slate-600 truncate" title={req.reason||""}>{req.reason||<span className="text-slate-400">—</span>}</TableCell><TableCell><span className={`status ${req.status==="APPROVED"?"ok":"pending"}`} style={req.status==="PENDING"?{background:"#fef3c7",color:"#92400e",borderColor:"#fde68a"}:req.status==="REJECTED"?{background:"#fee2e2",color:"#991b1b",borderColor:"#fecaca"}:undefined}>{req.status==="APPROVED"?"已核准":req.status==="REJECTED"?"已拒絕":"待審核"}</span></TableCell><TableCell className="text-xs text-slate-500">{req.reviewed_by?<div><span>審核人：{req.reviewed_by}</span>{req.reviewed_at&&<div className="text-[10px] text-slate-400">{localTime(req.reviewed_at)}</div>}</div>:<span className="text-slate-400">—</span>}</TableCell><TableCell><div className="flex gap-1.5 items-center">{req.status==="PENDING"?<><Button size="sm" className="bg-teal-700 hover:bg-teal-800 h-8" onClick={()=>{setReviewRequest(req);setModal("reviewGrant");}}>核准</Button><Button size="sm" variant="outline" className="text-red-600 hover:bg-red-50 hover:text-red-700 h-8" onClick={()=>setConfirmation({action:"reviewGrantRequest",id:req.id,decision:"REJECTED",title:"拒絕此授權申請？",description:`確定要拒絕 ${req.member_name||req.email} 對 ${req.request_type==="lab"?`地點 ${req.lab_id}`:`設備 ${req.aslung_id}`} 的資料授權申請？`})}>拒絕</Button></>:<Button size="sm" variant="ghost" className="text-slate-400 hover:text-red-600 h-8" title="刪除紀錄" onClick={()=>setConfirmation({action:"grantRequestDelete",id:req.id,title:"刪除申請紀錄？",description:"確認後將移除此筆申請紀錄。"})}><Trash2 size={14}/></Button>}</div></TableCell></TableRow>)}</TableBody></Table>}</section>
-    <DataGrantList grants={grants} members={members} busy={busy} canAdd={!!(devices.length||labs.length)&&members.some(m=>m.role==="member"&&m.active)} formatTime={localTime} onAdd={()=>{setGrantType("lab");setGrantLab("");setGrantDevice("");setGrantEmail("");setGrantId(null);setModal("grant");}} onEdit={g=>{setGrantType(g.grant_type==="lab"?"lab":"device");setGrantLab(g.lab_id||"");setGrantDevice(g.device_id||"");setGrantEmail(g.email);setGrantId(g.id);setModal("grant");}} onBulkEdit={rows=>{const first=rows[0];setBulkEditStart(first?.start?formatInTimeZone(new Date(first.start),tz,"yyyy-MM-dd'T'HH:mm"):"");setBulkEditEnd(first?.end?formatInTimeZone(new Date(first.end),tz,"yyyy-MM-dd'T'HH:mm"):"");setBulkEditGrants(rows.map(row=>Object.fromEntries(["id","grant_type","device_id","lab_id","email","start","end"].map(key=>[key,(row as any)[key]??null]))));}} onRevoke={rows=>setConfirmation({action:"revokeBulk",grants:rows.map(row=>Object.fromEntries(["id","grant_type","device_id","lab_id","email","start","end"].map(key=>[key,(row as any)[key]??null]))),title:`撤銷所選 ${rows.length} 筆授權？`,description:"確認後將撤銷以下授權紀錄。地點授權涵蓋的設備會失去該來源的存取權；其他仍有效的授權保留。此操作無法直接復原，須重新指派授權。"})}/>
+    <DataGrantList grants={grants} members={members} devices={devices} locations={locations} busy={busy} canAdd={!!(devices.length||labs.length)&&members.some(m=>m.role==="member"&&m.active)} formatTime={localTime} onAdd={()=>{setGrantType("lab");setGrantLab("");setGrantDevice("");setGrantEmail("");setGrantId(null);setModal("grant");}} onEdit={g=>{setGrantType(g.grant_type==="lab"?"lab":"device");setGrantLab(g.lab_id||"");setGrantDevice(g.device_id||"");setGrantEmail(g.email);setGrantId(g.id);setModal("grant");}} onBulkEdit={rows=>{const first=rows[0];setBulkEditStart(first?.start?formatInTimeZone(new Date(first.start),tz,"yyyy-MM-dd'T'HH:mm"):"");setBulkEditEnd(first?.end?formatInTimeZone(new Date(first.end),tz,"yyyy-MM-dd'T'HH:mm"):"");setBulkEditGrants(rows.map(row=>Object.fromEntries(["id","grant_type","device_id","lab_id","email","start","end"].map(key=>[key,(row as any)[key]??null]))));}} onRevoke={rows=>setConfirmation({action:"revokeBulk",grants:rows.map(row=>Object.fromEntries(["id","grant_type","device_id","lab_id","email","start","end"].map(key=>[key,(row as any)[key]??null]))),title:`撤銷所選 ${rows.length} 筆授權？`,description:"確認後將撤銷以下授權紀錄。地點授權涵蓋的設備會失去該來源的存取權；其他仍有效的授權保留。此操作無法直接復原，須重新指派授權。"})}/>
 
   </div>}
  {section==="connection"&&<div className="space-y-6">
@@ -1880,16 +1880,55 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                   label: `${l.id}${locName ? " · " + locName : ""} (${devCount} 台設備)`
                 };
               }),"選擇要授權的地點 (Lab ID)") : <GrantTargetSelect key="grant-labs" kind="lab" options={labs.map(l => {
-                const devCount = devices.filter(d => d.location === l.id).length;
+                const activeDevs = devices.filter(d => d.location === l.id);
+                const locHist = locations.filter(loc => loc.lab_id === l.id);
+                const histIds = [...new Set(locHist.map(loc => loc.aslung_id))].filter(id => !activeDevs.some(d => d.id === id));
                 const locName = [l.city_name, l.town_name, l.location_name].filter(Boolean).join(" ");
+                const devSummary = [
+                  activeDevs.length ? `目前：${activeDevs.map(d => d.id).join("、")}` : "",
+                  histIds.length ? `曾駐：${histIds.join("、")}` : "",
+                ].filter(Boolean).join(" ｜ ");
                 return {
                   value: l.id,
-                  label: `${l.id}${locName ? " · " + locName : ""} (${devCount} 台設備)`,
+                  label: `${l.id}${locName ? " · " + locName : ""} (${activeDevs.length} 台在站)`,
+                  details: devSummary || "目前無在站設備",
                   city: l.city_name || "",
                   town: l.town_name || "",
-                  searchText: [l.id, l.city_name, l.town_name, l.location_name, l.description].filter(Boolean).join(" ")
+                  searchText: [l.id, l.city_name, l.town_name, l.location_name, l.description, ...activeDevs.map(d => d.id), ...histIds].filter(Boolean).join(" ")
                 };
               })} value={grantLabs} onChange={setGrantLabs} disabled={busy}/>}
+            {(() => {
+              const targetLabIds = grantId ? (grantLab ? [grantLab] : []) : grantLabs;
+              if (!targetLabIds.length) return null;
+              return (
+                <div className="mt-2 max-h-48 overflow-y-auto rounded-md border border-slate-200 bg-slate-50 p-3 text-xs space-y-2">
+                  <div className="font-semibold text-slate-700">已選地點包含之設備與進駐清單（共 {targetLabIds.length} 個地點）</div>
+                  {targetLabIds.map(lid => {
+                    const labInfo = labs.find(l => l.id === lid);
+                    const activeDevs = devices.filter(d => d.location === lid);
+                    const locHist = locations.filter(loc => loc.lab_id === lid);
+                    const locTitle = [labInfo?.city_name, labInfo?.town_name, labInfo?.location_name].filter(Boolean).join(" ");
+                    return (
+                      <div key={lid} className="rounded border bg-white p-2 space-y-1">
+                        <div className="font-semibold text-teal-800">{lid}{locTitle ? ` · ${locTitle}` : ""}（目前 {activeDevs.length} 台，進駐紀錄 {locHist.length} 筆）</div>
+                        {activeDevs.length > 0 && <div className="text-slate-700">目前在站：{activeDevs.map(d => d.id).join("、")}</div>}
+                        {locHist.length > 0 ? (
+                          <div className="space-y-0.5 text-[11px] text-slate-600">
+                            {locHist.map(loc => (
+                              <div key={loc.id} className="font-mono">
+                                {loc.aslung_id} · {loc.active ? "使用中" : "已移出"} · {localTime(loc.start_time)} ～ {loc.end_time ? localTime(loc.end_time) : "現在"}
+                              </div>
+                            ))}
+                          </div>
+                        ) : activeDevs.length === 0 ? (
+                          <div className="text-slate-400">尚無設備或進駐紀錄</div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
         ) : (
           <div>
