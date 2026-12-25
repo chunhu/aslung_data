@@ -118,6 +118,18 @@ test('bulk revocation endpoint enforces administrator, origin, stale review and 
   assert.equal(d.prepare('SELECT COUNT(*) n FROM grants').get().n,1);
  }finally{d.close();}
 });
+test('bulk update modifies start and end dates atomically and rejects stale rows',()=>{
+ const d=fixture();grants.createBulkGrants(d,actor,input);
+ const selected=d.prepare('SELECT * FROM grants ORDER BY id').all().map(snapshot);
+ try{
+  assert.throws(()=>grants.updateBulkGrants(d,actor,{grants:[{...selected[0],email:'other@test'}],start:'2026-02-01T00:00:00.000Z',end:null}),e=>e.status===409);
+  const res=grants.updateBulkGrants(d,actor,{grants:selected,start:'2026-02-01T00:00:00.000Z',end:'2026-03-01T00:00:00.000Z'});
+  assert.deepEqual(res,{updated:2});
+  const rows=d.prepare('SELECT start,end FROM grants ORDER BY id').all();
+  assert.equal(rows[0].start,'2026-02-01T00:00:00.000Z');
+  assert.equal(rows[1].end,'2026-03-01T00:00:00.000Z');
+ }finally{d.close();}
+});
 test('grant list selects only filtered rows, clears selection on filters, and passes reviewed rows to confirmation',()=>{
  const rows=[{id:1,email:'a@test',grant_type:'lab',lab_id:'L1',start:'2026-01-01'},{id:2,email:'b@test',grant_type:'device',device_id:'D1',start:'2026-01-01'}],updates=[],revoked=[];
  let state=0;
