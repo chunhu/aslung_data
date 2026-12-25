@@ -500,7 +500,7 @@ async function handlePOST(r: Request){try{
   requireAdmin();
   const {createBulkGrants,DataGrantError}=await import("@/lib/data-grants.mjs");
   try{
-    const result=createBulkGrants(getConnection(),me,{grantType:p.grantType,targets:p.targets,email:p.email,start:instant(p.start),end:p.end?instant(p.end):null});
+    const result=createBulkGrants(getConnection(),me,{grantType:p.grantType,targets:p.targets,email:p.email,start:instant(p.start),end:p.end?instant(p.end):null,updateExisting:p.updateExisting===true});
     return Response.json({ok:true,...result});
   }catch(e){if(e instanceof DataGrantError)throw new AppError(e.status,e.message);throw e;}
  }
