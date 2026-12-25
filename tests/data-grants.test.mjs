@@ -128,3 +128,127 @@ test('grant list selects only filtered rows, clears selection on filters, and pa
  const button=find(tree,node=>node.type==='button'&&node.props.variant==='destructive');button.props.onClick();assert.deepEqual(revoked.pop(),[rows[0]]);
  const filter=find(tree,node=>node.type==='select'&&node.props['aria-label']==='篩選授權會員');filter.props.onChange({target:{value:'b@test'}});assert.deepEqual(updates.shift(),new Set());assert.equal(updates.shift(),'b@test');
 });
+
+function findAll(node,predicate,out=[]){if(!React.isValidElement(node))return out;if(predicate(node))out.push(node);for(const child of React.Children.toArray(node.props.children))findAll(child,predicate,out);return out;}
+test('target selector matches county/city field across 台/臺 variants, multi-token queries, device sites, and exclusion conditions',()=>{
+ const render=(filterState,options,kind='lab')=>{
+  const updates=[];
+  const {default:View}=load('../components/GrantTargetSelect.tsx',{'react':{useState:()=>[filterState,()=>{}]},'react/jsx-runtime':jsx,'@/components/ui/button':{Button:'button'},'@/components/ui/input':{Input:'input'}});
+  const tree=View({kind,options,value:[],onChange:v=>updates.push(v)});
+  const labels=findAll(tree,n=>n.type==='label').map(n=>React.Children.toArray(n.props.children).filter(c=>React.isValidElement(c)&&c.type==='span').map(c=>c.props.children).join(''));
+  const selectFiltered=find(tree,n=>n.type==='button'&&React.Children.toArray(n.props.children).includes('選取搜尋結果（'));
+  return {labels,selectFiltered,updates};
+ };
+ const labs=[
+  {value:'C001',label:'C001 · 臺中市 西屯區 東海大學 (2 台設備)',city:'臺中市',town:'西屯區',searchText:'C001 臺中市 西屯區 東海大學'},
+  {value:'C002',label:'C002 · 台中市 南屯區 文心森林 (1 台設備)',city:'台中市',town:'南屯區',searchText:'C002 台中市 南屯區 文心森林'},
+  {value:'C003',label:'C003 · 臺中市 北屯區 洲際站 (1 台設備)',city:'臺中市',town:'北屯區',searchText:'C003 臺中市 北屯區 洲際站'},
+  {value:'N001',label:'N001 · 臺北市 南港區 中研院 (3 台設備)',city:'臺北市',town:'南港區',searchText:'N001 臺北市 南港區 中研院'}
+ ];
+ const taichung=render({search:'台中市',exclude:''},labs,'lab');
+ assert.equal(taichung.labels.length,3);
+ taichung.selectFiltered.props.onClick();
+ assert.deepEqual(taichung.updates.pop(),['C001','C002','C003']);
+
+ // Dedicated exclusion box (multiple terms with 、 / space / comma)
+ const taichungExcl=render({search:'台中市',exclude:'西屯、北屯'},labs,'lab');
+ assert.deepEqual(taichungExcl.labels,['C002 · 台中市 南屯區 文心森林 (1 台設備)']);
+ taichungExcl.selectFiltered.props.onClick();
+ assert.deepEqual(taichungExcl.updates.pop(),['C002']);
+
+ // Exclude-only (no include term) with 台/臺 normalization still exposes 選取搜尋結果
+ const exclOnly=render({search:'',exclude:'台北市'},labs,'lab');
+ assert.equal(exclOnly.labels.length,3);
+ assert.ok(exclOnly.selectFiltered);
+ exclOnly.selectFiltered.props.onClick();
+ assert.deepEqual(exclOnly.updates.pop(),['C001','C002','C003']);
+
+ // Inline -keyword exclusion
+ const inlineExcl=render({search:'台中市 -西屯 !C003',exclude:''},labs,'lab');
+ assert.deepEqual(inlineExcl.labels,['C002 · 台中市 南屯區 文心森林 (1 台設備)']);
+
+ const compact=render('台中市西屯區',labs,'lab');
+ assert.deepEqual(compact.labels,['C001 · 臺中市 西屯區 東海大學 (2 台設備)']);
+
+ const multiToken=render('臺中市 東海',labs,'lab');
+ assert.deepEqual(multiToken.labels,['C001 · 臺中市 西屯區 東海大學 (2 台設備)']);
+
+ // Device grants: county/city search, exclusion by status/district/ID, and internal hyphen ID matching
+ const devices=[
+  {value:'AL-01',label:'AL-01 [地點: C001 · 臺中市 西屯區 東海大學]',city:'臺中市',town:'西屯區',searchText:'AL-01 C001 DEPLOYED 使用中 臺中市 西屯區 東海大學'},
+  {value:'AL-02',label:'AL-02 [地點: C002 · 台中市 南屯區 文心森林]',city:'台中市',town:'南屯區',searchText:'AL-02 C002 RETIRED 已報廢 台中市 南屯區 文心森林'},
+  {value:'AL-03',label:'AL-03 [地點: N001 · 臺北市 南港區 中研院]',city:'臺北市',town:'南港區',searchText:'AL-03 N001 DEPLOYED 使用中 臺北市 南港區 中研院'}
+ ];
+ const devTaichung=render({search:'台中市',exclude:''},devices,'device');
+ assert.equal(devTaichung.labels.length,2);
+ const devExclRetired=render({search:'台中市',exclude:'報廢'},devices,'device');
+ assert.deepEqual(devExclRetired.labels,['AL-01 [地點: C001 · 臺中市 西屯區 東海大學]']);
+ const devByHyphenId=render({search:'AL-01',exclude:''},devices,'device');
+ assert.deepEqual(devByHyphenId.labels,['AL-01 [地點: C001 · 臺中市 西屯區 東海大學]']);
+ const devExclId=render({search:'台中市 -AL-01',exclude:''},devices,'device');
+ assert.deepEqual(devExclId.labels,['AL-02 [地點: C002 · 台中市 南屯區 文心森林]']);
+});
+
+test('grant list search matches county/city across 台/臺 variants and supports exclusion for lab and device grants',()=>{
+ const rows=[
+  {id:1,email:'a@test',grant_type:'lab',lab_id:'C001',city_name:'臺中市',town_name:'西屯區',location_name:'東海大學',start:'2026-01-01'},
+  {id:2,email:'a@test',grant_type:'device',device_id:'AL-01',city_name:'臺中市',town_name:'南屯區',location_name:'文心森林',start:'2026-01-01'},
+  {id:3,email:'a@test',grant_type:'lab',lab_id:'N001',city_name:'臺北市',town_name:'南港區',location_name:'中研院',start:'2026-01-01'}
+ ];
+ const render=(search,exclude='')=>{
+  let state=0;const updates=[];
+  const {default:View}=load('../components/DataGrantList.tsx',{'react':{useState:()=>[[new Set([1]),'','',search,exclude][state++],value=>updates.push(value)]},'react/jsx-runtime':jsx,'@/components/ui/button':{Button:'button'},'@/components/ui/input':{Input:'input'},'@/components/ui/table':Object.fromEntries(['Table','TableHeader','TableRow','TableHead','TableBody','TableCell'].map(key=>[key,key]))});
+  const tree=View({grants:rows,members:[],busy:false,canAdd:true,formatTime:value=>value,onAdd:()=>{},onEdit:()=>{},onRevoke:()=>{}});
+  return {tree,updates,checks:findAll(tree,node=>node.type==='input'&&node.props['aria-label']?.startsWith('選取授權 '))};
+ };
+ const taichung=render('台中市','');
+ assert.equal(taichung.checks.length,2);
+ assert.ok(taichung.checks.some(n=>n.props['aria-label'].includes('C001'))&&taichung.checks.some(n=>n.props['aria-label'].includes('AL-01')));
+
+ const excluded=render('台中市','西屯');
+ assert.equal(excluded.checks.length,1);
+ assert.ok(excluded.checks[0].props['aria-label'].includes('AL-01'));
+ const excludeInput=find(excluded.tree,node=>node.type==='input'&&node.props['aria-label']==='排除授權');
+ excludeInput.props.onChange({target:{value:'南屯'}});
+ assert.deepEqual(excluded.updates.shift(),new Set());
+ assert.equal(excluded.updates.shift(),'南屯');
+
+ const inlineExcl=render('台中市 -AL-01','');
+ assert.equal(inlineExcl.checks.length,1);
+ assert.ok(inlineExcl.checks[0].props['aria-label'].includes('C001'));
+});
+
+test('member access dialog supports county/city and exclusion search for device management scope',async()=>{
+ const fleet=await import('../lib/fleet.mjs');
+ const perms=await import('../lib/permissions.mjs');
+ let state=0;
+ const {default:View}=load('../components/MemberAccessDialog.tsx',{
+  'react':{useState:()=>[['device_manager',new Set(),'台中市','報廢',false,true,'',[]][state++],()=>{}],useEffect:()=>{}},
+  'react/jsx-runtime':jsx,
+  '@/lib/permissions.mjs':perms,
+  '@/lib/fleet.mjs':fleet,
+  '@/components/ui/button':{Button:'button'},
+  '@/components/ui/input':{Input:'input'},
+  '@/components/ui/dialog':Object.fromEntries(['Dialog','DialogContent','DialogHeader','DialogTitle','DialogDescription'].map(k=>[k,k])),
+  'sonner':{toast:{success:()=>{}}}
+ });
+ const tree=View({
+  member:{email:'m@test',name:'Member',role:'device_manager'},
+  devices:[
+   {id:'AL-01',location:'C001',status:'DEPLOYED',description:'Roof'},
+   {id:'AL-02',location:'C002',status:'RETIRED',description:'Old'},
+   {id:'AL-03',location:'N001',status:'DEPLOYED',description:'Taipei'}
+  ],
+  labs:[
+   {id:'C001',city_name:'臺中市',town_name:'西屯區',location_name:'東海大學'},
+   {id:'C002',city_name:'台中市',town_name:'南屯區',location_name:'文心森林'},
+   {id:'N001',city_name:'臺北市',town_name:'南港區',location_name:'中研院'}
+  ],
+  api:async()=>({device_ids:[],events:[]}),
+  onClose:()=>{},onSaved:async()=>{},isEnglish:false
+ });
+ const checkboxes=findAll(tree,n=>n.type==='input'&&n.props.type==='checkbox');
+ assert.equal(checkboxes.length,1);
+ const shownText=findAll(tree,n=>n.type==='span'&&n.props.className==='font-mono').map(n=>n.props.children);
+ assert.deepEqual(shownText,['AL-01']);
+});

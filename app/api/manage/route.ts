@@ -287,7 +287,12 @@ export async function GET(request:Request){try{
   SELECT g.*, l.location_name, l.city_name, l.town_name,
     (SELECT COUNT(DISTINCT d.id) FROM devices d LEFT JOIN device_locations dl ON dl.aslung_id = d.id WHERE (g.grant_type='lab' AND (d.location = g.lab_id OR dl.lab_id = g.lab_id))) as lab_device_count
   FROM grants g
-  LEFT JOIN labs l ON l.id = g.lab_id
+  LEFT JOIN devices gd ON gd.id = g.device_id
+  LEFT JOIN labs l ON l.id = COALESCE(
+    NULLIF(g.lab_id, ''),
+    NULLIF(gd.location, ''),
+    (SELECT dl.lab_id FROM device_locations dl WHERE dl.aslung_id = g.device_id ORDER BY dl.active DESC, dl.start_time DESC LIMIT 1)
+  )
   ORDER BY g.grant_type DESC, g.lab_id, g.device_id, g.email, g.start DESC
 `).all()).results:[];
  const locations=needLocations?(await db().prepare("SELECT * FROM device_locations ORDER BY start_time DESC").all()).results:[];

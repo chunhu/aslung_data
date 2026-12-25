@@ -24,6 +24,7 @@ import SharedGroupManager from '@/components/SharedGroupManager';
 import AdminNotifySelector from '@/components/AdminNotifySelector';
 import MyMaintainedDevices from '@/components/MyMaintainedDevices';
 import MemberAccessDialog from "@/components/MemberAccessDialog";
+import {DEVICE_STATUSES} from "@/lib/fleet.mjs";
 import {roleLabel,canManageCalibration,canExportData,canWriteMaintenance,resourceOnly,RESOURCE_SECTIONS} from "@/lib/permissions.mjs";
 import PersonalDevices from "@/components/PersonalDevices";
 import CalibrationView from "@/components/CalibrationView";
@@ -1038,7 +1039,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
  {(modal==="locationSync"||modal==="locationImport")&&<DeviceImportWizard key={modal} mode={modal==="locationSync"?"google":"paste"} initialText={fleetImportText} api={request} onReload={load} onClose={()=>{setModal("");setFleetImportText("");}}/>}
  {modal==="maintainerSync"&&<MaintainerImportWizard api={request} onReload={load} onClose={()=>setModal("")} isEnglish={isEn}/>}
  {linkMember&&admin&&<MaintainerLinkDialog member={linkMember} api={request} onClose={()=>setLinkMember(null)} onSaved={load} isEnglish={isEn}/>}
- {accessMember&&admin&&<MemberAccessDialog member={accessMember} devices={devices} api={request} onClose={()=>setAccessMember(null)} onSaved={load} isEnglish={isEn}/>}
+ {accessMember&&admin&&<MemberAccessDialog member={accessMember} devices={devices} labs={labs} api={request} onClose={()=>setAccessMember(null)} onSaved={load} isEnglish={isEn}/>}
  <Dialog open={!!modal&&modal!=="locationSync"&&modal!=="locationImport"&&modal!=="maintainerSync"} onOpenChange={v=>{if(!busy&&!v)setModal("")}}>
   {modal&&<DialogContent className="bg-white sm:max-w-lg max-h-[88vh] overflow-y-auto">
     <DialogHeader>
@@ -1879,14 +1880,34 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
                 const locName = [l.city_name, l.town_name, l.location_name].filter(Boolean).join(" ");
                 return {
                   value: l.id,
-                  label: `${l.id}${locName ? " · " + locName : ""} (${devCount} 台設備)`
+                  label: `${l.id}${locName ? " · " + locName : ""} (${devCount} 台設備)`,
+                  city: l.city_name || "",
+                  town: l.town_name || "",
+                  searchText: [l.id, l.city_name, l.town_name, l.location_name, l.description].filter(Boolean).join(" ")
                 };
               })} value={grantLabs} onChange={setGrantLabs} disabled={busy}/>}
           </div>
         ) : (
           <div>
             <Label>ASLUNG ID (設備編號)</Label>
-            {grantId ? pick(grantDevice,setGrantDevice,devices.map(d=>({value:d.id,label:d.id+(d.description?" · "+d.description:d.name?" · "+d.name:"")+(d.location?` [地點: ${d.location}]`:"")})),"選擇設備") : <GrantTargetSelect key="grant-devices" kind="device" options={devices.map(d=>({value:d.id,label:d.id+(d.description?" · "+d.description:d.name?" · "+d.name:"")+(d.location?` [地點: ${d.location}]`:"")}))} value={grantDevices} onChange={setGrantDevices} disabled={busy}/>}
+            {(() => {
+              const labMap = new Map(labs.map(l => [l.id.trim().toLowerCase(), l]));
+              const deviceOptions = devices.map(d => {
+                const lab = d.location ? labMap.get(d.location.trim().toLowerCase()) : undefined;
+                const labLoc = lab ? [lab.city_name, lab.town_name, lab.location_name].filter(Boolean).join(" ") : "";
+                const statusLabel = d.status ? (DEVICE_STATUSES[d.status as keyof typeof DEVICE_STATUSES] || d.status) : "";
+                return {
+                  value: d.id,
+                  label: d.id + (d.description ? " · " + d.description : d.name ? " · " + d.name : "") + (d.location ? ` [地點: ${d.location}${labLoc ? " · " + labLoc : ""}]` : ""),
+                  city: lab?.city_name || "",
+                  town: lab?.town_name || "",
+                  searchText: [d.id, d.name, d.description, d.location, d.status, statusLabel, lab?.city_name, lab?.town_name, lab?.location_name, lab?.description].filter(Boolean).join(" ")
+                };
+              });
+              return grantId
+                ? pick(grantDevice, setGrantDevice, deviceOptions, "選擇設備")
+                : <GrantTargetSelect key="grant-devices" kind="device" options={deviceOptions} value={grantDevices} onChange={setGrantDevices} disabled={busy}/>;
+            })()}
           </div>
         )}
 
