@@ -148,14 +148,14 @@ export async function GET(request:Request){try{
   `).bind(m.email).all()).results:[];
    if(needDevices){
    // 1. Authorized devices by grants
-   const grantedDevs = (await db().prepare("SELECT d.*, g.start, g.end FROM devices d JOIN grants g ON g.device_id=d.id WHERE g.email=? AND (g.grant_type='device' OR g.grant_type IS NULL) ORDER BY d.id").bind(m.email).all()).results as any[];
+   const grantedDevs = (await db().prepare("SELECT d.*, g.start, g.end FROM devices d JOIN grants g ON g.device_id=d.id WHERE LOWER(g.email)=LOWER(?) AND (g.grant_type='device' OR g.grant_type IS NULL) ORDER BY d.id").bind(m.email).all()).results as any[];
 
     // 2. Authorized devices by lab grants
     const labGrants = (await db().prepare(`
       SELECT g.*, l.location_name, l.city_name, l.town_name
       FROM grants g
-      LEFT JOIN labs l ON l.id = g.lab_id
-      WHERE g.email=? AND g.grant_type='lab'
+      LEFT JOIN labs l ON UPPER(TRIM(l.id)) = UPPER(TRIM(g.lab_id))
+      WHERE LOWER(g.email)=LOWER(?) AND g.grant_type='lab'
     `).bind(m.email).all()).results as any[];
 
     const labGrantedDevs: any[] = [];
@@ -165,14 +165,14 @@ export async function GET(request:Request){try{
         SELECT DISTINCT d.*
         FROM devices d
         LEFT JOIN device_locations dl ON dl.aslung_id = d.id
-        WHERE d.location = ? OR dl.lab_id = ?
+        WHERE UPPER(TRIM(d.location)) = UPPER(TRIM(?)) OR UPPER(TRIM(dl.lab_id)) = UPPER(TRIM(?))
       `).bind(lg.lab_id, lg.lab_id).all()).results as any[];
 
       for (const d of devsAtLab) {
         const locHistory = (await db().prepare(`
           SELECT start_time, end_time, active
           FROM device_locations
-          WHERE aslung_id = ? AND lab_id = ?
+          WHERE aslung_id = ? AND UPPER(TRIM(lab_id)) = UPPER(TRIM(?))
           ORDER BY start_time ASC
         `).bind(d.id, lg.lab_id).all()).results as any[];
 

@@ -70,3 +70,26 @@ test('local deployment dates use Taiwan time and overlapping grants do not dupli
   assert.deepEqual(adminSegments[0].tracking_ranges,[]);
   assert.deepEqual(buildDownloadSegments(member,devices,[bad],[grant('2026-01-01T00:00:00Z',null)]),[]);
  });
+
+test('lab grant includes devices with matching devices.location even without device_locations history and normalizes lab_id', () => {
+  const legacyDevices = [
+    {id:'AL-LEGACY', location:' n0059 ', status:'DEPLOYED'},
+    {id:'AL-0609', location:'N0059', status:'DEPLOYED'}
+  ];
+  const segments = buildDownloadSegments(
+    {...member, email:'Member@Example.Test'},
+    legacyDevices,
+    [{id:10, aslung_id:'AL-0609', lab_id:'N0059', start_time:'2026-01-01T00:00:00Z', end_time:null, active:1}],
+    [{email:'member@example.test', grant_type:'lab', lab_id:'N0059', start:'2026-01-02T00:00:00Z', end:null}]
+  );
+  assert.equal(segments.length, 2);
+  const legacySeg = segments.find(s => s.id === 'AL-LEGACY');
+  assert.ok(legacySeg);
+  assert.equal(legacySeg.grant_source, 'lab');
+  assert.equal(legacySeg.grant_lab_id, 'n0059');
+  assert.equal(legacySeg.selection_id, 'lab:n0059:AL-LEGACY');
+  assert.equal(legacySeg.tracking_ranges.length, 1);
+  assert.equal(legacySeg.tracking_ranges[0].start, '2026-01-02T00:00:00.000Z');
+  const histSeg = segments.find(s => s.id === 'AL-0609');
+  assert.equal(histSeg.grant_source, 'lab');
+});

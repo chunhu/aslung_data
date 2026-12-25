@@ -83,7 +83,7 @@ export async function authorizedDataRanges(m:any,id:string,start:string,end:stri
  else{
    const segments=(await downloadSegments(m)).filter((s:any)=>s.id===id);
    ranges=segments.flatMap((s:any)=>s.tracking_ranges);
-   const direct=await db().prepare("SELECT start,end FROM grants WHERE email=? AND device_id=? AND (grant_type='device' OR grant_type IS NULL)").bind(m.email,id).all();
+   const direct=await db().prepare("SELECT start,end FROM grants WHERE LOWER(email)=LOWER(?) AND device_id=? AND (grant_type='device' OR grant_type IS NULL)").bind(m.email,id).all();
    ranges.push(...direct.results);
  }
  const overlaps=intersectRanges(ranges,start,end);
