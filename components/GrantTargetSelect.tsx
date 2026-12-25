@@ -70,7 +70,7 @@ export default function GrantTargetSelect({options,value,onChange,kind,disabled}
       <span role="status" className="text-xs text-slate-500">{hasFilter?`符合 ${filtered.length} 筆 · `:""}已選 {options.filter(o=>selected.has(o.value)).length} / {options.length}</span>
     </div>
     <div className="max-h-60 overflow-y-auto space-y-1">
-      {filtered.map(o=><label key={o.value} className="flex items-start gap-2 p-1 text-sm cursor-pointer"><input type="checkbox" className="mt-1" checked={selected.has(o.value)} onChange={e=>change(e.target.checked?[...value,o.value]:value.filter(id=>id!==o.value))}/><span><span className="block">{o.label}</span>{o.details&&<span className="block text-xs text-slate-500">{o.details}</span>}</span></label>)}
+      {filtered.map(o=><label key={o.value} className="flex items-start gap-2 p-1 text-sm cursor-pointer"><input type="checkbox" className="mt-1" checked={selected.has(o.value)} onChange={e=>change(e.target.checked?[...value,o.value]:value.filter(id=>id!==o.value))}/><span>{o.details?<><span className="block">{o.label}</span><span className="block text-xs text-slate-500">{o.details}</span></>:o.label}</span></label>)}
       {!filtered.length&&<p className="text-sm text-slate-500">沒有符合的項目。</p>}
     </div>
     <p className="text-xs text-slate-500">{kind==="lab"?"所選地點目前及未來進駐的設備依既有在站期間規則授權。":"全選僅涵蓋目前清單內的設備，未來新增設備需另行授權。"}所選項目使用相同會員與日期設定。</p>
