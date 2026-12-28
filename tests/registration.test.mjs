@@ -124,7 +124,7 @@ test('country choices cover 249 unique ISO codes with Chinese and English names'
 test('admin internal note can be saved before and during review without altering review_note',async()=>{
   const d=database();
   try{
-    await registerMember(d,input,{origin:'https://data.lunglab.rcec.sinica.edu.tw',verification:()=>async()=>{}});
+    await registerMember(d,input,{origin:'https://data.lunglab.rcec.sinica.edu.tw',verification:async()=>{}});
     saveAdminNote(d,input.email,'Internal check: verify lab PI');
     let row=d.prepare('SELECT admin_note,review_note FROM member_profiles WHERE email=?').get(input.email);
     assert.equal(row.admin_note,'Internal check: verify lab PI');
