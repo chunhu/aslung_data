@@ -1,16 +1,37 @@
 "use client";
 import {useState} from 'react';
+import {fromZonedTime,formatInTimeZone} from 'date-fns-tz';
 import {countryOptions} from '@/lib/countries.mjs';
+import {FEATURES,roleFeatureAllowed} from '@/lib/feature-options.mjs';
+import GrantTargetSelect from '@/components/GrantTargetSelect';
 import {MemberProfile} from '@/components/MemberProfileFields';
 import {Button} from '@/components/ui/button';
+import {Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle} from '@/components/ui/dialog';
 import {Input} from '@/components/ui/input';
+import {Label} from '@/components/ui/label';
 import {Textarea} from '@/components/ui/textarea';
 
 type Applicant=MemberProfile&{email:string;name:string;nickname?:string|null;active:number;role?:string};
-export default function RegistrationReviews({members,busy,isEnglish:en,onReview,onGrant,mailConfigured,onMailSettings,notifyEmails=[],onSaveNotifyEmails}:{members:Applicant[];busy:boolean;isEnglish:boolean;
-  mailConfigured:boolean;onMailSettings:()=>void;onReview:(email:string,decision:string,note:string)=>Promise<boolean>;onGrant:(email:string)=>void;notifyEmails?:string[];onSaveNotifyEmails?:(emails:string[])=>Promise<boolean>}) {
+type GrantBatch={grantType:'lab'|'device';targets:string[];start:string;end:string|null};
+type ReviewOptions={grants?:GrantBatch[];features?:string[]};
+type DeviceItem={id:string;location?:string|null;status?:string};
+type LabItem={id:string;location_name?:string|null;city_name?:string|null;town_name?:string|null;description?:string|null};
+
+export default function RegistrationReviews({members,devices=[],labs=[],timezone='Asia/Taipei',api,busy,isEnglish:en,onReview,onGrant,mailConfigured,onMailSettings,notifyEmails=[],onSaveNotifyEmails}:{members:Applicant[];devices?:DeviceItem[];labs?:LabItem[];timezone?:string;api?:(url:string,init?:RequestInit)=>Promise<any>;busy:boolean;isEnglish:boolean;
+  mailConfigured:boolean;onMailSettings:()=>void;onReview:(email:string,decision:string,note:string,options?:ReviewOptions)=>Promise<boolean>;onGrant:(email:string)=>void;notifyEmails?:string[];onSaveNotifyEmails?:(emails:string[])=>Promise<boolean>}) {
   const [filter,setFilter]=useState('pending_review'),[search,setSearch]=useState(''),[notes,setNotes]=useState<Record<string,string>>({});
   const [selectedNotify,setSelectedNotify]=useState<string[]>(notifyEmails);
+  const [approving,setApproving]=useState<Applicant|null>(null);
+  const [approveNote,setApproveNote]=useState('');
+  const [grantLabs,setGrantLabs]=useState<string[]>([]);
+  const [grantDevices,setGrantDevices]=useState<string[]>([]);
+  const [grantStart,setGrantStart]=useState('');
+  const [grantEnd,setGrantEnd]=useState('');
+  const [featureLoading,setFeatureLoading]=useState(false);
+  const [featureError,setFeatureError]=useState('');
+  const [initialFeatures,setInitialFeatures]=useState<string[]>([]);
+  const [selectedFeatures,setSelectedFeatures]=useState<string[]>([]);
+  const memberFeatures=FEATURES.filter(f=>roleFeatureAllowed('member',f.id));
   const adminCandidates=members.filter(m=>m.role==='admin'&&m.active===1&&!m.email.endsWith('@local.aslung'));
   const applications=members.filter(m=>m.registered_at);
   const names=countryOptions(en?'en':'zh-Hant');
@@ -18,9 +39,59 @@ export default function RegistrationReviews({members,busy,isEnglish:en,onReview,
     {pending_email:'待驗證 Email',pending_review:'待審核',approved:'審核通過',rejected:'未通過'};
   const filtered=applications.filter(m=>(filter==='all'||m.registration_status===filter)&&
     `${m.name} ${m.email} ${m.country} ${names.find(c=>c.code===m.country)?.name||''} ${m.institution} ${m.project_name} ${m.project_summary}`.toLowerCase().includes(search.trim().toLowerCase()));
+
+  async function openApproveDialog(applicant:Applicant){
+    setApproving(applicant);
+    setApproveNote(notes[applicant.email]||'');
+    setGrantLabs([]);
+    setGrantDevices([]);
+    setGrantStart(formatInTimeZone(new Date(),timezone,"yyyy-MM-dd'T'00:00"));
+    setGrantEnd('');
+    const fallback=memberFeatures.map(f=>f.id);
+    setInitialFeatures(fallback);
+    setSelectedFeatures(fallback);
+    setFeatureError('');
+    if(!api)return;
+    setFeatureLoading(true);
+    try{
+      const state=await api('/api/feature-access');
+      const policyMap=new Map<string,{mode:string;emails:string[]}>((state?.features||[]).map((f:any)=>[f.feature,{mode:f.mode,emails:(f.emails||[]).map((e:string)=>e.toLowerCase())}]));
+      const defaults=memberFeatures.filter(f=>{
+        const rule=policyMap.get(f.id);
+        if(!rule||rule.mode==='role')return true;
+        return rule.emails.includes(applicant.email.toLowerCase());
+      }).map(f=>f.id);
+      setInitialFeatures(defaults);
+      setSelectedFeatures(defaults);
+    }catch(e:any){
+      setFeatureError(e?.message||(en?'Failed to load feature defaults':'無法載入功能存取預設值'));
+    }finally{
+      setFeatureLoading(false);
+    }
+  }
+
+  async function submitApproval(){
+    if(!approving)return;
+    const grants:GrantBatch[]=[];
+    if(grantLabs.length>0||grantDevices.length>0){
+      const startIso=grantStart?fromZonedTime(grantStart,timezone).toISOString():new Date().toISOString();
+      const endIso=grantEnd?fromZonedTime(grantEnd,timezone).toISOString():null;
+      if(grantLabs.length>0)grants.push({grantType:'lab',targets:grantLabs,start:startIso,end:endIso});
+      if(grantDevices.length>0)grants.push({grantType:'device',targets:grantDevices,start:startIso,end:endIso});
+    }
+    const initSet=new Set(initialFeatures);
+    const curSet=new Set(selectedFeatures);
+    const featuresChanged=initSet.size!==curSet.size||[...initSet].some(id=>!curSet.has(id));
+    const ok=await onReview(approving.email,'approve',approveNote,{
+      ...(grants.length?{grants}:{}),
+      ...(featuresChanged?{features:selectedFeatures}:{})
+    });
+    if(ok)setApproving(null);
+  }
+
   return <section className="panel p-5 mb-5 space-y-4">
     <div><h2 className="text-lg font-semibold">{en?'Registration applications':'會員註冊申請'} <span className="text-teal-700">{applications.filter(m=>m.registration_status==='pending_review').length}</span></h2>
-      <p className="text-sm text-slate-500 mt-1">{en?'Email verification is required before approval. Assign data permissions separately after approval.':'完成 Email 驗證後才能核准帳號；核准後請另外設定設備、地點與資料期間授權。'}</p></div>
+      <p className="text-sm text-slate-500 mt-1">{en?'Email verification is required before approval. You can assign data grants and feature access right when approving.':'完成 Email 驗證後才能核准帳號；核准當下即可一併設定資料授權與功能存取權限。'}</p></div>
     {!mailConfigured&&<div role="status" className="bg-amber-50 border border-amber-200 rounded p-3 text-sm space-y-2"><p>{en?'Registration email is not configured. Set the SMTP host and sender before accepting new applications.':'註冊郵件尚未設定。請先填寫 SMTP 主機與寄件者地址，才能接受新註冊申請及寄送驗證信。'}</p><Button type="button" variant="outline" onClick={onMailSettings}>{en?'Configure email':'設定郵件'}</Button></div>}
     {onSaveNotifyEmails&&adminCandidates.length>0&&<details className="rounded-lg border bg-slate-50/70 p-3 text-xs space-y-2">
       <summary className="cursor-pointer font-semibold text-slate-700">{en?`Admin email alerts for new applications (${selectedNotify.length} selected)`:`新申請會員通知管理員設定（已選 ${selectedNotify.length} 位）`}</summary>
@@ -50,10 +121,71 @@ export default function RegistrationReviews({members,busy,isEnglish:en,onReview,
       {m.review_note&&<p className="text-sm whitespace-pre-wrap break-words">{en?'Review note: ':'審核備註：'}{m.review_note}</p>}
       {['pending_review','rejected'].includes(m.registration_status||'')&&<div className="space-y-2">
         <Textarea aria-label={(en?'Review note: ':'審核備註：')+m.email} maxLength={1000} rows={2} placeholder={en?'Review note (optional, up to 1,000 characters)':'審核備註（選填，上限 1,000 字）'} value={notes[m.email]||''} onChange={e=>setNotes({...notes,[m.email]:e.target.value})}/>
-        <div className="flex gap-2"><Button type="button" disabled={busy||!m.email_verified_at} onClick={()=>void onReview(m.email,'approve',notes[m.email]||'')}>{en?'Approve account':'核准帳號'}</Button>
+        <div className="flex gap-2"><Button type="button" disabled={busy||!m.email_verified_at} onClick={()=>void openApproveDialog(m)}>{en?'Approve account':'核准帳號'}</Button>
           {m.registration_status==='pending_review'&&<Button type="button" variant="outline" disabled={busy} onClick={()=>void onReview(m.email,'reject',notes[m.email]||'')}>{en?'Reject application':'不予核准'}</Button>}</div>
       </div>}
       {m.registration_status==='approved'&&m.active===1&&<Button type="button" variant="outline" disabled={busy} onClick={()=>onGrant(m.email)}>{en?'Assign data permissions':'設定資料授權'}</Button>}
     </article>)}
+    <Dialog open={!!approving} onOpenChange={open=>{if(!busy&&!open)setApproving(null);}}>
+      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{en?'Approve account & initial permissions':'核准帳號並設定初始權限'}</DialogTitle>
+          <DialogDescription>{approving?`${approving.name} (${approving.email})`:''}</DialogDescription>
+        </DialogHeader>
+        {approving&&<div className="space-y-5 text-sm">
+          {approving.requested_access&&<div className="rounded-md border border-teal-200 bg-teal-50/70 p-3 text-xs text-teal-900">
+            <strong className="block mb-1">{en?'Applicant requested scope:':'申請人填寫之資料範圍：'}</strong>
+            <span className="whitespace-pre-wrap">{approving.requested_access}</span>
+          </div>}
+          <div className="space-y-1.5">
+            <Label>{en?'Review note (optional)':'審核備註（選填）'}</Label>
+            <Textarea maxLength={1000} rows={2} value={approveNote} onChange={e=>setApproveNote(e.target.value)} placeholder={en?'Review note (optional, up to 1,000 characters)':'審核備註（選填，上限 1,000 字）'}/>
+          </div>
+          <div className="space-y-3 rounded-lg border p-3.5">
+            <div className="font-semibold text-slate-800">{en?'1. Data authorization (optional)':'1. 資料授權（選填，可核准時一併指派）'}</div>
+            <div className="space-y-1.5">
+              <Label>{en?'Locations (Lab ID)':'地點授權 (Lab ID)'}</Label>
+              <GrantTargetSelect kind="lab" options={labs.map(l=>{
+                const activeDevs=devices.filter(d=>d.location===l.id);
+                const locName=[l.city_name,l.town_name,l.location_name].filter(Boolean).join(' ');
+                return {value:l.id,label:`${l.id}${locName?' · '+locName:''} (${activeDevs.length} ${en?'devices':'台設備'})`,city:l.city_name||'',town:l.town_name||'',searchText:[l.id,l.city_name,l.town_name,l.location_name,l.description,...activeDevs.map(d=>d.id)].filter(Boolean).join(' ')};
+              })} value={grantLabs} onChange={setGrantLabs} disabled={busy}/>
+            </div>
+            <div className="space-y-1.5">
+              <Label>{en?'Devices (ASLUNG ID)':'設備授權 (ASLUNG ID)'}</Label>
+              <GrantTargetSelect kind="device" options={devices.map(d=>({value:d.id,label:d.location?`${d.id} · ${d.location}`:d.id,searchText:`${d.id} ${d.location||''} ${d.status||''}`}))} value={grantDevices} onChange={setGrantDevices} disabled={busy}/>
+            </div>
+            {(grantLabs.length>0||grantDevices.length>0)&&<div className="grid sm:grid-cols-2 gap-3 pt-1">
+              <div className="space-y-1"><Label>{en?`Start time (${timezone})`:`授權開始時間 (${timezone})`}</Label><Input type="datetime-local" value={grantStart} onChange={e=>setGrantStart(e.target.value)}/></div>
+              <div className="space-y-1"><Label>{en?'End time (blank = no limit)':'授權結束時間（留空為無限制）'}</Label><Input type="datetime-local" value={grantEnd} onChange={e=>setGrantEnd(e.target.value)}/></div>
+            </div>}
+          </div>
+          <div className="space-y-3 rounded-lg border p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-slate-800">{en?'2. Feature access settings (optional)':'2. 功能存取設定（選填，預設依角色權限）'}</span>
+              <div className="flex gap-2 text-xs">
+                <button type="button" className="text-teal-700 underline" disabled={busy||featureLoading} onClick={()=>setSelectedFeatures(initialFeatures)}>{en?'Reset default':'恢復預設'}</button>
+                <button type="button" className="text-teal-700 underline" disabled={busy||featureLoading} onClick={()=>setSelectedFeatures(memberFeatures.map(f=>f.id))}>{en?'Select all':'全選'}</button>
+                <button type="button" className="text-slate-500 underline" disabled={busy||featureLoading} onClick={()=>setSelectedFeatures([])}>{en?'Clear':'全不選'}</button>
+              </div>
+            </div>
+            {featureLoading&&<p className="text-xs text-slate-500">{en?'Loading feature policies…':'正在載入功能存取預設設定…'}</p>}
+            {featureError&&<p className="text-xs text-amber-700">{featureError}</p>}
+            <div className="grid sm:grid-cols-2 gap-2">
+              {memberFeatures.map(f=><label key={f.id} className="inline-flex items-center gap-2 rounded border px-2.5 py-1.5 cursor-pointer hover:bg-slate-50">
+                <input type="checkbox" className="accent-teal-700" disabled={busy||featureLoading} checked={selectedFeatures.includes(f.id)} onChange={e=>{
+                  setSelectedFeatures(prev=>e.target.checked?[...new Set([...prev,f.id])]:prev.filter(x=>x!==f.id));
+                }}/>
+                <span>{f.label}</span>
+              </label>)}
+            </div>
+          </div>
+        </div>}
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy} onClick={()=>setApproving(null)}>{en?'Cancel':'取消'}</Button>
+          <Button type="button" disabled={busy||featureLoading} onClick={()=>void submitApproval()}>{busy?(en?'Approving…':'核准處理中…'):(en?'Confirm approval':'確認核准並套用設定')}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </section>;
 }

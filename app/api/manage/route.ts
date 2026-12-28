@@ -351,10 +351,53 @@ async function handlePOST(r: Request){try{
     await db().prepare("UPDATE members SET alert_email_enabled=? WHERE email=?").bind(p.enabled?1:0,member.email).run();
   }else if(p.action==="memberReview"){
     requireAdmin();const email=required(p.email,254).toLowerCase();
-    reviewRegistration(getConnection(),email,String(p.decision),me.email,String(p.note||""));
+    const decision=String(p.decision);
+    const conn=getConnection();
+    const validatedGrants:Array<{grantType:'lab'|'device';targets:string[];start:string;end:string|null}>=[];
+    let validatedFeatures:string[]|undefined;
+    if(decision==="approve"){
+      if(p.grants!==undefined){
+        if(!Array.isArray(p.grants))throw new AppError(400,"資料授權參數格式不正確。");
+        for(const item of p.grants as Array<Record<string,unknown>>){
+          if(!item||typeof item!=="object"||!["lab","device"].includes(String(item.grantType)))throw new AppError(400,"請選擇正確的授權類型。");
+          const grantType=String(item.grantType) as "lab"|"device";
+          const targets=Array.isArray(item.targets)?[...new Set(item.targets.map(v=>typeof v==="string"?v.trim():"").filter(Boolean))]:[];
+          if(!targets.length)continue;
+          const start=instant(item.start);
+          const end=item.end?instant(item.end):null;
+          if(end&&start>end)throw new AppError(400,"結束時間必須晚於開始時間。");
+          const table=grantType==="lab"?"labs":"devices";
+          const existsStmt=conn.prepare(`SELECT 1 FROM ${table} WHERE id=?`);
+          for(const targetId of targets){if(!existsStmt.get(targetId))throw new AppError(400,`授權標的 ${targetId} 不存在，請重新整理後再試。`);}
+          validatedGrants.push({grantType,targets,start,end});
+        }
+      }
+      if(p.features!==undefined){
+        const {FEATURES}=await import("@/lib/feature-options.mjs");
+        const allowedIds=new Set(FEATURES.map((f:{id:string})=>f.id));
+        if(!Array.isArray(p.features)||p.features.some(f=>typeof f!=="string"||!allowedIds.has(f)))throw new AppError(400,"功能清單格式不正確。");
+        validatedFeatures=p.features as string[];
+      }
+    }
+    reviewRegistration(conn,email,decision,me.email,String(p.note||""));
+    if(decision==="approve"){
+      if(validatedGrants.length){
+        const {createBulkGrants,DataGrantError}=await import("@/lib/data-grants.mjs");
+        try{
+          for(const g of validatedGrants){
+            createBulkGrants(conn,me,{grantType:g.grantType,targets:g.targets,email,start:g.start,end:g.end,updateExisting:false});
+          }
+        }catch(e){if(e instanceof DataGrantError)throw new AppError(e.status,e.message);throw e;}
+      }
+      if(validatedFeatures!==undefined){
+        const {saveMemberFeatures,FeatureAccessError}=await import("@/lib/feature-access.mjs");
+        try{saveMemberFeatures(conn,me,{email,features:validatedFeatures});}
+        catch(e){if(e instanceof FeatureAccessError)throw new AppError(e.status,e.message);throw e;}
+      }
+    }
     setActivityAction(r,p.action,email);
     let notice="";
-    try{await registrationMailer().review(email,p.decision==="approve");}
+    try{await registrationMailer().review(email,decision==="approve");}
     catch{notice="審核結果已儲存，但通知信未寄出；請檢查 SMTP 設定 / Review saved, but the notification email could not be sent. Check SMTP settings.";}
     return Response.json({ok:true,notice},{headers:{"Cache-Control":"no-store"}});
   }else if(p.action==="profileUpdate"){
