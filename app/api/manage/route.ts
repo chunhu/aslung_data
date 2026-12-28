@@ -448,6 +448,7 @@ async function handlePOST(r: Request){try{
  try {
    await db().prepare("INSERT INTO members(email,user_id,name,nickname,role,active,password_hash) VALUES(?,?,?,?,?,1,?)").bind(email,crypto.randomUUID(),required(p.name),nickname,initialRole,hash).run();
    saveProfile(getConnection(),email,profile);
+   if(typeof p.adminNote==="string")saveAdminNote(getConnection(),email,p.adminNote);
    await db().prepare("COMMIT").run();
  } catch(e) {
    await db().prepare("ROLLBACK").run();
@@ -501,6 +502,7 @@ async function handlePOST(r: Request){try{
    }
    if(hash||newEmail!==originalEmail)await db().prepare("DELETE FROM sessions WHERE email=?").bind(newEmail).run();
    if(typeof p.country==="string")saveProfile(getConnection(),newEmail,profile);
+   if(typeof p.adminNote==="string")saveAdminNote(getConnection(),newEmail,p.adminNote);
    if(newEmail!==originalEmail){
      await db().prepare("UPDATE member_profiles SET email_verified_at=NULL,registration_status='pending_email',reviewed_at=NULL,reviewed_by=NULL,review_note='' WHERE email=? AND registration_status!='approved'").bind(newEmail).run();
      await db().prepare("DELETE FROM email_verifications WHERE email=?").bind(newEmail).run();
