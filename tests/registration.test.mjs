@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {initializeRegistrationSchema,registerMember,verifyRegistration,resendVerification,reviewRegistration,
-  rateLimitRegistration,validateProfile,saveProfile} from '../lib/registration.mjs';
+  saveAdminNote,rateLimitRegistration,validateProfile,saveProfile} from '../lib/registration.mjs';
 import {tokenHash,verifyPassword} from '../lib/passwords.mjs';
 import {COUNTRY_CODES,countryOptions} from '../lib/countries.mjs';
 import {buildDownloadSegments} from '../lib/download-segments.mjs';
@@ -119,4 +119,21 @@ test('country choices cover 249 unique ISO codes with Chinese and English names'
   assert.equal(COUNTRY_CODES.length,249);assert.equal(new Set(COUNTRY_CODES).size,249);
   assert.equal(countryOptions('en').find(c=>c.code==='TH').name,'Thailand');
   assert.ok(countryOptions('zh-Hant').find(c=>c.code==='TH').name.includes('泰'));
+});
+
+test('admin internal note can be saved before and during review without altering review_note',async()=>{
+  const d=database();
+  try{
+    await registerMember(d,input,{origin:'https://data.lunglab.rcec.sinica.edu.tw',verification:()=>async()=>{}});
+    saveAdminNote(d,input.email,'Internal check: verify lab PI');
+    let row=d.prepare('SELECT admin_note,review_note FROM member_profiles WHERE email=?').get(input.email);
+    assert.equal(row.admin_note,'Internal check: verify lab PI');
+    assert.equal(row.review_note,'');
+    d.prepare("UPDATE member_profiles SET email_verified_at=?,registration_status='pending_review' WHERE email=?").run(new Date().toISOString(),input.email);
+    reviewRegistration(d,input.email,'approve','admin@example.test','Welcome','Internal check: confirmed by PI');
+    row=d.prepare('SELECT admin_note,review_note,registration_status FROM member_profiles WHERE email=?').get(input.email);
+    assert.equal(row.registration_status,'approved');
+    assert.equal(row.review_note,'Welcome');
+    assert.equal(row.admin_note,'Internal check: confirmed by PI');
+  }finally{d.close();}
 });

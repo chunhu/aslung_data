@@ -2,7 +2,7 @@ import {grantOnlyRealtime,currentRealtimeGrants} from "@/lib/realtime-access.mjs
 import {limitedBody,limitedJson,HttpSecurityError} from "@/lib/http-security.mjs";
 import {auditOperation,setActivityAction} from "@/lib/activity-server";
 import {getConnection} from "@/lib/store.mjs";
-import {validateProfile,saveProfile,reviewRegistration,RegistrationError} from "@/lib/registration.mjs";
+import {validateProfile,saveProfile,saveAdminNote,reviewRegistration,RegistrationError} from "@/lib/registration.mjs";
 import {registrationMailer} from "@/lib/registration-mail";
 import crypto from "node:crypto";
 import {ADMIN_REALTIME_INTERVALS, normalizeRealtimeInterval, normalizeRealtimeCacheSeconds, validRealtimeCacheSeconds} from "@/lib/realtime-settings.mjs";
@@ -105,7 +105,7 @@ export async function GET(request:Request){try{
  if(!scopes.includes(scope))throw new AppError(400,'無效的工作空間頁面。');
  if(m.role==='basic'){
    if(!['full','bootstrap','news','articles','docs','messages','wbgt','files'].includes(scope))throw new AppError(403,'一般會員僅可使用最新消息、文章專區、功能說明文件、檔案專區、站內信與授權功能。');
-   return Response.json({scope,featureAccess:m.feature_access,me:{email:m.email,name:m.name,role:m.role,login_count:m.login_count||0,...(await db().prepare('SELECT * FROM member_profiles WHERE email=?').bind(m.email).first()||{})},isMaintainer:false,realtimeDeviceIds:[],summary:null,devices:[],downloadSegments:[],members:[],grants:[],locations:[],tokens:[],files:[],fileGrants:[],labs:[],maintainers:[],alertChecks:[],alertLogs:[],grantRequests:[],alertSettings:{},connected:false,siteStats:getSiteStats()},{headers:{'Cache-Control':'no-store'}});
+   return Response.json({scope,featureAccess:m.feature_access,me:{email:m.email,name:m.name,role:m.role,login_count:m.login_count||0,...(await db().prepare('SELECT country,institution,project_name,project_summary,requested_access,language,registration_status,registered_at,email_verified_at,reviewed_at,reviewed_by,review_note FROM member_profiles WHERE email=?').bind(m.email).first()||{})},isMaintainer:false,realtimeDeviceIds:[],summary:null,devices:[],downloadSegments:[],members:[],grants:[],locations:[],tokens:[],files:[],fileGrants:[],labs:[],maintainers:[],alertChecks:[],alertLogs:[],grantRequests:[],alertSettings:{},connected:false,siteStats:getSiteStats()},{headers:{'Cache-Control':'no-store'}});
  }
  const needs=(...pages:string[])=>scope==='full'?pages.some(page=>isAdmin||m.feature_access?.[page]!==false):pages.includes(scope);
  const needDevices=needs('realtime','data','devices','permissions','locations','labs','maintainers','alerts','members');
@@ -281,7 +281,7 @@ export async function GET(request:Request){try{
    }
    }
  }
- const members=isAdmin&&needMembers?(await db().prepare("SELECT m.email,m.name,m.nickname,m.role,m.active,m.alert_email_enabled,m.login_count,m.last_login_at,p.country,p.institution,p.project_name,p.project_summary,p.requested_access,p.registration_status,p.registered_at,p.email_verified_at,p.reviewed_at,p.reviewed_by,p.review_note FROM members m LEFT JOIN member_profiles p ON p.email=m.email ORDER BY CASE WHEN p.registration_status='pending_review' THEN 0 ELSE 1 END,m.role,m.email").all()).results:[];
+ const members=isAdmin&&needMembers?(await db().prepare("SELECT m.email,m.name,m.nickname,m.role,m.active,m.alert_email_enabled,m.login_count,m.last_login_at,p.country,p.institution,p.project_name,p.project_summary,p.requested_access,p.registration_status,p.registered_at,p.email_verified_at,p.reviewed_at,p.reviewed_by,p.review_note,p.admin_note FROM members m LEFT JOIN member_profiles p ON p.email=m.email ORDER BY CASE WHEN p.registration_status='pending_review' THEN 0 ELSE 1 END,m.role,m.email").all()).results:[];
  const totalLogins=((await db().prepare("SELECT COALESCE(SUM(login_count), 0) as total FROM members").first()) as any)?.total || 0;
  const grants=isAdmin&&needGrants?(await db().prepare(`
   SELECT g.*, l.location_name, l.city_name, l.town_name,
@@ -330,7 +330,7 @@ export async function GET(request:Request){try{
    scope, featureAccess:m.feature_access, realtimeDeviceIds, isMaintainer:navMaintainer,
    dataModes,
    summary:isAdmin?{devices:(await db().prepare('SELECT COUNT(*) n FROM devices').first())?.n||0,members:(await db().prepare("SELECT COUNT(*) n FROM members WHERE active=1 AND role='member'").first())?.n||0,grants:(await db().prepare('SELECT COUNT(*) n FROM grants').first())?.n||0}:null,
-   me:{alert_email_enabled:((await db().prepare("SELECT alert_email_enabled FROM members WHERE email=?").bind(m.email).first()) as any)?.alert_email_enabled ?? 1,email:m.email,name:m.name,role:m.role,allowMaintainerNameMatch:m.allowMaintainerNameMatch,login_count:m.login_count||0,last_login_at:m.last_login_at||null,...(await db().prepare("SELECT * FROM member_profiles WHERE email=?").bind(m.email).first()||{})},
+   me:{alert_email_enabled:((await db().prepare("SELECT alert_email_enabled FROM members WHERE email=?").bind(m.email).first()) as any)?.alert_email_enabled ?? 1,email:m.email,name:m.name,role:m.role,allowMaintainerNameMatch:m.allowMaintainerNameMatch,login_count:m.login_count||0,last_login_at:m.last_login_at||null,...(await db().prepare("SELECT country,institution,project_name,project_summary,requested_access,language,registration_status,registered_at,email_verified_at,reviewed_at,reviewed_by,review_note FROM member_profiles WHERE email=?").bind(m.email).first()||{})},
    devices,downloadSegments:permittedSegments,members,grants,locations:visibleLocations,tokens,files,fileGrants,
    labs,maintainers:visibleMaintainers,alertSettings:isAdmin?alertSettings:{realtime_interval_secs:alertSettings.realtime_interval_secs},alertChecks,alertLogs,grantRequests,totalLogins,siteStats,
    connected:!!(config().url&&config().token)
@@ -379,7 +379,7 @@ async function handlePOST(r: Request){try{
         validatedFeatures=p.features as string[];
       }
     }
-    reviewRegistration(conn,email,decision,me.email,String(p.note||""));
+    reviewRegistration(conn,email,decision,me.email,String(p.note||""),typeof p.adminNote==="string"?p.adminNote:undefined);
     if(decision==="approve"){
       if(validatedGrants.length){
         const {createBulkGrants,DataGrantError}=await import("@/lib/data-grants.mjs");
@@ -400,6 +400,11 @@ async function handlePOST(r: Request){try{
     try{await registrationMailer().review(email,decision==="approve");}
     catch{notice="審核結果已儲存，但通知信未寄出；請檢查 SMTP 設定 / Review saved, but the notification email could not be sent. Check SMTP settings.";}
     return Response.json({ok:true,notice},{headers:{"Cache-Control":"no-store"}});
+  }else if(p.action==="memberAdminNote"){
+    requireAdmin();const email=required(p.email,254).toLowerCase();
+    saveAdminNote(getConnection(),email,String(p.adminNote??""));
+    setActivityAction(r,p.action,email);
+    return Response.json({ok:true},{headers:{"Cache-Control":"no-store"}});
   }else if(p.action==="profileUpdate"){
     saveProfile(getConnection(),me.email,validateProfile(p,false));
   }else if(p.action==="tokenCreate"){const token="aslung_"+crypto.randomBytes(24).toString("hex");await db().prepare("INSERT INTO api_tokens(id,email,created_at) VALUES(?,?,?)").bind(token,me.email,new Date().toISOString()).run();}else if(p.action==="tokenDelete"){await db().prepare("DELETE FROM api_tokens WHERE id=? AND email=?").bind(String(p.id),me.email).run();}else if(p.action==="device"){requireAdmin();const id=required(p.id,80);if(!/^[A-Za-z0-9_-]+$/.test(id))throw new AppError(400,"ASLUNG ID 只能使用英文、數字、底線與連字號。");const status=p.status?String(p.status):"DEPLOYED";await db().prepare("INSERT INTO devices(id,name,location,description,status) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET description=excluded.description, status=excluded.status").bind(id,"","",String(p.description??"").slice(0,1000),status).run();const labId=String(p.labId||"").trim();const currentLoc=await db().prepare("SELECT id, lab_id FROM device_locations WHERE aslung_id=? AND active=1").bind(id).first();if(status==="STANDBY"||status==="MAINTENANCE"||status==="RETIRED"||status==="LOST"){if(currentLoc){const now=new Date().toISOString();await db().prepare("UPDATE device_locations SET end_time=?, active=0 WHERE id=?").bind(now,currentLoc.id).run();}}else if(labId){if(!currentLoc||currentLoc.lab_id!==labId){const now=new Date().toISOString();if(currentLoc)await db().prepare("UPDATE device_locations SET end_time=?, active=0 WHERE id=?").bind(now,currentLoc.id).run();await db().prepare("INSERT INTO device_locations(lab_id,aslung_id,start_time,active) VALUES(?,?,?,1)").bind(labId,id,now).run();}}else if(currentLoc){const now=new Date().toISOString();await db().prepare("UPDATE device_locations SET end_time=?, active=0 WHERE id=?").bind(now,currentLoc.id).run();}await syncDeviceStatusesAndLocations();}else if(p.action==="deviceStatus"){requireAdmin();const id=required(p.id);const status=String(p.status||"STANDBY");if(status==="STANDBY"||status==="MAINTENANCE"||status==="RETIRED"||status==="LOST"){const now=new Date().toISOString();await db().prepare("UPDATE device_locations SET end_time=?, active=0 WHERE aslung_id=? AND active=1").bind(now,id).run();}await db().prepare("UPDATE devices SET status=? WHERE id=?").bind(status,id).run();await syncDeviceStatusesAndLocations();}

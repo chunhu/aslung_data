@@ -13,16 +13,17 @@ import {Textarea} from '@/components/ui/textarea';
 
 type Applicant=MemberProfile&{email:string;name:string;nickname?:string|null;active:number;role?:string};
 type GrantBatch={grantType:'lab'|'device';targets:string[];start:string;end:string|null};
-type ReviewOptions={grants?:GrantBatch[];features?:string[]};
+type ReviewOptions={grants?:GrantBatch[];features?:string[];adminNote?:string};
 type DeviceItem={id:string;location?:string|null;status?:string};
 type LabItem={id:string;location_name?:string|null;city_name?:string|null;town_name?:string|null;description?:string|null};
 
-export default function RegistrationReviews({members,devices=[],labs=[],timezone='Asia/Taipei',api,busy,isEnglish:en,onReview,onGrant,mailConfigured,onMailSettings,notifyEmails=[],onSaveNotifyEmails}:{members:Applicant[];devices?:DeviceItem[];labs?:LabItem[];timezone?:string;api?:(url:string,init?:RequestInit)=>Promise<any>;busy:boolean;isEnglish:boolean;
-  mailConfigured:boolean;onMailSettings:()=>void;onReview:(email:string,decision:string,note:string,options?:ReviewOptions)=>Promise<boolean>;onGrant:(email:string)=>void;notifyEmails?:string[];onSaveNotifyEmails?:(emails:string[])=>Promise<boolean>}) {
-  const [filter,setFilter]=useState('pending_review'),[search,setSearch]=useState(''),[notes,setNotes]=useState<Record<string,string>>({});
+export default function RegistrationReviews({members,devices=[],labs=[],timezone='Asia/Taipei',api,busy,isEnglish:en,onReview,onSaveAdminNote,onGrant,mailConfigured,onMailSettings,notifyEmails=[],onSaveNotifyEmails}:{members:Applicant[];devices?:DeviceItem[];labs?:LabItem[];timezone?:string;api?:(url:string,init?:RequestInit)=>Promise<any>;busy:boolean;isEnglish:boolean;
+  mailConfigured:boolean;onMailSettings:()=>void;onReview:(email:string,decision:string,note:string,options?:ReviewOptions)=>Promise<boolean>;onSaveAdminNote?:(email:string,adminNote:string)=>Promise<boolean>;onGrant:(email:string)=>void;notifyEmails?:string[];onSaveNotifyEmails?:(emails:string[])=>Promise<boolean>}) {
+  const [filter,setFilter]=useState('pending_review'),[search,setSearch]=useState(''),[notes,setNotes]=useState<Record<string,string>>({}),[adminNotes,setAdminNotes]=useState<Record<string,string>>({});
   const [selectedNotify,setSelectedNotify]=useState<string[]>(notifyEmails);
   const [approving,setApproving]=useState<Applicant|null>(null);
   const [approveNote,setApproveNote]=useState('');
+  const [approveAdminNote,setApproveAdminNote]=useState('');
   const [grantLabs,setGrantLabs]=useState<string[]>([]);
   const [grantDevices,setGrantDevices]=useState<string[]>([]);
   const [grantStart,setGrantStart]=useState('');
@@ -43,6 +44,7 @@ export default function RegistrationReviews({members,devices=[],labs=[],timezone
   async function openApproveDialog(applicant:Applicant){
     setApproving(applicant);
     setApproveNote(notes[applicant.email]||'');
+    setApproveAdminNote(adminNotes[applicant.email]??applicant.admin_note??'');
     setGrantLabs([]);
     setGrantDevices([]);
     setGrantStart(formatInTimeZone(new Date(),timezone,"yyyy-MM-dd'T'00:00"));
@@ -84,7 +86,8 @@ export default function RegistrationReviews({members,devices=[],labs=[],timezone
     const featuresChanged=initSet.size!==curSet.size||[...initSet].some(id=>!curSet.has(id));
     const ok=await onReview(approving.email,'approve',approveNote,{
       ...(grants.length?{grants}:{}),
-      ...(featuresChanged?{features:selectedFeatures}:{})
+      ...(featuresChanged?{features:selectedFeatures}:{}),
+      adminNote:approveAdminNote
     });
     if(ok)setApproving(null);
   }
@@ -119,10 +122,17 @@ export default function RegistrationReviews({members,devices=[],labs=[],timezone
         <div><dt className="text-slate-500">{en?'Email verified':'Email 驗證時間'}</dt><dd>{m.email_verified_at||labels.pending_email}</dd></div>
       </dl>
       {m.review_note&&<p className="text-sm whitespace-pre-wrap break-words">{en?'Review note: ':'審核備註：'}{m.review_note}</p>}
+      <div className="rounded-md border border-amber-200 bg-amber-50/50 p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <Label className="text-xs font-semibold text-amber-900">{en?'Admin internal note (admins only)':'管理員內部備註（僅管理員可見）'}</Label>
+          {onSaveAdminNote&&<Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>void onSaveAdminNote(m.email,adminNotes[m.email]??m.admin_note??'')}>{en?'Save note':'儲存內部備註'}</Button>}
+        </div>
+        <Textarea aria-label={(en?'Admin internal note: ':'管理員內部備註：')+m.email} maxLength={2000} rows={2} placeholder={en?'Internal remarks visible only to administrators (up to 2,000 characters)':'僅管理員可見的備註說明，申請人與一般會員無法查看（選填，上限 2,000 字）'} value={adminNotes[m.email]??m.admin_note??''} onChange={e=>setAdminNotes({...adminNotes,[m.email]:e.target.value})}/>
+      </div>
       {['pending_review','rejected'].includes(m.registration_status||'')&&<div className="space-y-2">
         <Textarea aria-label={(en?'Review note: ':'審核備註：')+m.email} maxLength={1000} rows={2} placeholder={en?'Review note (optional, up to 1,000 characters)':'審核備註（選填，上限 1,000 字）'} value={notes[m.email]||''} onChange={e=>setNotes({...notes,[m.email]:e.target.value})}/>
         <div className="flex gap-2"><Button type="button" disabled={busy||!m.email_verified_at} onClick={()=>void openApproveDialog(m)}>{en?'Approve account':'核准帳號'}</Button>
-          {m.registration_status==='pending_review'&&<Button type="button" variant="outline" disabled={busy} onClick={()=>void onReview(m.email,'reject',notes[m.email]||'')}>{en?'Reject application':'不予核准'}</Button>}</div>
+          {m.registration_status==='pending_review'&&<Button type="button" variant="outline" disabled={busy} onClick={()=>void onReview(m.email,'reject',notes[m.email]||'',{adminNote:adminNotes[m.email]??m.admin_note??''})}>{en?'Reject application':'不予核准'}</Button>}</div>
       </div>}
       {m.registration_status==='approved'&&m.active===1&&<Button type="button" variant="outline" disabled={busy} onClick={()=>onGrant(m.email)}>{en?'Assign data permissions':'設定資料授權'}</Button>}
     </article>)}
@@ -140,6 +150,10 @@ export default function RegistrationReviews({members,devices=[],labs=[],timezone
           <div className="space-y-1.5">
             <Label>{en?'Review note (optional)':'審核備註（選填）'}</Label>
             <Textarea maxLength={1000} rows={2} value={approveNote} onChange={e=>setApproveNote(e.target.value)} placeholder={en?'Review note (optional, up to 1,000 characters)':'審核備註（選填，上限 1,000 字）'}/>
+          </div>
+          <div className="space-y-1.5 rounded-md border border-amber-200 bg-amber-50/50 p-3">
+            <Label className="text-amber-900">{en?'Admin internal note (admins only)':'管理員內部備註（僅管理員可見）'}</Label>
+            <Textarea maxLength={2000} rows={2} value={approveAdminNote} onChange={e=>setApproveAdminNote(e.target.value)} placeholder={en?'Internal remarks visible only to administrators (up to 2,000 characters)':'僅管理員可見的備註說明（選填，上限 2,000 字）'}/>
           </div>
           <div className="space-y-3 rounded-lg border p-3.5">
             <div className="font-semibold text-slate-800">{en?'1. Data authorization (optional)':'1. 資料授權（選填，可核准時一併指派）'}</div>

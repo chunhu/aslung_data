@@ -3,7 +3,7 @@ import {Label} from '@/components/ui/label';
 import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 export type MemberProfile={country?:string;institution?:string;project_name?:string;project_summary?:string;requested_access?:string;
-  registration_status?:string;registered_at?:string;email_verified_at?:string;reviewed_at?:string;reviewed_by?:string;review_note?:string};
+  registration_status?:string;registered_at?:string;email_verified_at?:string;reviewed_at?:string;reviewed_by?:string;review_note?:string;admin_note?:string};
 
 export default function MemberProfileFields({profile={},required=false,isEnglish=false}:{profile?:MemberProfile;required?:boolean;isEnglish?:boolean}) {
   const mark=required?' *':'';
