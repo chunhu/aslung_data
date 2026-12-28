@@ -13,7 +13,8 @@ import {Textarea} from '@/components/ui/textarea';
 
 type Applicant=MemberProfile&{email:string;name:string;nickname?:string|null;active:number;role?:string};
 type GrantBatch={grantType:'lab'|'device';targets:string[];start:string;end:string|null};
-type ReviewOptions={grants?:GrantBatch[];features?:string[];adminNote?:string};
+type ReviewOptions={grants?:GrantBatch[];features?:string[];groupIds?:string[];adminNote?:string};
+type GroupItem={id:string;name:string;data_modes?:string[]};
 type DeviceItem={id:string;location?:string|null;status?:string};
 type LabItem={id:string;location_name?:string|null;city_name?:string|null;town_name?:string|null;description?:string|null};
 
@@ -32,6 +33,9 @@ export default function RegistrationReviews({members,devices=[],labs=[],timezone
   const [featureError,setFeatureError]=useState('');
   const [initialFeatures,setInitialFeatures]=useState<string[]>([]);
   const [selectedFeatures,setSelectedFeatures]=useState<string[]>([]);
+  const [groupsList,setGroupsList]=useState<GroupItem[]>([]);
+  const [initialGroupIds,setInitialGroupIds]=useState<string[]>([]);
+  const [selectedGroupIds,setSelectedGroupIds]=useState<string[]>([]);
   const memberFeatures=FEATURES.filter(f=>roleFeatureAllowed('member',f.id));
   const adminCandidates=members.filter(m=>m.role==='admin'&&m.active===1&&!m.email.endsWith('@local.aslung'));
   const applications=members.filter(m=>m.registered_at);
@@ -52,6 +56,9 @@ export default function RegistrationReviews({members,devices=[],labs=[],timezone
     const fallback=memberFeatures.map(f=>f.id);
     setInitialFeatures(fallback);
     setSelectedFeatures(fallback);
+    setGroupsList([]);
+    setInitialGroupIds([]);
+    setSelectedGroupIds([]);
     setFeatureError('');
     if(!api)return;
     setFeatureLoading(true);
@@ -65,6 +72,11 @@ export default function RegistrationReviews({members,devices=[],labs=[],timezone
       }).map(f=>f.id);
       setInitialFeatures(defaults);
       setSelectedFeatures(defaults);
+      const allGroups=(state?.groups||[]) as Array<GroupItem&{emails?:string[]}>;
+      setGroupsList(allGroups.map(g=>({id:g.id,name:g.name,data_modes:g.data_modes||[]})));
+      const memberGroups=allGroups.filter(g=>(g.emails||[]).some(e=>e.toLowerCase()===applicant.email.toLowerCase())).map(g=>g.id);
+      setInitialGroupIds(memberGroups);
+      setSelectedGroupIds(memberGroups);
     }catch(e:any){
       setFeatureError(e?.message||(en?'Failed to load feature defaults':'無法載入功能存取預設值'));
     }finally{
@@ -84,9 +96,13 @@ export default function RegistrationReviews({members,devices=[],labs=[],timezone
     const initSet=new Set(initialFeatures);
     const curSet=new Set(selectedFeatures);
     const featuresChanged=initSet.size!==curSet.size||[...initSet].some(id=>!curSet.has(id));
+    const initGrpSet=new Set(initialGroupIds);
+    const curGrpSet=new Set(selectedGroupIds);
+    const groupsChanged=initGrpSet.size!==curGrpSet.size||[...initGrpSet].some(id=>!curGrpSet.has(id));
     const ok=await onReview(approving.email,'approve',approveNote,{
       ...(grants.length?{grants}:{}),
       ...(featuresChanged?{features:selectedFeatures}:{}),
+      ...(groupsChanged?{groupIds:selectedGroupIds}:{}),
       adminNote:approveAdminNote
     });
     if(ok)setApproving(null);
@@ -193,6 +209,25 @@ export default function RegistrationReviews({members,devices=[],labs=[],timezone
                 <span>{f.label}</span>
               </label>)}
             </div>
+          </div>
+          <div className="space-y-3 rounded-lg border p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-slate-800">{en?'3. Data / member groups (optional)':'3. 所屬資料／會員群組（選填）'}</span>
+              {groupsList.length>0&&<div className="flex gap-2 text-xs">
+                <button type="button" className="text-teal-700 underline" disabled={busy||featureLoading} onClick={()=>setSelectedGroupIds(groupsList.map(g=>g.id))}>{en?'Select all':'全選'}</button>
+                <button type="button" className="text-slate-500 underline" disabled={busy||featureLoading} onClick={()=>setSelectedGroupIds([])}>{en?'Clear':'清除'}</button>
+              </div>}
+            </div>
+            {featureLoading?<p className="text-xs text-slate-500">{en?'Loading groups…':'正在載入群組清單…'}</p>
+              :groupsList.length===0?<p className="text-xs text-slate-500">{en?'No groups created yet.':'尚未建立任何資料／會員群組。'}</p>
+              :<div className="grid sm:grid-cols-2 gap-2">
+                {groupsList.map(g=><label key={g.id} className="inline-flex items-center gap-2 rounded border px-2.5 py-1.5 cursor-pointer hover:bg-slate-50">
+                  <input type="checkbox" className="accent-teal-700" disabled={busy||featureLoading} checked={selectedGroupIds.includes(g.id)} onChange={e=>{
+                    setSelectedGroupIds(prev=>e.target.checked?[...new Set([...prev,g.id])]:prev.filter(x=>x!==g.id));
+                  }}/>
+                  <span className="min-w-0 flex-1 break-words">{g.name}{g.data_modes&&g.data_modes.length>0&&<span className="ml-1.5 text-[11px] text-slate-500">({g.data_modes.join(', ')})</span>}</span>
+                </label>)}
+              </div>}
           </div>
         </div>}
         <DialogFooter>

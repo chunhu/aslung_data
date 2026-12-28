@@ -355,6 +355,7 @@ async function handlePOST(r: Request){try{
     const conn=getConnection();
     const validatedGrants:Array<{grantType:'lab'|'device';targets:string[];start:string;end:string|null}>=[];
     let validatedFeatures:string[]|undefined;
+    let validatedGroupIds:string[]|undefined;
     if(decision==="approve"){
       if(p.grants!==undefined){
         if(!Array.isArray(p.grants))throw new AppError(400,"資料授權參數格式不正確。");
@@ -378,6 +379,17 @@ async function handlePOST(r: Request){try{
         if(!Array.isArray(p.features)||p.features.some(f=>typeof f!=="string"||!allowedIds.has(f)))throw new AppError(400,"功能清單格式不正確。");
         validatedFeatures=p.features as string[];
       }
+      if(p.groupIds!==undefined){
+        if(!Array.isArray(p.groupIds)||p.groupIds.length>1000||p.groupIds.some(g=>typeof g!=="string"))throw new AppError(400,"群組名單格式不正確。");
+        const ids=[...new Set((p.groupIds as string[]).map(g=>g.trim()).filter(Boolean))];
+        if(ids.length){
+          const {ensureFeatureAccessSchema}=await import("@/lib/feature-access.mjs");
+          ensureFeatureAccessSchema(conn);
+          const existsGroup=conn.prepare("SELECT 1 FROM file_groups WHERE id=?");
+          for(const gid of ids){if(!existsGroup.get(gid))throw new AppError(400,`群組 ${gid} 不存在，請重新整理後再試。`);}
+        }
+        validatedGroupIds=ids;
+      }
     }
     reviewRegistration(conn,email,decision,me.email,String(p.note||""),typeof p.adminNote==="string"?p.adminNote:undefined);
     if(decision==="approve"){
@@ -392,6 +404,11 @@ async function handlePOST(r: Request){try{
       if(validatedFeatures!==undefined){
         const {saveMemberFeatures,FeatureAccessError}=await import("@/lib/feature-access.mjs");
         try{saveMemberFeatures(conn,me,{email,features:validatedFeatures});}
+        catch(e){if(e instanceof FeatureAccessError)throw new AppError(e.status,e.message);throw e;}
+      }
+      if(validatedGroupIds!==undefined){
+        const {saveMemberGroups,FeatureAccessError}=await import("@/lib/feature-access.mjs");
+        try{saveMemberGroups(conn,me,{email,group_ids:validatedGroupIds});}
         catch(e){if(e instanceof FeatureAccessError)throw new AppError(e.status,e.message);throw e;}
       }
     }
