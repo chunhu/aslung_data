@@ -41,6 +41,7 @@ import {visibleRealtimeRows,mergeRealtimeRows} from "@/lib/realtime-discovery.mj
 import {ADMIN_REALTIME_INTERVALS, MEMBER_REALTIME_INTERVALS, normalizeRealtimeInterval} from "@/lib/realtime-settings.mjs";
 import {useState,useEffect,useCallback,useRef,useMemo} from "react";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import {MAX_MEMBER_RANGE_MS, groupTargetsByMonth} from "@/lib/month-split.mjs";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import useAppLanguage from "@/components/useAppLanguage";
 import FontSizeAdjuster from "@/components/FontSizeAdjuster";
@@ -686,20 +687,27 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
   async function queueDownload(format:string,targets:{id:string;segment?:string;start:string;end:string}[]){
     setBusy(true);
     try{
-      await request('/api/aslung-exports',{
-        method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({
-          format:format==='csv'||format==='csvzip'?'csvzip':'jsonzip',mode:calibrationMode,
-          ...(effectiveLocalTz!=='UTC'?{local_tz:effectiveLocalTz}:{}),
-          targets:targets.map(target=>({
-            ...target,snapshot:page?.calibration===calibrationMode&&queried?.id===target.id&&
-              queried.segment_id===target.segment&&queried.start===target.start&&queried.end===target.end
-              ?page.calibration_snapshot:undefined,
-          })),
-        }),
-      });
+      const exportFormat=format==='csv'||format==='csvzip'?'csvzip':'jsonzip';
+      const needsMonthlySplit=!admin&&targets.some(t=>Date.parse(t.end)-Date.parse(t.start)>MAX_MEMBER_RANGE_MS);
+      const batches=needsMonthlySplit?groupTargetsByMonth(targets,tz):[{month:'',targets}];
+      for(const batch of batches){
+        await request('/api/aslung-exports',{
+          method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({
+            format:exportFormat,mode:calibrationMode,
+            ...(effectiveLocalTz!=='UTC'?{local_tz:effectiveLocalTz}:{}),
+            targets:batch.targets.map((target:any)=>({
+              ...target,snapshot:page?.calibration===calibrationMode&&queried?.id===target.id&&
+                queried.segment_id===target.segment&&queried.start===target.start&&queried.end===target.end
+                ?page.calibration_snapshot:undefined,
+            })),
+          }),
+        });
+      }
       refreshExportJobs();
-      toast.success(isEn?'Download job queued':'已加入背景下載工作');
+      toast.success(needsMonthlySplit
+        ?(isEn?`Split into ${batches.length} monthly background download jobs (${batches.map(b=>b.month).join(', ')})`:`已依月份自動拆分為 ${batches.length} 筆背景下載工作（${batches.map(b=>b.month).join('、')}）`)
+        :(isEn?'Download job queued':'已加入背景下載工作'));
     }catch(error){
       restoreDefaultDataMode(error);
       toast.error((error as Error).message);
@@ -944,7 +952,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
  {section==="data"&&<><section className="panel query-panel"><div className="panel-title flex flex-wrap items-center justify-between gap-3"><div><span><Search size={18}/> {isEn?"Query filters":"查詢條件"}</span><small className="ml-2">{isEn?`Times in ${tz}`:`時間以所選時區 (${tz}) 計算`}</small></div><div className="flex flex-wrap items-center gap-2"><label className="inline-flex items-center gap-1.5 text-xs text-slate-600"><span>{isEn?"Export/Display TZ:":"時間轉換時區："}</span><select className="h-8 rounded border bg-white px-2 text-xs text-slate-800" value={queryTzMode} onChange={e=>{const v=e.target.value as "browser"|"workspace"|"utc";setQueryTzMode(v);localStorage.setItem("aslung_query_tz_mode",v);}}><option value="browser">{isEn?`Browser (${browserTz}) + UTC+0`:`瀏覽器預設 (${browserTz}) · 保留 UTC+0`}</option><option value="workspace">{isEn?`Header (${tz}) + UTC+0`:`右上角時區 (${tz}) · 保留 UTC+0`}</option><option value="utc">{isEn?"UTC+0 only":"不轉換（僅 UTC+0）"}</option></select></label><DataFieldGuideLink isEnglish={isEn}/>{!admin&&<Button type="button" variant="outline" size="sm" className="h-8 gap-1 text-teal-700 border-teal-300 hover:bg-teal-50" onClick={()=>{setRequestType("lab");setRequestAslungId("");setRequestLabId("");setRequestReason("");setModal("requestGrant")}}><KeyRound size={14}/>{isEn ? "Request Data Access" : "申請資料授權"}{grantRequests.filter(r=>r.status==="PENDING").length>0&&<span className="ml-1 px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">{grantRequests.filter(r=>r.status==="PENDING").length}</span>}</Button>}</div></div><form onSubmit={e=>{e.preventDefault();handleExecuteQuery();}} className="query-form"><div><Label>ASLUNG ID</Label><p className="mb-1 text-xs text-slate-500">{isEn ? `${new Set(downloadDevices.map(d=>d.id)).size} devices / ${downloadDevices.length} tracking segments` : `${new Set(downloadDevices.map(d=>d.id)).size} 台設備／${downloadDevices.length} 個追蹤區段`}</p><DeviceMultiSelect options={deviceDownloadOptions} value={selectedDeviceIds} onValueChange={selectDownloadDevices} disabled={busy} isEnglish={isEn}/></div><div><Label htmlFor="start">{isEn?"Start time":"開始時間"}</Label><Input id="start" type="datetime-local" required value={start} onChange={e=>setStart(e.target.value)}/></div><div><Label htmlFor="end">{isEn?"End time":"結束時間"}</Label><Input id="end" type="datetime-local" required value={end} onChange={e=>setEnd(e.target.value)}/></div><div><Label htmlFor="data-calibration">{isEn?"Calibration":"資料校正"}</Label><select id="data-calibration" className="h-11 w-full rounded-md border bg-white px-3 text-sm" disabled={busy} value={calibrationMode} onChange={e=>{setCalibrationMode(e.target.value as DataMode);setPage(null);setQueried(null);setQueryFeedback(null);}}>{availableDataModes.map(mode=><option key={mode.id} value={mode.id}>{isEn?mode.en:mode.zh}</option>)}</select></div><Button key={batchSelection ? "batch-submit" : "single-submit"} disabled={busy||!id||(batchSelection&&!canExportData(state?.me))} type="submit" className="h-11"><Search size={16}/>{busy?(isEn?"Processing…":"處理中…"):batchSelection?(isEn?"Export CSV (ZIP)":"打包下載 CSV (ZIP)"):(isEn?"Query data":"查詢資料")}</Button></form>{!batchSelection&&queryFeedback&&<div role={queryFeedback.kind==="error"?"alert":"status"} aria-live={queryFeedback.kind==="error"?"assertive":"polite"} className={cn("mt-4 rounded-lg border px-4 py-3 text-sm leading-6 whitespace-pre-wrap break-words",queryFeedback.kind==="error"?"border-red-200 bg-red-50 text-red-900":"border-teal-200 bg-teal-50 text-teal-900")}><p className="font-semibold">{queryFeedback.kind==="error"?(isEn?"Query failed":"查詢未完成"):queryFeedback.kind==="loading"?(isEn?"Querying…":"查詢中…"):(isEn?"Query complete":"查詢完成")}</p><p>{queryFeedback.message}</p>{queryFeedback.backfill&&<div className="mt-2 flex flex-wrap items-center gap-3">
    <progress className="h-2 w-full max-w-56 accent-teal-700" value={queryFeedback.backfill.completed} max={queryFeedback.backfill.total} aria-label={isEn?"Calibration progress":"清理與校正補算進度"}/>
    <Button type="button" size="sm" variant="outline" onClick={()=>dataQuery.current?.abort()}>{isEn?"Continue in background":"在背景繼續"}</Button>
-   </div>}</div>}<p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">{isEn?"Completed cleaning + calibration uses existing archives first. On the local server, missing periods are calculated and saved in the background when applicable coefficients are available.":"「已完成清理與校正（六項規則）」優先使用既有成果。本機模式下，尚未封存且有適用係數的區間會在背景補算並封存。"}</p>{batchSelection ? (
+   </div>}</div>}<p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">{isEn?"Completed cleaning + calibration uses existing archives first. On the local server, missing periods are calculated and saved in the background when applicable coefficients are available.":"「已完成清理與校正（六項規則）」優先使用既有成果。本機模式下，尚未封存且有適用係數的區間會在背景補算並封存。"}</p>{!admin&&canExportData(state?.me)&&selectedDeviceIds.length>0&&start&&end&&(()=>{try{const sMs=Date.parse(zoned(start)),eMs=Date.parse(zoned(end));if(!Number.isFinite(sMs)||!Number.isFinite(eMs)||eMs-sMs<=MAX_MEMBER_RANGE_MS)return null;const months=groupTargetsByMonth([{id:'_preview',start:new Date(sMs).toISOString(),end:new Date(eMs).toISOString()}],tz);return <div className="mt-3 rounded-lg border border-teal-200 bg-teal-50/70 p-3 text-xs text-teal-900 flex flex-wrap items-center justify-between gap-3"><span>{isEn?`Selected range exceeds 31 days. Click below to split automatically into ${months.length} monthly background download jobs (${months.map(m=>m.month).join(', ')}).`:`所選期間超過 31 天（一般會員單次上限），系統可自動依月份拆分為 ${months.length} 筆背景下載工作（${months.map(m=>m.month).join('、')}）：`}</span><div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>handleExecuteDownload("csvzip")}>{isEn?"Auto-split monthly CSV ZIP":"依月份拆單下載 CSV ZIP"}</Button><Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>handleExecuteDownload("jsonzip")}>{isEn?"Auto-split monthly JSON ZIP":"依月份拆單下載 JSON ZIP"}</Button></div></div>;}catch{return null;}})()}{batchSelection ? (
   <div className="permission-note bg-teal-50/70 border border-teal-200 text-teal-900 p-3 rounded-lg text-xs space-y-1 mt-3">
     <div className="flex items-center gap-1.5 font-bold">
       <FolderDown size={15} className="text-teal-700" />
