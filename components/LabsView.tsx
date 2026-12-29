@@ -18,6 +18,7 @@ export interface Lab {
   source: string;
   command: string;
   created_at: string;
+  active_device_count?: number;
 }
 
 interface LabsViewProps {
@@ -149,7 +150,7 @@ export default function LabsView({
             </TableHeader>
             <TableBody>
               {pagedLabs.map((l, idx) => {
-                const activeDeviceCount = activeCountsByLab.get(l.id) || 0;
+                const activeDeviceCount = l.active_device_count ?? (activeCountsByLab.get(l.id) || 0);
                 return (
                   <TableRow key={l.id}>
                     <TableCell className="text-center font-mono text-xs text-slate-500">{(safePage - 1) * pageSize + idx + 1}</TableCell>

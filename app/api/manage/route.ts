@@ -112,7 +112,7 @@ export async function GET(request:Request){try{
  const needAlerts=needs('alerts');
  const needRequests=needs('permissions','data');
  const needSegments=needs('data')||(!isAdmin&&needDevices);
- const needLocations=needs('realtime','devices','locations','labs','maintainers','alerts','data');
+ const needLocations=needs('realtime','devices','locations','maintainers','alerts','data');
  const needMaintainers=needs('realtime','devices','locations','maintainers','alerts');
  const needMembers=needs('members','permissions','devices','files','locations');
  const needGrants=needs('permissions','devices');
@@ -299,7 +299,7 @@ export async function GET(request:Request){try{
  const tokens=needs('connection')?(await db().prepare("SELECT id, created_at FROM api_tokens WHERE email=? ORDER BY created_at DESC").bind(m.email).all()).results:[];
  const files=needFiles?(await import('@/lib/file-access.mjs')).accessibleFileMetadata(getConnection(),m):[];
  const fileGrants=isAdmin&&needFiles?(await db().prepare("SELECT * FROM file_grants").all()).results:[];
- const labs=needLabs?(await db().prepare("SELECT * FROM labs ORDER BY id").all()).results:[];
+ const labs=needLabs?(await db().prepare("SELECT l.*, COALESCE((SELECT COUNT(*) FROM device_locations dl WHERE dl.lab_id=l.id AND dl.active=1), 0) AS active_device_count FROM labs l ORDER BY l.id").all()).results:[];
  const maintainers=needMaintainers?(await db().prepare("SELECT * FROM maintainers ORDER BY name").all()).results:[];
  const alertSettingsRaw=(await db().prepare("SELECT * FROM alert_settings WHERE id=1").first()) as any;
  const alertSettings = {
