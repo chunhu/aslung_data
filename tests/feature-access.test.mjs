@@ -104,3 +104,22 @@ test('data modes combine shared-group grants within role and feature limits',()=
   assert.ok(feature.featureAdminState(d,admin).events.some(event=>event.target.includes(research.id)&&JSON.parse(event.after_state)?.modes?.includes('personal')));
  }finally{d.close();}
 });
+
+test('role default permissions can be customized within security ceiling and reset to factory defaults',()=>{
+ const d=fixture();
+ try{
+  assert.equal(feature.featureAccess(d,alice).hobo,false);
+  assert.equal(feature.featureAccess(d,alice).news,true);
+  assert.throws(()=>feature.saveRoleFeatures(d,admin,{role:'admin',features:['news']}),e=>e.status===400);
+  assert.throws(()=>feature.saveRoleFeatures(d,admin,{role:'member',features:['waf']}),e=>e.status===400);
+  feature.saveRoleFeatures(d,admin,{role:'member',features:['news','data','hobo']});
+  assert.equal(feature.featureAccess(d,alice).hobo,true);
+  assert.equal(feature.featureAccess(d,alice).articles,false);
+  const state=feature.featureAdminState(d,admin);
+  const memberRole=state.role_defaults.find(r=>r.role==='member');
+  assert.deepEqual(memberRole.enabled,['news','data','hobo']);
+  feature.saveRoleFeatures(d,admin,{role:'member',reset:true});
+  assert.equal(feature.featureAccess(d,alice).hobo,false);
+  assert.equal(feature.featureAccess(d,alice).articles,true);
+ }finally{d.close();}
+});

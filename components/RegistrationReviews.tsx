@@ -2,7 +2,7 @@
 import {useState} from 'react';
 import {fromZonedTime,formatInTimeZone} from 'date-fns-tz';
 import {countryOptions} from '@/lib/countries.mjs';
-import {FEATURES,roleFeatureAllowed} from '@/lib/feature-options.mjs';
+import {FEATURES,roleFeatureAllowed,roleFeatureCeiling} from '@/lib/feature-options.mjs';
 import GrantTargetSelect from '@/components/GrantTargetSelect';
 import {MemberProfile} from '@/components/MemberProfileFields';
 import {Button} from '@/components/ui/button';
@@ -36,7 +36,7 @@ export default function RegistrationReviews({members,devices=[],labs=[],timezone
   const [groupsList,setGroupsList]=useState<GroupItem[]>([]);
   const [initialGroupIds,setInitialGroupIds]=useState<string[]>([]);
   const [selectedGroupIds,setSelectedGroupIds]=useState<string[]>([]);
-  const memberFeatures=FEATURES.filter(f=>roleFeatureAllowed('member',f.id));
+  const memberFeatures=FEATURES.filter(f=>roleFeatureCeiling('member',f.id));
   const adminCandidates=members.filter(m=>m.role==='admin'&&m.active===1&&!m.email.endsWith('@local.aslung'));
   const applications=members.filter(m=>m.registered_at);
   const names=countryOptions(en?'en':'zh-Hant');
@@ -64,8 +64,10 @@ export default function RegistrationReviews({members,devices=[],labs=[],timezone
     setFeatureLoading(true);
     try{
       const state=await api('/api/feature-access');
+      const roleDefaults=new Set<string>(((state?.role_defaults||[]).find((r:any)=>r.role==='member')?.enabled)||FEATURES.filter(f=>roleFeatureAllowed('member',f.id)).map(f=>f.id));
       const policyMap=new Map<string,{mode:string;emails:string[]}>((state?.features||[]).map((f:any)=>[f.feature,{mode:f.mode,emails:(f.emails||[]).map((e:string)=>e.toLowerCase())}]));
       const defaults=memberFeatures.filter(f=>{
+        if(!roleDefaults.has(f.id))return false;
         const rule=policyMap.get(f.id);
         if(!rule||rule.mode==='role')return true;
         return rule.emails.includes(applicant.email.toLowerCase());

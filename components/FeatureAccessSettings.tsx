@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useState} from 'react';
 import {canExportData,roleLabel} from '@/lib/permissions.mjs';
-import {roleFeatureAllowed} from '@/lib/feature-options.mjs';
+import {EDITABLE_ROLES,roleFeatureAllowed,roleFeatureCeiling} from '@/lib/feature-options.mjs';
 import {DATA_MODES,GROUP_DATA_MODES} from '@/lib/data-modes.mjs';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -32,6 +32,7 @@ export default function FeatureAccessSettings({api,onSaved,isEnglish:en}:Props){
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[previewEmail,setPreviewEmail]=useState('');
  const [editingGroup,setEditingGroup]=useState<any>(null),[groupEmails,setGroupEmails]=useState<string[]>([]),[groupName,setGroupName]=useState('');
  const [selectedMemberEmail,setSelectedMemberEmail]=useState(''),[memberFeatureSelection,setMemberFeatureSelection]=useState<Set<string>>(new Set());
+ const [selectedRole,setSelectedRole]=useState('member'),[roleFeatureSelection,setRoleFeatureSelection]=useState<Set<string>>(new Set());
  const [selectedGroupId,setSelectedGroupId]=useState(''),[groupFeatureSelection,setGroupFeatureSelection]=useState<Set<string>>(new Set());
  async function reload(email=previewEmail){setData(await api('/api/feature-access'+(email?'?'+new URLSearchParams({preview_email:email}):'')));}
  useEffect(()=>{let active=true;api('/api/feature-access').then(r=>{if(active)setData(r);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[]);
@@ -40,18 +41,29 @@ export default function FeatureAccessSettings({api,onSaved,isEnglish:en}:Props){
  const row=data?.features.find((r:any)=>r.id===feature),people=(data?.members||[]).map((m:any)=>({id:m.email,label:`${m.name} · ${m.email} · ${roleLabel(m.role,en)}${m.active?'':'（已停用）'}`}));
  const previewMember=data?.members.find((member:any)=>member.email===previewEmail);
  const targetMember=data?.members.find((m:any)=>m.email===selectedMemberEmail);
+ const roleEnabled=(role:string,featureId:string)=>{
+  if(role==='admin')return roleFeatureAllowed('admin',featureId);
+  const rd=(data?.role_defaults||[]).find((r:any)=>r.role===role);
+  if(rd)return rd.enabled?.includes(featureId);
+  return roleFeatureAllowed(role,featureId);
+ };
  const computeMemberFeatureSet=(member:any)=>{
   if(!member||!data?.features)return new Set<string>();
   const memberGroups=new Set((data?.groups||[]).filter((g:any)=>g.emails?.includes(member.email)).map((g:any)=>g.id));
   const enabled=new Set<string>();
   for(const f of data.features){
-   if(!roleFeatureAllowed(member.role,f.id))continue;
+   if(!roleEnabled(member.role,f.id))continue;
    if(member.role==='admin'||f.mode==='role'||f.emails?.includes(member.email)||f.group_ids?.some((gid:string)=>memberGroups.has(gid))){
     enabled.add(f.id);
    }
   }
   return enabled;
  };
+ useEffect(()=>{
+  const rd=(data?.role_defaults||[]).find((r:any)=>r.role===selectedRole);
+  if(rd)setRoleFeatureSelection(new Set(rd.enabled||[]));
+  else setRoleFeatureSelection(new Set((data?.features||[]).filter((f:any)=>roleFeatureAllowed(selectedRole,f.id)).map((f:any)=>f.id)));
+ },[data,selectedRole]);
  useEffect(()=>{
   if(targetMember)setMemberFeatureSelection(computeMemberFeatureSet(targetMember));
   else setMemberFeatureSelection(new Set());
@@ -94,14 +106,14 @@ export default function FeatureAccessSettings({api,onSaved,isEnglish:en}:Props){
      <div className="flex flex-wrap gap-2">
       <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>{
        const all=new Set<string>();
-       for(const f of data?.features||[])if(roleFeatureAllowed(targetMember.role,f.id))all.add(f.id);
+       for(const f of data?.features||[])if(roleEnabled(targetMember.role,f.id))all.add(f.id);
        setMemberFeatureSelection(all);
       }}>{en?'Select all allowed by role':'全選此角色可用功能'}</Button>
       <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setMemberFeatureSelection(new Set())}>{en?'Clear all':'全部取消'}</Button>
      </div>
      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
       {(data?.features||[]).map((f:any)=>{
-       const allowedByRole=roleFeatureAllowed(targetMember.role,f.id);
+       const allowedByRole=roleEnabled(targetMember.role,f.id);
        const memberGroups=(data?.groups||[]).filter((g:any)=>g.emails?.includes(targetMember.email)&&f.group_ids?.includes(g.id)).map((g:any)=>g.name);
        const checked=memberFeatureSelection.has(f.id);
        return <label key={f.id} className={`flex items-start gap-2 rounded border p-2.5 text-sm ${allowedByRole?'bg-white':'bg-slate-50 text-slate-400'}`}>
@@ -118,6 +130,48 @@ export default function FeatureAccessSettings({api,onSaved,isEnglish:en}:Props){
      <Button type="submit" disabled={busy}>{en?'Save member features':'儲存此會員功能設定'}</Button>
     </>
    )}
+  </form>}
+ </section>
+ <section className="panel p-5 space-y-4">
+  <div>
+   <h2 className="font-semibold">{en?'Default permissions by member role (built-in classifications)':'會員分類預設權限（系統內建角色群組）'}</h2>
+   <p className="text-xs text-slate-500 mt-1">{en?'View and customize default enabled features for each member classification within its security ceiling. Administrators always retain full access.':'列出各會員分類的預設功能權限，並可在安全上限內調整其預設開啟的功能；系統管理員固定保留全部權限。'}</p>
+  </div>
+  <div className="flex flex-wrap gap-2">
+   {EDITABLE_ROLES.map(role=>{
+    const count=((data?.role_defaults||[]).find((r:any)=>r.role===role)?.enabled||[]).length;
+    return <Button key={role} type="button" size="sm" variant={selectedRole===role?'default':'outline'} disabled={busy||!data} onClick={()=>setSelectedRole(role)}>
+     {roleLabel(role,en)} ({count})
+    </Button>;
+   })}
+   <span className="inline-flex items-center rounded border bg-slate-50 px-2.5 py-1 text-xs text-slate-600">
+    {roleLabel('admin',en)}：{en?'All features (fixed)':'全部功能（固定不可縮減）'}
+   </span>
+  </div>
+  {data&&<form className="space-y-3" onSubmit={async e=>{
+   e.preventDefault();
+   await save({action:'roleFeaturesSave',role:selectedRole,features:[...roleFeatureSelection]});
+  }}>
+   <div className="flex flex-wrap gap-2">
+    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setRoleFeatureSelection(new Set((data?.features||[]).filter((f:any)=>roleFeatureCeiling(selectedRole,f.id)).map((f:any)=>f.id)))}>{en?'Select all within ceiling':'全選安全上限內功能'}</Button>
+    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setRoleFeatureSelection(new Set())}>{en?'Clear all':'全部取消'}</Button>
+    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>{void save({action:'roleFeaturesSave',role:selectedRole,reset:true});}}>{en?'Reset to factory default':'恢復系統預設值'}</Button>
+   </div>
+   <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+    {(data?.features||[]).map((f:any)=>{
+     const withinCeiling=roleFeatureCeiling(selectedRole,f.id);
+     const checked=roleFeatureSelection.has(f.id);
+     return <label key={f.id} className={`flex items-start gap-2 rounded border p-2.5 text-sm ${withinCeiling?'bg-white':'bg-slate-50 text-slate-400'}`}>
+      <input type="checkbox" className="mt-0.5" disabled={busy||!withinCeiling} checked={checked} onChange={e=>setRoleFeatureSelection(prev=>{const next=new Set(prev);if(e.target.checked)next.add(f.id);else next.delete(f.id);return next;})}/>
+      <span className="min-w-0">
+       <span className="block font-medium">{f.label}</span>
+       {!withinCeiling&&<span className="block text-[11px]">{en?'Restricted to admin / specialized role':'限管理或專責角色使用'}</span>}
+       {withinCeiling&&f.mode==='selected'&&<span className="block text-[11px] text-amber-700">{en?'Currently restricted by per-feature allowlist':'目前於「依功能設定」設為限指定名單'}</span>}
+      </span>
+     </label>;
+    })}
+   </div>
+   <Button type="submit" disabled={busy}>{en?'Save role defaults':'儲存分類預設權限'}</Button>
   </form>}
  </section>
  <section className="panel p-5 space-y-4">
