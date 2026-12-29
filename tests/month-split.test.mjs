@@ -22,8 +22,8 @@ test('splitRangeByMonth keeps <= 31 day range intact and splits multi-month rang
 
 test('groupTargetsByMonth groups multiple devices into one batch per month', () => {
   const groups = groupTargetsByMonth([
-    { id: 'AL-1', segment: '1', start: '2026-01-20T00:00:00+08:00', end: '2026-02-15T00:00:00+08:00' },
-    { id: 'AL-2', segment: '2', start: '2026-01-25T00:00:00+08:00', end: '2026-02-10T00:00:00+08:00' },
+    { id: 'AL-1', segment: '1', start: '2026-01-10T00:00:00+08:00', end: '2026-02-20T00:00:00+08:00' },
+    { id: 'AL-2', segment: '2', start: '2026-01-15T00:00:00+08:00', end: '2026-02-25T00:00:00+08:00' },
   ], 'Asia/Taipei');
   assert.equal(groups.length, 2);
   assert.equal(groups[0].month, '2026-01');
