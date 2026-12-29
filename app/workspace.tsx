@@ -698,7 +698,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
             ...(effectiveLocalTz!=='UTC'?{local_tz:effectiveLocalTz}:{}),
             targets:batch.targets.map((target:any)=>({
               ...target,snapshot:page?.calibration===calibrationMode&&queried?.id===target.id&&
-                queried.segment_id===target.segment&&queried.start===target.start&&queried.end===target.end
+                queried?.segment_id===target.segment&&queried?.start===target.start&&queried?.end===target.end
                 ?page.calibration_snapshot:undefined,
             })),
           }),
