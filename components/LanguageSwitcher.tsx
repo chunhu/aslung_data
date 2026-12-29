@@ -56,6 +56,13 @@ export default function LanguageSwitcher({reloadOnChange=true,translatePage=true
     const url=new URL(window.location.href);
     if(url.searchParams.has("lang")){url.searchParams.set("lang",next);window.history.replaceState(null,"",url);}
     applyDisplayLanguage(next,true);
+    if(!reloadOnChange&&translatePage){
+      const combo=document.querySelector("select.goog-te-combo") as HTMLSelectElement|null;
+      if(combo){
+        combo.value=next==="zh-TW"?"":"en";
+        combo.dispatchEvent(new Event("change"));
+      }
+    }
     if(reloadOnChange)window.location.reload();
   };
   return <div className="flex items-center gap-2 notranslate" translate="no">

@@ -4,12 +4,12 @@ import {mkdir, readdir, rm, stat} from 'node:fs/promises';
 import {dirname, join, resolve} from 'node:path';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
-import JSZip from 'jszip';
+import {createFastZipStream} from './fast-zip.mjs';
 import {exportTimestamp, MYSQL_FIELD_MAPPINGS, EXPORT_TIMESTAMP_FORMAT} from './aslung-fields.mjs';
 import {deliverAslungExportNotice,ensureAslungExportNotices} from './aslung-export-notices.mjs';
 import {registrationMailer} from './registration-mail';
 import {serveAslungData} from './aslung-data-response';
-import {attachDataFieldDocsToZip,csvChunks} from './csv-zip.mjs';
+import {getDataFieldDocEntries,csvChunks} from './csv-zip.mjs';
 import {requireDataMode} from './data-mode-server';
 import {exportName} from './export-name.mjs';
 import {validateTimeZone} from './timezone-format.mjs';
@@ -216,7 +216,7 @@ async function generate(job:Job){
     if(calibration)db.prepare("UPDATE aslung_export_jobs SET spec=?,progress=? WHERE id=? AND lease=? AND status='running'")
       .run(JSON.stringify(spec),calibration.progress,job.id,job.lease);
     await mkdir(working,{recursive:true,mode:0o700});
-    const zip=new JSZip(),manifest:Delivered[]=[],fields=new Set<string>(),skipped:string[]=[],names=new Set<string>(),qualityCounts=new Map<string,number>();
+    const zipEntries:Array<{name:string;data:any;level?:number}>=[],manifest:Delivered[]=[],fields=new Set<string>(),skipped:string[]=[],names=new Set<string>(),qualityCounts=new Map<string,number>();
     let qualityFlaggedRows=0;
     const extension=spec.format==='csvzip'?'csv':'json';
     for(const [index,target] of spec.targets.entries()){
@@ -263,11 +263,11 @@ async function generate(job:Job){
                 yield chunk;
               }
             })()),createWriteStream(path,{flags:'wx',mode:0o600}));
-            zip.file(filename,fileEntry(path,size=>{
+            zipEntries.push({name:filename,data:fileEntry(path,size=>{
               if(leaseLost)throw new Error('Export lease expired');
               packedBytes+=size;
               if(Date.now()-lastRecord>=750)persist(stage,95+Math.floor(4*packedBytes/Math.max(1,bytes)));
-            }));
+            }),level:1});
             manifest.push({target:{...target,snapshot:snapshot||null},ranges,filename});
           }
         });
@@ -287,9 +287,9 @@ async function generate(job:Job){
     });
     let mappingCsv='';
     for await(const chunk of csvChunks(Readable.from(mapping),['mysql','output','downloaded_fields','format'])) mappingCsv+=chunk;
-    zip.file('field_mapping.csv',mappingCsv);
-    await attachDataFieldDocsToZip(zip);
-    zip.file('download_manifest.txt',[
+    zipEntries.push({name:'field_mapping.csv',data:mappingCsv,level:1});
+    for(const doc of await getDataFieldDocEntries())zipEntries.push({...doc,level:1});
+    zipEntries.push({name:'download_manifest.txt',data:[
       'ASLUNG 下載報告 / Export manifest',
       `資料模式 / Data mode: ${spec.mode}`,
       `量測時間 / Measurement timestamps: UTC+0 ${EXPORT_TIMESTAMP_FORMAT}`,
@@ -302,8 +302,8 @@ async function generate(job:Job){
       ]:[]),
       ...manifest.map(entry=>`${entry.filename} · ${entry.ranges.map(range=>range.start+' ~ '+range.end).join('; ')}`),
       ...skipped.map(entry=>'略過 / Skipped: '+entry),
-    ].join('\r\n')+'\r\n');
-    await pipeline(zip.generateNodeStream({streamFiles:true,compression:'DEFLATE',compressionOptions:{level:1}}),
+    ].join('\r\n')+'\r\n',level:1});
+    await pipeline(createFastZipStream(zipEntries),
       createWriteStream(artifact,{flags:'wx',mode:0o600}));
     const file=await stat(artifact),finished=Date.now();
     const total=db.prepare("SELECT COALESCE(SUM(bytes),0) AS total FROM aslung_export_jobs WHERE status='completed' AND finished>?").get(finished-RETENTION_MS);
