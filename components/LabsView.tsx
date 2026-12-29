@@ -1,5 +1,5 @@
 "use client";
-import React from "react";
+import React, { useMemo, useState } from "react";
 import { Building2, CloudDownload, Plus, Trash2, Pencil, MapPin } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,9 +43,24 @@ export default function LabsView({
   setModal,
   setConfirmation,
 }: LabsViewProps) {
-  const filtered = labs.filter((l) =>
-    (l.id + " " + l.city_name + " " + l.town_name + " " + l.location_name + " " + (l.description || "")).toLowerCase().includes(search.toLowerCase())
-  );
+  const [page, setPage] = useState(1);
+  const pageSize = 50;
+  const activeCountsByLab = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const loc of locations) {
+      if (loc.active) counts.set(loc.lab_id, (counts.get(loc.lab_id) || 0) + 1);
+    }
+    return counts;
+  }, [locations]);
+  const filtered = useMemo(() => {
+    const q = search.toLowerCase();
+    return labs.filter((l) =>
+      (l.id + " " + l.city_name + " " + l.town_name + " " + l.location_name + " " + (l.description || "")).toLowerCase().includes(q)
+    );
+  }, [labs, search]);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pagedLabs = useMemo(() => filtered.slice((safePage - 1) * pageSize, safePage * pageSize), [filtered, safePage]);
 
   return (
     <section className="panel">
@@ -58,7 +73,7 @@ export default function LabsView({
             className="w-64 h-9 bg-white"
             placeholder="搜尋 ID、縣市或地點名稱..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
           />
         </div>
         <div className="flex gap-2">
@@ -133,11 +148,11 @@ export default function LabsView({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.map((l, idx) => {
-                const activeDeviceCount = locations.filter((loc) => loc.lab_id === l.id && loc.active).length;
+              {pagedLabs.map((l, idx) => {
+                const activeDeviceCount = activeCountsByLab.get(l.id) || 0;
                 return (
                   <TableRow key={l.id}>
-                    <TableCell className="text-center font-mono text-xs text-slate-500">{idx + 1}</TableCell>
+                    <TableCell className="text-center font-mono text-xs text-slate-500">{(safePage - 1) * pageSize + idx + 1}</TableCell>
                     <TableCell>
                       <input
                         type="checkbox"
@@ -212,6 +227,13 @@ export default function LabsView({
               })}
             </TableBody>
           </Table>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t text-xs text-slate-600">
+            <span>共 {filtered.length} 筆（每頁 {pageSize} 筆）· 第 {safePage} / {totalPages} 頁</span>
+            <div className="flex gap-2">
+              <Button size="sm" variant="outline" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>上一頁</Button>
+              <Button size="sm" variant="outline" disabled={safePage >= totalPages} onClick={() => setPage(safePage + 1)}>下一頁</Button>
+            </div>
+          </div>
         </div>
       )}
     </section>
