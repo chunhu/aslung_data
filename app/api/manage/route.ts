@@ -108,7 +108,7 @@ export async function GET(request:Request){try{
    return Response.json({scope,featureAccess:m.feature_access,me:{email:m.email,name:m.name,role:m.role,login_count:m.login_count||0,...(await db().prepare('SELECT country,institution,project_name,project_summary,requested_access,language,registration_status,registered_at,email_verified_at,reviewed_at,reviewed_by,review_note FROM member_profiles WHERE email=?').bind(m.email).first()||{})},isMaintainer:false,realtimeDeviceIds:[],summary:null,devices:[],downloadSegments:[],members:[],grants:[],locations:[],tokens:[],files:[],fileGrants:[],labs:[],maintainers:[],alertChecks:[],alertLogs:[],grantRequests:[],alertSettings:{},connected:false,siteStats:getSiteStats()},{headers:{'Cache-Control':'no-store'}});
  }
  const needs=(...pages:string[])=>scope==='full'?pages.some(page=>isAdmin||m.feature_access?.[page]!==false):pages.includes(scope);
- const needDevices=needs('realtime','data','devices','permissions','locations','labs','maintainers','alerts','members');
+ const needDevices=needs('realtime','data','devices','permissions','locations','maintainers','alerts','members');
  const needAlerts=needs('alerts');
  const needRequests=needs('permissions','data');
  const needSegments=needs('data')||(!isAdmin&&needDevices);
