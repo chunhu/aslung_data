@@ -83,7 +83,7 @@ export function enqueueAslungExport(member:Member,input:any){
   const mode=requireDataMode(member,input.mode??null,true);
   const local_tz=validateTimeZone(input.local_tz);
   const targets:Target[]=input.targets.map((value:unknown)=>targetOf(value,member));
-  const distinct=new Set(targets.map(target=>JSON.stringify([target.id,target.segment])));
+  const distinct=new Set(targets.map(target=>JSON.stringify([target.id,target.segment,target.start,target.end])));
   if(distinct.size!==targets.length)throw new AppError(400,'下載工作包含重複區段。');
   const id=randomUUID(),now=Date.now();
   const db=store();

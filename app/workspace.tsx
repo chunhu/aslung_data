@@ -207,7 +207,8 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
  const [linkMember,setLinkMember]=useState<Member|null>(null);
  const [calibrationMode,setCalibrationMode]=useState<DataMode>(DEFAULT_DATA_MODE);
  const [queryFeedback,setQueryFeedback]=useState<{kind:"loading"|"success"|"error";message:string;backfill?:{completed:number;total:number}}|null>(null);
- const [queryMonths,setQueryMonths]=useState<{chunks:Array<{start:string;end:string;label:string}>;index:number;params:{id:string;segment_id?:string;calibration?:string;calibration_snapshot?:string}}|null>(null);
+ const [queryMonths,setQueryMonths]=useState<{chunks:Array<{start:string;end:string;label:string}>;index:number;params:{id:string;segment_id?:string;calibration?:string};stats:Record<string,{rows:number;hasMore:boolean}>}|null>(null);
+ const [selectedMonths,setSelectedMonths]=useState<Set<string>>(()=>new Set());
  type QueryHistoryItem={key:string;selectionId:string;id:string;segment_id?:string;start:string;end:string;calibrationMode:DataMode;status:'running'|'completed'|'error';monthLabel?:string;monthIndex?:number;monthTotal?:number;rowCount?:number;updatedAt:number};
  const [queryHistory,setQueryHistory]=useState<QueryHistoryItem[]>([]);
  const dataQuery=useRef<AbortController|null>(null);
@@ -218,7 +219,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
  useEffect(()=>{
    if(section!=="data")return;
    setCalibrationMode(DEFAULT_DATA_MODE);
-   setPage(null);setQueried(null);setQueryFeedback(null);setQueryMonths(null);
+   setPage(null);setQueried(null);setQueryFeedback(null);setQueryMonths(null);setSelectedMonths(new Set());
    if(state?.me.email){
      try{
        const raw=localStorage.getItem("aslung_query_history:"+state.me.email);
@@ -230,7 +231,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
  useEffect(()=>{
    if(!state?.dataModes||state.dataModes.includes(calibrationMode))return;
    setCalibrationMode(DEFAULT_DATA_MODE);
-   setPage(null);setQueried(null);setQueryMonths(null);
+   setPage(null);setQueried(null);setQueryMonths(null);setSelectedMonths(new Set());
  },[state?.dataModes,calibrationMode]);
  const [grantDevice,setGrantDevice]=useState(""),[grantEmail,setGrantEmail]=useState(""),[grantId,setGrantId]=useState<number|null>(null),[grantType,setGrantType]=useState<"device"|"lab">("lab"),[grantLab,setGrantLab]=useState("");
   const [grantDevices,setGrantDevices]=useState<string[]>([]),[grantLabs,setGrantLabs]=useState<string[]>([]);
@@ -682,7 +683,17 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
        const p=await fetchOneRange(chunk.start,chunk.end,cursor,isEn
          ?`Querying ${chunk.label} (${options.monthIndex+1}/${options.monthChunks.length})…`
          :`正在查詢 ${chunk.label}（第 ${options.monthIndex+1}／${options.monthChunks.length} 個月）…`);
-       setQueryMonths({chunks:options.monthChunks,index:options.monthIndex,params:{id:params.id,segment_id:params.segment_id,calibration:p.calibration}});
+       setQueryMonths(prev=>{
+         const nextStats={...(prev?.stats??{}),[chunk.label]:{rows:p.data.length,hasMore:!!p.has_more}};
+         return {chunks:options.monthChunks!,index:options.monthIndex!,params:{id:params.id,segment_id:params.segment_id,calibration:p.calibration},stats:nextStats};
+       });
+       if(p.data.length>0){
+         setSelectedMonths(prev=>{
+           const next=new Set(prev);
+           next.add(chunk.label);
+           return next;
+         });
+       }
        setPage(p);setQueried({id:params.id,segment_id:params.segment_id,start:chunk.start,end:chunk.end,calibration:p.calibration,calibration_snapshot:p.calibration_snapshot});
        setQueryFeedback({kind:"success",message:isEn
          ?`Showing ${chunk.label} (${options.monthIndex+1}/${options.monthChunks.length} months): ${p.data.length} rows on this page.`
@@ -692,6 +703,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
      if(needsMonthlyQuery){
        const chunks=splitRangeByMonth(params.start,params.end,tz);
        const startIdx=Math.min(Math.max(0,options?.startMonthIndex??0),chunks.length-1);
+       const scannedStats:Record<string,{rows:number;hasMore:boolean}>={};
        for(let idx=startIdx;idx<chunks.length;idx++){
          controller.signal.throwIfAborted();
          const chunk=chunks[idx];
@@ -708,8 +720,10 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
          const p=await fetchOneRange(chunk.start,chunk.end,"",isEn
            ?`Range exceeds 31 days; querying by month ${chunk.label} (${idx+1}/${chunks.length})…`
            :`所選期間超過 31 天，正在依月份查詢 ${chunk.label}（第 ${idx+1}／${chunks.length} 個月）…`);
+         scannedStats[chunk.label]={rows:p.data.length,hasMore:!!p.has_more};
          if(p.data.length>0||idx===chunks.length-1){
-           setQueryMonths({chunks,index:idx,params:{id:params.id,segment_id:params.segment_id,calibration:p.calibration}});
+           setQueryMonths({chunks,index:idx,params:{id:params.id,segment_id:params.segment_id,calibration:p.calibration},stats:scannedStats});
+           setSelectedMonths(p.data.length>0?new Set([chunk.label]):new Set());
            setPage(p);setQueried({id:params.id,segment_id:params.segment_id,start:chunk.start,end:chunk.end,calibration:p.calibration,calibration_snapshot:p.calibration_snapshot});
            setQueryFeedback({kind:"success",message:isEn
              ?`Showing ${chunk.label} (${idx+1}/${chunks.length} months): ${p.data.length} rows on this page.`
@@ -725,7 +739,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
          }
        }
      }
-     if(!cursor)setQueryMonths(null);
+     if(!cursor){setQueryMonths(null);setSelectedMonths(new Set());}
      const p=await fetchOneRange(params.start,params.end,cursor,isEn?"Querying data… Completed results are read from local storage, please wait.":"正在查詢資料…已校正成果將從本機儲存讀取，請稍候。");
      setPage(p);setQueried({...params,calibration:p.calibration,calibration_snapshot:p.calibration_snapshot});
      setQueryFeedback({kind:"success",message:isEn?`Query complete: ${p.data.length} rows on this page. See the results below.`:`查詢完成：本頁 ${p.data.length} 筆${p.has_more?"，尚有下一頁":""}，請查看下方量測資料。`});
@@ -807,23 +821,22 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       const exportFormat=format==='csv'||format==='csvzip'?'csvzip':'jsonzip';
       const needsMonthlySplit=!admin&&targets.some(t=>Date.parse(t.end)-Date.parse(t.start)>MAX_MEMBER_RANGE_MS);
       const batches=needsMonthlySplit?groupTargetsByMonth(targets,tz):[{month:'',targets}];
-      for(const batch of batches){
-        await request('/api/aslung-exports',{
-          method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({
-            format:exportFormat,mode:calibrationMode,
-            ...(effectiveLocalTz!=='UTC'?{local_tz:effectiveLocalTz}:{}),
-            targets:batch.targets.map((target:any)=>({
-              ...target,snapshot:page?.calibration===calibrationMode&&queried?.id===target.id&&
-                queried?.segment_id===target.segment&&queried?.start===target.start&&queried?.end===target.end
-                ?page.calibration_snapshot:undefined,
-            })),
-          }),
-        });
-      }
+      const allTargets=batches.flatMap((batch:any)=>batch.targets);
+      await request('/api/aslung-exports',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+          format:exportFormat,mode:calibrationMode,
+          ...(effectiveLocalTz!=='UTC'?{local_tz:effectiveLocalTz}:{}),
+          targets:allTargets.map((target:any)=>({
+            ...target,snapshot:page?.calibration===calibrationMode&&queried?.id===target.id&&
+              queried?.segment_id===target.segment&&queried?.start===target.start&&queried?.end===target.end
+              ?page.calibration_snapshot:undefined,
+          })),
+        }),
+      });
       refreshExportJobs();
       toast.success(needsMonthlySplit
-        ?(isEn?`Split into ${batches.length} monthly background download jobs (${batches.map(b=>b.month).join(', ')})`:`已依月份自動拆分為 ${batches.length} 筆背景下載工作（${batches.map(b=>b.month).join('、')}）`)
+        ?(isEn?`Queued 1 background ZIP job covering ${batches.length} months (${batches.map(b=>b.month).join(', ')})`:`已將 ${batches.length} 個月份加入背景打包工作（${batches.map(b=>b.month).join('、')}），可在下方「背景工作」查看壓縮進度`)
         :(isEn?'Download job queued':'已加入背景下載工作'));
     }catch(error){
       restoreDefaultDataMode(error);
@@ -1147,7 +1160,57 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
 </div>}
 </section>
   {canSeeBackgroundJobs&&<AslungExportJobs jobs={exportJobs} error={exportJobsError} en={isEn} formatTime={localTime} busy={busy} onOpenCalibration={openCalibration}/>}
-  <section id="data-query-results" className="panel results">{calibrationMode==="raw"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Reads completed local archives first and queries MySQL for periods without an archive.":"優先讀取本機已完成的原始封存。只有未封存的時段才從本機 MySQL 讀取。"}</p>}{calibrationMode==="processed"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Read completed background results directly. *_final contains the six-rule result; raw values, quality flags and job IDs are retained. In local mode, missing periods with coefficients are calculated and archived in the background. Query and download use the same pinned result versions.":"直接讀取背景已完成的結果；*_final 為六項規則後的最終值，保留原始值、清理原因與工作版本。本機模式下，缺少的區間會在背景補算並封存；查詢與下載使用同一份結果版本。"}</p>}<div className="results-heading"><div><h2>{isEn?"Measurements":"量測資料"} <span>{page?.data.length??0} {isEn?"rows / page":"筆／本頁"}</span></h2><p>{queried?queried.id+" · "+localTime(queried.start)+" ~ "+localTime(queried.end):(isEn?"Run a query to view measurements for the selected period":"查詢後顯示所選期間的量測紀錄")}</p></div><div className="flex flex-wrap items-center gap-2">
+  <section id="data-query-results" className="panel results">{calibrationMode==="raw"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Reads completed local archives first and queries MySQL for periods without an archive.":"優先讀取本機已完成的原始封存。只有未封存的時段才從本機 MySQL 讀取。"}</p>}{calibrationMode==="processed"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Read completed background results directly. *_final contains the six-rule result; raw values, quality flags and job IDs are retained. In local mode, missing periods with coefficients are calculated and archived in the background. Query and download use the same pinned result versions.":"直接讀取背景已完成的結果；*_final 為六項規則後的最終值，保留原始值、清理原因與工作版本。本機模式下，缺少的區間會在背景補算並封存；查詢與下載使用同一份結果版本。"}</p>}
+  {queryMonths&&queryMonths.chunks.length>1&&<div className="mx-6 mt-4 rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h3 className="text-sm font-semibold text-slate-800">{isEn?`Monthly query list (${queryMonths.chunks.length} months)`:`多月份查詢清單（共 ${queryMonths.chunks.length} 個月）`}</h3>
+        <p className="text-xs text-slate-600">{isEn?"Check the months to pack into a background ZIP job. Progress remains visible after refreshing the page.":"勾選要打包下載的月份並送出背景工作；重新整理頁面後仍可於上方「背景工作」查看壓縮進度條。"}</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setSelectedMonths(new Set(queryMonths.chunks.map(c=>c.label)))}>{isEn?"Select all":"全選"}</Button>
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setSelectedMonths(new Set(queryMonths.chunks.filter(c=>(queryMonths.stats[c.label]?.rows??0)>0).map(c=>c.label)))}>{isEn?"Only with data":"僅選有資料"}</Button>
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setSelectedMonths(new Set())}>{isEn?"Clear":"取消全選"}</Button>
+        {canExportData(state?.me)&&<>
+          <Button type="button" size="sm" disabled={busy||selectedMonths.size===0} onClick={()=>{
+            const targets=queryMonths.chunks.filter(c=>selectedMonths.has(c.label)).map(c=>({id:queryMonths.params.id,segment:queryMonths.params.segment_id,start:c.start,end:c.end}));
+            if(targets.length)void queueDownload("csvzip",targets);
+          }}><Download size={14}/>{isEn?`Background CSV ZIP (${selectedMonths.size})`:`背景打包下載 CSV (${selectedMonths.size})`}</Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy||selectedMonths.size===0} onClick={()=>{
+            const targets=queryMonths.chunks.filter(c=>selectedMonths.has(c.label)).map(c=>({id:queryMonths.params.id,segment:queryMonths.params.segment_id,start:c.start,end:c.end}));
+            if(targets.length)void queueDownload("jsonzip",targets);
+          }}><FileJson size={14}/>{isEn?`JSON (${selectedMonths.size})`:`JSON (${selectedMonths.size})`}</Button>
+        </>}
+      </div>
+    </div>
+    <div className="max-h-60 overflow-y-auto rounded border bg-white">
+      <table className="w-full text-xs">
+        <thead className="sticky top-0 bg-slate-100 text-slate-700">
+          <tr>
+            <th className="w-9 p-2 text-center"><input type="checkbox" aria-label={isEn?"Select all months":"全選月份"} checked={selectedMonths.size===queryMonths.chunks.length} onChange={e=>setSelectedMonths(e.target.checked?new Set(queryMonths.chunks.map(c=>c.label)):new Set())}/></th>
+            <th className="p-2 text-left">{isEn?"Month":"月份"}</th>
+            <th className="p-2 text-left">{isEn?"Period":"期間"}</th>
+            <th className="p-2 text-left">{isEn?"Query status":"查詢狀態"}</th>
+            <th className="p-2 text-right">{isEn?"Action":"操作"}</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y">
+          {queryMonths.chunks.map((c,i)=>{
+            const st=queryMonths.stats[c.label];
+            const isCurrent=i===queryMonths.index;
+            return <tr key={c.label} className={isCurrent?"bg-teal-50/60":""}>
+              <td className="p-2 text-center"><input type="checkbox" aria-label={c.label} checked={selectedMonths.has(c.label)} onChange={e=>setSelectedMonths(prev=>{const next=new Set(prev);if(e.target.checked)next.add(c.label);else next.delete(c.label);return next;})}/></td>
+              <td className="p-2 font-mono font-semibold">{c.label}</td>
+              <td className="p-2 font-mono text-slate-600">{localTime(c.start)} ~ {localTime(c.end)}</td>
+              <td className="p-2">{st ? (st.rows>0 ? <span className="text-emerald-700 font-medium">{isEn?`${st.rows}${st.hasMore?'+':''} rows`:`有資料（${st.rows}${st.hasMore?'+':''} 筆）`}</span> : <span className="text-slate-400">{isEn?"0 rows":"0 筆"}</span>) : <span className="text-slate-400">{isEn?"Not previewed":"尚未預覽"}</span>}</td>
+              <td className="p-2 text-right"><Button type="button" size="xs" variant={isCurrent?"default":"outline"} disabled={busy} onClick={()=>void query({...queryMonths.params,start:c.start,end:c.end},"",{monthChunks:queryMonths.chunks,monthIndex:i}).catch(()=>{})}>{isCurrent?(isEn?"Viewing":"檢視中"):(isEn?"Preview":"預覽此月")}</Button></td>
+            </tr>;
+          })}
+        </tbody>
+      </table>
+    </div>
+  </div>}
+  <div className="results-heading"><div><h2>{isEn?"Measurements":"量測資料"} <span>{page?.data.length??0} {isEn?"rows / page":"筆／本頁"}</span></h2><p>{queried?queried.id+" · "+localTime(queried.start)+" ~ "+localTime(queried.end):(isEn?"Run a query to view measurements for the selected period":"查詢後顯示所選期間的量測紀錄")}</p></div><div className="flex flex-wrap items-center gap-2">
   {queryMonths&&queryMonths.chunks.length>1&&<div className="flex items-center gap-1 mr-1">
     <Button type="button" size="sm" variant="outline" disabled={busy||queryMonths.index<=0} onClick={()=>{const nextIdx=queryMonths.index-1;const c=queryMonths.chunks[nextIdx];void query({...queryMonths.params,start:c.start,end:c.end},"",{monthChunks:queryMonths.chunks,monthIndex:nextIdx}).catch(()=>{});}}>{isEn?"Prev month":"上個月"}</Button>
     <select className="h-9 rounded-md border bg-white px-2 text-xs font-mono" disabled={busy} value={queryMonths.index} aria-label={isEn?"Select month":"選擇月份"} onChange={e=>{const nextIdx=Number(e.target.value);const c=queryMonths.chunks[nextIdx];void query({...queryMonths.params,start:c.start,end:c.end},"",{monthChunks:queryMonths.chunks,monthIndex:nextIdx}).catch(()=>{});}}>
