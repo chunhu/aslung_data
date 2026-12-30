@@ -52,6 +52,20 @@ test('normalizes exact domain labels and rejects malformed entries or public suf
   assert.throws(() => makeBlocklistSnapshot('', commit('1')), /small/);
 });
 
+test('sync skips occasional invalid or public-suffix lines and records a warning', async t => {
+  const directory = fixture(t);
+  const base = initial();
+  const text = base.domains.join('\n') + '\nnett.to\n<invalid>\nmail-skip-fixture.example';
+  const status = await updateDisposableEmailBlocklist({directory, fetcher: github(commit('5'), text)});
+  assert.equal(status.commit, commit('5'));
+  assert.equal(status.lastUpdate.ok, true);
+  assert.equal(status.lastUpdate.skippedCount, 2);
+  assert.deepEqual(status.lastUpdate.skippedSample, ['nett.to', '<invalid>']);
+  assert.match(status.lastUpdate.warning, /Skipped 2/);
+  assert.equal(checkDisposableEmail('user@mail-skip-fixture.example').status, 'blocked');
+  assert.equal(checkDisposableEmail('user@sub.nett.to').status, 'allowed');
+});
+
 test('scheduled refresh publishes valid snapshots atomically and preserves the last good version on failure', async t => {
   const directory = fixture(t);
   const base = initial();

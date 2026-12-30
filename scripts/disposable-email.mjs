@@ -120,13 +120,20 @@ export async function updateDisposableEmailBlocklist({directory = disposableEmai
         candidate = commit;
 
         let next;
+        const skipped = [];
         unchanged = policy.source === 'active' && previous?.commit === commit;
         if (unchanged) {
           next = {...plainSnapshot(previous), checkedAt};
         } else {
           stage = 'invalid-list';
           const url = `https://raw.githubusercontent.com/${REPO}/${commit}/disposable_email_blocklist.conf`;
-          next = makeBlocklistSnapshot(await downloadText(url, MAX_BLOCKLIST_BYTES, fetcher), commit, checkedAt);
+          next = makeBlocklistSnapshot(await downloadText(url, MAX_BLOCKLIST_BYTES, fetcher), commit, checkedAt, {
+            skipInvalid: true,
+            onSkip: line => skipped.push(line),
+          });
+          if (skipped.length > 0) {
+            console.warn(`[Disposable email policy] Skipped ${skipped.length} invalid/public-suffix entries:`, skipped.slice(0, 20).join(', '));
+          }
           if (previous) {
             const nextDomains = new Set(next.domains);
             const removed = previous.domains.filter(domain => !nextDomains.has(domain)).length;
@@ -142,7 +149,15 @@ export async function updateDisposableEmailBlocklist({directory = disposableEmai
         if (previous && previous.sha256 !== next.sha256)
           writeJson(directory, 'previous.json', plainSnapshot(previous));
         writeJson(directory, 'snapshot.json', next);
-        writeJson(directory, 'update-status.json', {ok: true, attemptedAt: checkedAt});
+        writeJson(directory, 'update-status.json', {
+          ok: true,
+          attemptedAt: checkedAt,
+          ...(skipped.length > 0 ? {
+            skippedCount: skipped.length,
+            skippedSample: skipped.slice(0, 20),
+            warning: `Skipped ${skipped.length} invalid/public-suffix entries`,
+          } : {}),
+        });
         return statusOf(directory);
       } catch (error) {
         writeJson(directory, 'update-status.json', {ok: false, attemptedAt: checkedAt, message: error.message});
