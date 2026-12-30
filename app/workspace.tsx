@@ -208,6 +208,8 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
  const [calibrationMode,setCalibrationMode]=useState<DataMode>(DEFAULT_DATA_MODE);
  const [queryFeedback,setQueryFeedback]=useState<{kind:"loading"|"success"|"error";message:string;backfill?:{completed:number;total:number}}|null>(null);
  const [queryMonths,setQueryMonths]=useState<{chunks:Array<{start:string;end:string;label:string}>;index:number;params:{id:string;segment_id?:string;calibration?:string;calibration_snapshot?:string}}|null>(null);
+ type QueryHistoryItem={key:string;selectionId:string;id:string;segment_id?:string;start:string;end:string;calibrationMode:DataMode;status:'running'|'completed'|'error';monthLabel?:string;monthIndex?:number;monthTotal?:number;rowCount?:number;updatedAt:number};
+ const [queryHistory,setQueryHistory]=useState<QueryHistoryItem[]>([]);
  const dataQuery=useRef<AbortController|null>(null);
  const restoredCalibration=useRef<{selection:string;start:string;end:string}|null>(null);
  useEffect(()=>()=>dataQuery.current?.abort(),[]);
@@ -217,6 +219,13 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
    if(section!=="data")return;
    setCalibrationMode(DEFAULT_DATA_MODE);
    setPage(null);setQueried(null);setQueryFeedback(null);setQueryMonths(null);
+   if(state?.me.email){
+     try{
+       const raw=localStorage.getItem("aslung_query_history:"+state.me.email);
+       const parsed=raw?JSON.parse(raw):[];
+       setQueryHistory(Array.isArray(parsed)?parsed:[]);
+     }catch{setQueryHistory([]);}
+   }else{setQueryHistory([]);}
  },[section,state?.me.email]);
  useEffect(()=>{
    if(!state?.dataModes||state.dataModes.includes(calibrationMode))return;
@@ -617,15 +626,34 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
    setPage(null);setQueried(null);setClippingWarning(null);
    return true;
  }
+ function saveQueryHistoryItem(item:QueryHistoryItem){
+   const email=state?.me.email;
+   if(!email)return;
+   setQueryHistory(prev=>{
+     const next=[item,...prev.filter(x=>x.key!==item.key)].slice(0,10);
+     try{localStorage.setItem("aslung_query_history:"+email,JSON.stringify(next));}catch{}
+     return next;
+   });
+ }
  async function query(
    params:{id:string;start:string;end:string;segment_id?:string;calibration?:string;calibration_snapshot?:string},
    cursor="",
-   options?:{monthChunks?:Array<{start:string;end:string;label:string}>;monthIndex?:number},
+   options?:{monthChunks?:Array<{start:string;end:string;label:string}>;monthIndex?:number;startMonthIndex?:number;selectionId?:string},
  ){
    dataQuery.current?.abort();
    const controller=new AbortController();
    dataQuery.current=controller;
    setBusy(true);
+   const activeMode=(params.calibration||calibrationMode) as DataMode;
+   const activeSelectionId=options?.selectionId||id;
+   const historyKey=`${activeSelectionId}|${params.id}|${params.start}|${params.end}|${activeMode}`;
+   const trackHistory=!cursor&&!options?.monthChunks;
+   if(trackHistory){
+     saveQueryHistoryItem({
+       key:historyKey,selectionId:activeSelectionId,id:params.id,segment_id:params.segment_id,
+       start:params.start,end:params.end,calibrationMode:activeMode,status:'running',updatedAt:Date.now(),
+     });
+   }
    const fetchOneRange=async(rangeStart:string,rangeEnd:string,rangeCursor:string,loadingMessage:string)=>{
      setQueryFeedback({kind:"loading",message:loadingMessage});
      const q=new URLSearchParams({aslung_id:params.id,start:rangeStart,end:rangeEnd,cursor:rangeCursor,...(params.segment_id ? {segment_id:params.segment_id} : {}),...(effectiveLocalTz!=="UTC"?{local_tz:effectiveLocalTz}:{})});
@@ -662,9 +690,17 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
      }
      if(needsMonthlyQuery){
        const chunks=splitRangeByMonth(params.start,params.end,tz);
-       for(let idx=0;idx<chunks.length;idx++){
+       const startIdx=Math.min(Math.max(0,options?.startMonthIndex??0),chunks.length-1);
+       for(let idx=startIdx;idx<chunks.length;idx++){
          controller.signal.throwIfAborted();
          const chunk=chunks[idx];
+         if(trackHistory){
+           saveQueryHistoryItem({
+             key:historyKey,selectionId:activeSelectionId,id:params.id,segment_id:params.segment_id,
+             start:params.start,end:params.end,calibrationMode:activeMode,status:'running',
+             monthLabel:chunk.label,monthIndex:idx,monthTotal:chunks.length,updatedAt:Date.now(),
+           });
+         }
          setQueryFeedback({kind:"loading",backfill:{completed:idx,total:chunks.length},message:isEn
            ?`Range exceeds 31 days; querying by month ${chunk.label} (${idx+1}/${chunks.length})…`
            :`所選期間超過 31 天，正在依月份查詢 ${chunk.label}（第 ${idx+1}／${chunks.length} 個月）…`});
@@ -677,6 +713,13 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
            setQueryFeedback({kind:"success",message:isEn
              ?`Showing ${chunk.label} (${idx+1}/${chunks.length} months): ${p.data.length} rows on this page.`
              :`查詢完成：目前顯示 ${chunk.label}（第 ${idx+1}／${chunks.length} 個月，本頁 ${p.data.length} 筆${p.has_more?"，尚有下一頁":""}）。`});
+           if(trackHistory){
+             saveQueryHistoryItem({
+               key:historyKey,selectionId:activeSelectionId,id:params.id,segment_id:params.segment_id,
+               start:params.start,end:params.end,calibrationMode:activeMode,status:'completed',
+               monthLabel:chunk.label,monthIndex:idx,monthTotal:chunks.length,rowCount:p.data.length,updatedAt:Date.now(),
+             });
+           }
            return {count:p.data.length,has_more:p.has_more};
          }
        }
@@ -685,6 +728,13 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
      const p=await fetchOneRange(params.start,params.end,cursor,isEn?"Querying data… Completed results are read from local storage, please wait.":"正在查詢資料…已校正成果將從本機儲存讀取，請稍候。");
      setPage(p);setQueried({...params,calibration:p.calibration,calibration_snapshot:p.calibration_snapshot});
      setQueryFeedback({kind:"success",message:isEn?`Query complete: ${p.data.length} rows on this page. See the results below.`:`查詢完成：本頁 ${p.data.length} 筆${p.has_more?"，尚有下一頁":""}，請查看下方量測資料。`});
+     if(trackHistory){
+       saveQueryHistoryItem({
+         key:historyKey,selectionId:activeSelectionId,id:params.id,segment_id:params.segment_id,
+         start:params.start,end:params.end,calibrationMode:activeMode,status:'completed',
+         rowCount:p.data.length,updatedAt:Date.now(),
+       });
+     }
      return {count:p.data.length,has_more:p.has_more};
    }catch(e){
      if(controller.signal.aborted){
@@ -693,6 +743,12 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
      }
      restoreDefaultDataMode(e);
      setPage(null);setQueried(null);
+     if(trackHistory){
+       saveQueryHistoryItem({
+         key:historyKey,selectionId:activeSelectionId,id:params.id,segment_id:params.segment_id,
+         start:params.start,end:params.end,calibrationMode:activeMode,status:'error',updatedAt:Date.now(),
+       });
+     }
      reportQueryError((e as Error).name==="TimeoutError"?(isEn?"Query timed out after 2 minutes. Shorten the date range and retry.":"查詢超過 2 分鐘，請縮短日期範圍後重試；若持續發生，請檢查伺服器與資料庫連線。"):(e as Error).message);
      throw e;
    }finally{
@@ -1048,7 +1104,47 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       </div>
     ) : null}
   </div>
-) : null}</section>
+) : null}
+{queryHistory.length>0&&<div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs space-y-2">
+  <div className="flex items-center justify-between gap-2">
+    <span className="font-semibold text-slate-700">{isEn?"Recent query records & progress":"最近查詢紀錄與進度"}</span>
+    <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-[11px] text-slate-500" onClick={()=>{setQueryHistory([]);if(state?.me.email)try{localStorage.removeItem("aslung_query_history:"+state.me.email);}catch{}}}>{isEn?"Clear":"清除紀錄"}</Button>
+  </div>
+  <div className="space-y-1.5">
+    {queryHistory.slice(0,5).map(item=>{
+      const local=(v:string)=>formatInTimeZone(new Date(v),tz,"yyyy-MM-dd'T'HH:mm");
+      const modeOption=DATA_MODES.find(m=>m.id===item.calibrationMode);
+      const modeText=modeOption?(isEn?modeOption.en:modeOption.zh):item.calibrationMode;
+      const progressText=item.monthLabel&&item.monthTotal
+        ?(isEn?`${item.monthLabel} (${(item.monthIndex??0)+1}/${item.monthTotal})`:`${item.monthLabel}（第 ${(item.monthIndex??0)+1}／${item.monthTotal} 月）`)
+        :"";
+      const statusBadge=item.status==='running'
+        ?(isEn?"In progress":"查詢中")
+        :item.status==='error'
+          ?(isEn?"Failed":"未完成")
+          :(isEn?`Done (${item.rowCount??0} rows)`:`已完成（${item.rowCount??0} 筆）`);
+      return <div key={item.key} className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2.5 py-1.5">
+        <div className="flex flex-wrap items-center gap-2 text-slate-700">
+          <span className="font-mono font-semibold">{item.id}</span>
+          <span className="font-mono text-slate-500">{localTime(item.start)} ~ {localTime(item.end)}</span>
+          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px]">{modeText}</span>
+          {progressText&&<span className="rounded bg-teal-50 px-1.5 py-0.5 text-[11px] text-teal-800">{progressText}</span>}
+          <span className={cn("rounded px-1.5 py-0.5 text-[11px]",item.status==='running'?"bg-amber-100 text-amber-800":item.status==='error'?"bg-red-100 text-red-700":"bg-emerald-100 text-emerald-800")}>{statusBadge}</span>
+        </div>
+        <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={busy} onClick={()=>{
+          const hasDev=downloadDevices.some(d=>d.selection_id===item.selectionId);
+          if(!hasDev){toast.error(isEn?"This device or segment is no longer accessible.":"此設備或追蹤區段已無存取權限。");return;}
+          const ls=local(item.start),le=local(item.end);
+          restoredCalibration.current={selection:item.selectionId,start:ls,end:le};
+          selectDownloadDevices([item.selectionId]);
+          setStart(ls);setEnd(le);setCalibrationMode(item.calibrationMode);
+          void query({id:item.id,segment_id:item.segment_id,start:item.start,end:item.end,calibration:item.calibrationMode},"",{selectionId:item.selectionId,startMonthIndex:item.monthIndex??0}).catch(()=>{});
+        }}>{item.status==='running'?(isEn?"Resume":"繼續查詢"):(isEn?"Load":"重新查詢")}</Button>
+      </div>;
+    })}
+  </div>
+</div>}
+</section>
   {canSeeBackgroundJobs&&<AslungExportJobs jobs={exportJobs} error={exportJobsError} en={isEn} formatTime={localTime} busy={busy} onOpenCalibration={openCalibration}/>}
   <section id="data-query-results" className="panel results">{calibrationMode==="raw"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Reads completed local archives first and queries MySQL for periods without an archive.":"優先讀取本機已完成的原始封存。只有未封存的時段才從本機 MySQL 讀取。"}</p>}{calibrationMode==="processed"&&<p className="mx-6 mt-4 rounded-lg bg-teal-50 p-3 text-xs leading-6 text-teal-900">{isEn?"Read completed background results directly. *_final contains the six-rule result; raw values, quality flags and job IDs are retained. In local mode, missing periods with coefficients are calculated and archived in the background. Query and download use the same pinned result versions.":"直接讀取背景已完成的結果；*_final 為六項規則後的最終值，保留原始值、清理原因與工作版本。本機模式下，缺少的區間會在背景補算並封存；查詢與下載使用同一份結果版本。"}</p>}<div className="results-heading"><div><h2>{isEn?"Measurements":"量測資料"} <span>{page?.data.length??0} {isEn?"rows / page":"筆／本頁"}</span></h2><p>{queried?queried.id+" · "+localTime(queried.start)+" ~ "+localTime(queried.end):(isEn?"Run a query to view measurements for the selected period":"查詢後顯示所選期間的量測紀錄")}</p></div><div className="flex flex-wrap items-center gap-2">
   {queryMonths&&queryMonths.chunks.length>1&&<div className="flex items-center gap-1 mr-1">
