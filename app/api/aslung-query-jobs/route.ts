@@ -1,5 +1,6 @@
 import {enqueueAslungQueryJob, listAslungQueryJobs} from '@/lib/aslung-query-jobs';
-import {AppError, fail, identity, limitedJson} from '@/lib/server';
+import {limitedJson} from '@/lib/http-security.mjs';
+import {AppError, fail, identity} from '@/lib/server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
