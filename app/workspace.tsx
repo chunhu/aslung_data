@@ -591,7 +591,23 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
     }
   }, [id, downloadDevices, tz]);
   async function mutate(p:any){setBusy(true);try{const result=await request("/api/manage",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)});if(result.notice)toast.warning(result.notice);scopeCacheRef.current.clear();await load();setModal("");setConfirmation(null);if(p?.action==="deviceDeleteBulk")setSelectedDevices(new Set());if(p?.action==="deviceDelete")setSelectedDevices(prev=>{const s=new Set(prev);s.delete(p.id);return s;});if(p?.action==="locationDeleteBulk")setSelectedLocations(new Set());if(p?.action==="locationDelete")setSelectedLocations(prev=>{const s=new Set(prev);s.delete(Number(p.id));return s;});if(p?.action==="labDeleteBulk")setSelectedLabs(new Set());if(p?.action==="labDelete")setSelectedLabs(prev=>{const s=new Set(prev);s.delete(p.id);return s;});if(p?.action==="maintainerDeleteBulk")setSelectedMaintainers(new Set());if(p?.action==="maintainerDelete")setSelectedMaintainers(prev=>{const s=new Set(prev);s.delete(p.name);return s;});if(p?.action==="alertLogDeleteBulk"||p?.action==="alertLogClearAll")setSelectedAlertLogs(new Set());if(p?.action==="alertLogDelete")setSelectedAlertLogs(prev=>{const s=new Set(prev);s.delete(Number(p.id));return s;});if(p?.action==="alertCheckDeleteBulk"||p?.action==="alertCheckClearAll")setSelectedAlertChecks(new Set());if(p?.action==="alertCheckDelete")setSelectedAlertChecks(prev=>{const s=new Set(prev);s.delete(Number(p.id));return s;});if(p?.action==="memberDeleteBulk")setSelectedMembers(new Set());if(p?.action==="memberDelete")setSelectedMembers(prev=>{const s=new Set(prev);s.delete(p.email);return s;});toast.success(p?.action==="revokeBulk"?`已撤銷 ${result.revoked} 筆授權`:p?.action==="updateBulk"?`已更新 ${result.updated} 筆授權期間`:p?.action==="grantBulk"?`已新增 ${result.created} 筆、更新 ${result.updated||0} 筆授權，略過 ${result.skipped} 筆相同授權。`:"已儲存變更");return true;}catch(e){toast.error((e as Error).message);return false;}finally{setBusy(false)}}
- function reportQueryError(message:string){setQueryFeedback({kind:"error",message});toast.error(message);}
+ const QUERY_ERROR_EN: Record<string, string> = {
+   "一般會員查詢與下載不可超過 31 天。": "Standard members cannot query or download more than 31 days at a time.",
+   "開始時間不能晚於結束時間。": "Start time cannot be later than end time.",
+   "結束時間必須晚於開始時間。": "End time must be later than start time.",
+   "請選擇 ASLUNG ID 和完整查詢期間。": "Please select an ASLUNG ID and a complete query period.",
+   "請選擇可存取的追蹤區段。": "Please select an accessible tracking segment.",
+   "資料授權範圍已變更，請重新建立下載工作。": "Your data authorization scope has changed. Please create a new download job.",
+   "找不到 ASLUNG ID。": "ASLUNG ID not found.",
+   "此追蹤區段未授權或不存在。": "This tracking segment is not authorized or does not exist.",
+   "此設備或查詢期間未授權。": "This device or query period is not authorized.",
+   "查詢期間跨越未授權區間，請選擇追蹤區段或縮短期間。": "The query period spans unauthorized intervals. Please select a tracking segment or shorten the range.",
+ };
+ function translateQueryError(message:string){
+   if(!isEn)return message;
+   return QUERY_ERROR_EN[message] ?? message;
+ }
+ function reportQueryError(message:string){const localized=translateQueryError(message);setQueryFeedback({kind:"error",message:localized});toast.error(localized);}
  function restoreDefaultDataMode(error:unknown){
    if(!(error instanceof Error)||!('dataModes' in error)||!Array.isArray(error.dataModes))return false;
    const modes=DATA_MODES.map(option=>option.id).filter(id=>(error.dataModes as unknown[]).includes(id));
@@ -639,7 +655,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
      if(dataQuery.current===controller){dataQuery.current=null;setBusy(false);}
    }
  }
- function parameters(){if(!id||!start||!end)throw new Error("請選擇 ASLUNG ID 和完整查詢期間。");const s=zoned(start),e=zoned(end);if(s>e)throw new Error("結束時間必須晚於開始時間。");const selected=downloadDevices.find(d=>d.selection_id===id);if(!selected)throw new Error("請選擇可存取的追蹤區段。");return {id:selected.id,segment_id:selected.segment_id,start:s,end:e};}
+ function parameters(){if(!id||!start||!end)throw new Error(isEn?"Please select an ASLUNG ID and a complete query period.":"請選擇 ASLUNG ID 和完整查詢期間。");const s=zoned(start),e=zoned(end);if(s>e)throw new Error(isEn?"End time must be later than start time.":"結束時間必須晚於開始時間。");const selected=downloadDevices.find(d=>d.selection_id===id);if(!selected)throw new Error(isEn?"Please select an accessible tracking segment.":"請選擇可存取的追蹤區段。");return {id:selected.id,segment_id:selected.segment_id,start:s,end:e};}
    const checkDeviceRange = useCallback((dev: Device, qStartStr: string, qEndStr: string) => {
     if (dev?.invalid_range) return {status: "OUT_OF_RANGE" as const};
     if (!dev || !dev.tracking_ranges || dev.tracking_ranges.length === 0) {
@@ -710,7 +726,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
         :(isEn?'Download job queued':'已加入背景下載工作'));
     }catch(error){
       restoreDefaultDataMode(error);
-      toast.error((error as Error).message);
+      toast.error(translateQueryError((error as Error).message));
     }finally{setBusy(false);}
   }
 
@@ -729,7 +745,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       if (chosen) {
         const check = checkDeviceRange(chosen, start, end);
         if (check.status === "OUT_OF_RANGE") {
-          reportQueryError(`設備 ${chosen.id} 在您所選期間未擺放於該站點。請重新選擇在站期間。`);
+          reportQueryError(isEn?`Device ${chosen.id} was not deployed at this site during the selected period. Please choose a valid deployment period.`:`設備 ${chosen.id} 在您所選期間未擺放於該站點。請重新選擇在站期間。`);
           return;
         }
         if (check.status === "PARTIAL") {
@@ -765,7 +781,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       if (chosen) {
         const check = checkDeviceRange(chosen, start, end);
         if (check.status === "OUT_OF_RANGE") {
-          toast.error(`設備 ${chosen.id} 在您所選期間未擺放於該站點。請重新選擇在站期間。`);
+          toast.error(isEn?`Device ${chosen.id} was not deployed at this site during the selected period. Please choose a valid deployment period.`:`設備 ${chosen.id} 在您所選期間未擺放於該站點。請重新選擇在站期間。`);
           return;
         }
         if (check.status === "PARTIAL") {
@@ -783,16 +799,16 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
       }
       void executeDirectDownload(p.id,p.start,p.end,format,p.segment_id);
     } catch (e: any) {
-      toast.error(e.message);
+      toast.error(translateQueryError(e.message));
     }
   }
 
   function startBatchDownload(format:string){
     if(busy)return;
     try{
-      if(!start||!end)throw new Error("請選擇完整開始時間與結束時間。");
+      if(!start||!end)throw new Error(isEn?"Please select both start and end times.":"請選擇完整開始時間與結束時間。");
       const from=zoned(start),to=zoned(end);
-      if(from>to)throw new Error("結束時間必須晚於開始時間。");
+      if(from>to)throw new Error(isEn?"End time must be later than start time.":"結束時間必須晚於開始時間。");
       const selected=downloadDevices.filter(device=>selectedDeviceIds.includes(device.selection_id!));
       const targets=selected.flatMap(device=>{
         const check=checkDeviceRange(device,start,end);
@@ -800,8 +816,8 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
         return [{id:device.id,segment:device.segment_id,
           start:check.status==="PARTIAL"?check.clippedStart:from,end:check.status==="PARTIAL"?check.clippedEnd:to}];
       });
-      if(!targets.length)throw new Error("所選期間沒有可下載的追蹤區段。");
-      if(targets.length<selected.length)toast.warning(`略過 ${selected.length-targets.length} 個所選時間內無授權的區段。`);
+      if(!targets.length)throw new Error(isEn?"No downloadable tracking segments in the selected period.":"所選期間沒有可下載的追蹤區段。");
+      if(targets.length<selected.length)toast.warning(isEn?`Skipped ${selected.length-targets.length} segment(s) with no authorization in the selected period.`:`略過 ${selected.length-targets.length} 個所選時間內無授權的區段。`);
       void queueDownload(format,targets);
     }catch(error){toast.error((error as Error).message);}
   }
