@@ -209,6 +209,10 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
  const [queryFeedback,setQueryFeedback]=useState<{kind:"loading"|"success"|"error";message:string;backfill?:{completed:number;total:number}}|null>(null);
  const [queryMonths,setQueryMonths]=useState<{chunks:Array<{start:string;end:string;label:string}>;index:number;params:{id:string;segment_id?:string;calibration?:string};stats:Record<string,{rows:number;hasMore:boolean}>}|null>(null);
  const [selectedMonths,setSelectedMonths]=useState<Set<string>>(()=>new Set());
+ type ServerQueryJob={id:string;selectionId:string;deviceId:string;segment_id:string|null;start:string;end:string;mode:DataMode;local_tz:string;chunks:Array<{start:string;end:string;label:string}>;stats:Record<string,{rows:number;hasMore:boolean;status?:string}>;status:'queued'|'running'|'completed'|'failed';progress:number;current_month:string|null;completed_months:number;total_months:number;first_data_index:number|null;error:string|null;created:number;started:number|null;finished:number|null};
+ const [queryJobsRevision,setQueryJobsRevision]=useState(0);
+ const autoLoadedQueryJobId=useRef<string|null>(null);
+ const refreshQueryJobs=useCallback(()=>setQueryJobsRevision(v=>v+1),[]);
  type QueryHistoryItem={key:string;selectionId:string;id:string;segment_id?:string;start:string;end:string;calibrationMode:DataMode;status:'running'|'completed'|'error';monthLabel?:string;monthIndex?:number;monthTotal?:number;rowCount?:number;updatedAt:number};
  const [queryHistory,setQueryHistory]=useState<QueryHistoryItem[]>([]);
  const dataQuery=useRef<AbortController|null>(null);
@@ -227,7 +231,65 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
        setQueryHistory(Array.isArray(parsed)?parsed:[]);
      }catch{setQueryHistory([]);}
    }else{setQueryHistory([]);}
+   autoLoadedQueryJobId.current=null;
  },[section,state?.me.email]);
+ useEffect(()=>{
+   if(!signedIn||section!=="data"||!state?.me.email)return;
+   let active=true;
+   let timer:ReturnType<typeof setTimeout>|undefined;
+   async function poll(){
+     try{
+       const data=await request("/api/aslung-query-jobs");
+       if(!active)return;
+       const jobs:ServerQueryJob[]=Array.isArray(data?.jobs)?data.jobs:[];
+       const runningJob=jobs.find(j=>j.status==="running"||j.status==="queued");
+       const targetJob=runningJob||(autoLoadedQueryJobId.current?jobs.find(j=>j.id===autoLoadedQueryJobId.current):jobs[0]);
+       if(targetJob){
+         const idx=targetJob.first_data_index??0;
+         setQueryMonths({
+           chunks:targetJob.chunks,
+           index:idx,
+           params:{id:targetJob.deviceId,segment_id:targetJob.segment_id??undefined,calibration:targetJob.mode},
+           stats:targetJob.stats,
+         });
+         if(targetJob.status==="running"||targetJob.status==="queued"){
+           autoLoadedQueryJobId.current=targetJob.id;
+           setQueryFeedback({
+             kind:"loading",
+             backfill:{completed:targetJob.completed_months,total:targetJob.total_months},
+             message:isEn
+               ?`Background monthly query running: ${targetJob.current_month||""} (${targetJob.completed_months}/${targetJob.total_months} months)…`
+               :`正在背景依月份查詢：${targetJob.current_month||""}（已完成 ${targetJob.completed_months}／${targetJob.total_months} 個月）…`,
+           });
+         }else if(targetJob.status==="completed"&&autoLoadedQueryJobId.current!==targetJob.id+"#done"){
+           const wasTracked=autoLoadedQueryJobId.current===targetJob.id;
+           autoLoadedQueryJobId.current=targetJob.id+"#done";
+           const withData=targetJob.chunks.filter(c=>(targetJob.stats[c.label]?.rows??0)>0).map(c=>c.label);
+           setSelectedMonths(new Set(withData));
+           if(wasTracked||!page){
+             const previewIdx=targetJob.first_data_index??0;
+             const c=targetJob.chunks[previewIdx];
+             if(c){
+               void query(
+                 {id:targetJob.deviceId,segment_id:targetJob.segment_id??undefined,start:c.start,end:c.end,calibration:targetJob.mode},
+                 "",
+                 {monthChunks:targetJob.chunks,monthIndex:previewIdx},
+               ).catch(()=>{});
+             }
+           }
+         }else if(targetJob.status==="failed"&&autoLoadedQueryJobId.current===targetJob.id){
+           autoLoadedQueryJobId.current=targetJob.id+"#failed";
+           reportQueryError(targetJob.error||(isEn?"Background query failed.":"背景查詢失敗，請重試。"));
+         }
+       }
+       if(runningJob&&active){
+         timer=setTimeout(()=>{void poll();},1500);
+       }
+     }catch{}
+   }
+   void poll();
+   return()=>{active=false;if(timer)clearTimeout(timer);};
+ },[signedIn,section,state?.me.email,queryJobsRevision]);
  useEffect(()=>{
    if(!state?.dataModes||state.dataModes.includes(calibrationMode))return;
    setCalibrationMode(DEFAULT_DATA_MODE);
@@ -702,42 +764,32 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
      }
      if(needsMonthlyQuery){
        const chunks=splitRangeByMonth(params.start,params.end,tz);
-       const startIdx=Math.min(Math.max(0,options?.startMonthIndex??0),chunks.length-1);
-       const scannedStats:Record<string,{rows:number;hasMore:boolean}>={};
-       for(let idx=startIdx;idx<chunks.length;idx++){
-         controller.signal.throwIfAborted();
-         const chunk=chunks[idx];
-         if(trackHistory){
-           saveQueryHistoryItem({
-             key:historyKey,selectionId:activeSelectionId,id:params.id,segment_id:params.segment_id,
-             start:params.start,end:params.end,calibrationMode:activeMode,status:'running',
-             monthLabel:chunk.label,monthIndex:idx,monthTotal:chunks.length,updatedAt:Date.now(),
-           });
-         }
-         setQueryFeedback({kind:"loading",backfill:{completed:idx,total:chunks.length},message:isEn
-           ?`Range exceeds 31 days; querying by month ${chunk.label} (${idx+1}/${chunks.length})…`
-           :`所選期間超過 31 天，正在依月份查詢 ${chunk.label}（第 ${idx+1}／${chunks.length} 個月）…`});
-         const p=await fetchOneRange(chunk.start,chunk.end,"",isEn
-           ?`Range exceeds 31 days; querying by month ${chunk.label} (${idx+1}/${chunks.length})…`
-           :`所選期間超過 31 天，正在依月份查詢 ${chunk.label}（第 ${idx+1}／${chunks.length} 個月）…`);
-         scannedStats[chunk.label]={rows:p.data.length,hasMore:!!p.has_more};
-         if(p.data.length>0||idx===chunks.length-1){
-           setQueryMonths({chunks,index:idx,params:{id:params.id,segment_id:params.segment_id,calibration:p.calibration},stats:scannedStats});
-           setSelectedMonths(p.data.length>0?new Set([chunk.label]):new Set());
-           setPage(p);setQueried({id:params.id,segment_id:params.segment_id,start:chunk.start,end:chunk.end,calibration:p.calibration,calibration_snapshot:p.calibration_snapshot});
-           setQueryFeedback({kind:"success",message:isEn
-             ?`Showing ${chunk.label} (${idx+1}/${chunks.length} months): ${p.data.length} rows on this page.`
-             :`查詢完成：目前顯示 ${chunk.label}（第 ${idx+1}／${chunks.length} 個月，本頁 ${p.data.length} 筆${p.has_more?"，尚有下一頁":""}）。`});
-           if(trackHistory){
-             saveQueryHistoryItem({
-               key:historyKey,selectionId:activeSelectionId,id:params.id,segment_id:params.segment_id,
-               start:params.start,end:params.end,calibrationMode:activeMode,status:'completed',
-               monthLabel:chunk.label,monthIndex:idx,monthTotal:chunks.length,rowCount:p.data.length,updatedAt:Date.now(),
-             });
-           }
-           return {count:p.data.length,has_more:p.has_more};
-         }
-       }
+       const res=await request("/api/aslung-query-jobs",{
+         method:"POST",
+         headers:{"Content-Type":"application/json"},
+         body:JSON.stringify({
+           selectionId:activeSelectionId,
+           id:params.id,
+           segment_id:params.segment_id,
+           start:params.start,
+           end:params.end,
+           mode:params.calibration||calibrationMode,
+           local_tz:effectiveLocalTz,
+           chunks,
+         }),
+       });
+       autoLoadedQueryJobId.current=res.id;
+       setQueryMonths({chunks,index:0,params:{id:params.id,segment_id:params.segment_id,calibration:params.calibration||calibrationMode},stats:{}});
+       setSelectedMonths(new Set());
+       setQueryFeedback({
+         kind:"loading",
+         backfill:{completed:0,total:chunks.length},
+         message:isEn
+           ?`Started background monthly query (${chunks.length} months). Continues automatically if you refresh or leave.`
+           :`已啟動背景依月份查詢（共 ${chunks.length} 個月），重新整理或離開頁面仍會自動繼續執行。`,
+       });
+       refreshQueryJobs();
+       return {count:0,has_more:false};
      }
      if(!cursor){setQueryMonths(null);setSelectedMonths(new Set());}
      const p=await fetchOneRange(params.start,params.end,cursor,isEn?"Querying data… Completed results are read from local storage, please wait.":"正在查詢資料…已校正成果將從本機儲存讀取，請稍候。");
