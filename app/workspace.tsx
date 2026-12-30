@@ -612,6 +612,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
    "此追蹤區段未授權或不存在。": "This tracking segment is not authorized or does not exist.",
    "此設備或查詢期間未授權。": "This device or query period is not authorized.",
    "查詢期間跨越未授權區間，請選擇追蹤區段或縮短期間。": "The query period spans unauthorized intervals. Please select a tracking segment or shorten the range.",
+   "原始值查詢版本與設備或授權區間不符，請重新查詢。": "Raw query snapshot does not match the device or authorized range. Please run the query again.",
  };
  function translateQueryError(message:string){
    if(!isEn)return message;
@@ -681,7 +682,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
        const p=await fetchOneRange(chunk.start,chunk.end,cursor,isEn
          ?`Querying ${chunk.label} (${options.monthIndex+1}/${options.monthChunks.length})…`
          :`正在查詢 ${chunk.label}（第 ${options.monthIndex+1}／${options.monthChunks.length} 個月）…`);
-       setQueryMonths({chunks:options.monthChunks,index:options.monthIndex,params:{id:params.id,segment_id:params.segment_id,calibration:p.calibration,calibration_snapshot:p.calibration_snapshot}});
+       setQueryMonths({chunks:options.monthChunks,index:options.monthIndex,params:{id:params.id,segment_id:params.segment_id,calibration:p.calibration}});
        setPage(p);setQueried({id:params.id,segment_id:params.segment_id,start:chunk.start,end:chunk.end,calibration:p.calibration,calibration_snapshot:p.calibration_snapshot});
        setQueryFeedback({kind:"success",message:isEn
          ?`Showing ${chunk.label} (${options.monthIndex+1}/${options.monthChunks.length} months): ${p.data.length} rows on this page.`
@@ -708,7 +709,7 @@ export default function Workspace({signedIn,signInUrl}:{signedIn:boolean;signInU
            ?`Range exceeds 31 days; querying by month ${chunk.label} (${idx+1}/${chunks.length})…`
            :`所選期間超過 31 天，正在依月份查詢 ${chunk.label}（第 ${idx+1}／${chunks.length} 個月）…`);
          if(p.data.length>0||idx===chunks.length-1){
-           setQueryMonths({chunks,index:idx,params:{id:params.id,segment_id:params.segment_id,calibration:p.calibration,calibration_snapshot:p.calibration_snapshot}});
+           setQueryMonths({chunks,index:idx,params:{id:params.id,segment_id:params.segment_id,calibration:p.calibration}});
            setPage(p);setQueried({id:params.id,segment_id:params.segment_id,start:chunk.start,end:chunk.end,calibration:p.calibration,calibration_snapshot:p.calibration_snapshot});
            setQueryFeedback({kind:"success",message:isEn
              ?`Showing ${chunk.label} (${idx+1}/${chunks.length} months): ${p.data.length} rows on this page.`
