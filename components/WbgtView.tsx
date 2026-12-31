@@ -106,6 +106,7 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
   const [stTypeFilter,setStTypeFilter]=useState<"ALL"|"AUTO"|"STD">("ALL");
   const [stCities,setStCities]=useState<string[]>([]);
   const [stResults,setStResults]=useState<StationInfoItem[]>([]);
+  const [stAllStnos,setStAllStnos]=useState<string[]>([]);
   const [stTotalMatched,setStTotalMatched]=useState(0);
   const [stIndexStats,setStIndexStats]=useState<{total:number;indexed:number;running:boolean}|null>(null);
   const [stLoading,setStLoading]=useState(false);
@@ -140,6 +141,7 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
       const params=new URLSearchParams({stationSearch:"1",q,city,stationType:type});
       const res=await api(`/api/wbgt?${params}`);
       setStResults(res.stations||[]);
+      setStAllStnos(Array.isArray(res.allStnos)?res.allStnos:(res.stations||[]).map((s:StationInfoItem)=>s.stno));
       setStTotalMatched(res.totalMatched||0);
       if(Array.isArray(res.cities))setStCities(res.cities);
       if(res.indexStats)setStIndexStats(res.indexStats);
@@ -156,14 +158,19 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
     setStationMonthsLoading(true);
     setSelectedStationVersionIds(new Set());
     try{
-      const params=new URLSearchParams({
-        stationMonths:"1",
-        stnos:stnosList.join(","),
-        stationType:type,
-        ...(from?{monthFrom:from}:{}),
-        ...(to?{monthTo:to}:{}),
-      });
-      const res=await api(`/api/wbgt?${params}`);
+      const res=stnosList.length>50
+        ? await api("/api/wbgt",{
+            method:"POST",
+            headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({action:"stationMonths",stnos:stnosList,stationType:type,monthFrom:from,monthTo:to}),
+          })
+        : await api(`/api/wbgt?${new URLSearchParams({
+            stationMonths:"1",
+            stnos:stnosList.join(","),
+            stationType:type,
+            ...(from?{monthFrom:from}:{}),
+            ...(to?{monthTo:to}:{}),
+          })}`);
       const list:StationMonthItem[]=res.months||[];
       setStationMonths(list);
       setSelectedStationVersionIds(new Set(list.map(m=>m.version_id)));
@@ -618,7 +625,8 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
               <div className="bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 flex flex-wrap items-center justify-between gap-2">
                 <span>{en?`Stations (${stResults.length} / ${stTotalMatched}) · Selected ${selectedStations.size}`:`測站清單（顯示 ${stResults.length} / 符合 ${stTotalMatched} 站）· 已選 ${selectedStations.size} 站`}</span>
                 <div className="flex items-center gap-1.5">
-                  <Button type="button" size="xs" variant="outline" disabled={!stResults.length} onClick={()=>setSelectedStations(prev=>{const n=new Set(prev);stResults.forEach(s=>n.add(s.stno));return n;})}>{en?"Select all":"全選結果"}</Button>
+                  <Button type="button" size="xs" variant="outline" disabled={!stResults.length} onClick={()=>setSelectedStations(prev=>{const n=new Set(prev);stResults.forEach(s=>n.add(s.stno));return n;})}>{en?`Select shown (${stResults.length})`:`全選顯示 (${stResults.length})`}</Button>
+                  {stTotalMatched>stResults.length&&<Button type="button" size="xs" variant="outline" disabled={!stAllStnos.length} onClick={()=>setSelectedStations(prev=>{const n=new Set(prev);stAllStnos.forEach(code=>n.add(code));return n;})}>{en?`Select all (${stTotalMatched})`:`全選全部 (${stTotalMatched})`}</Button>}
                   <Button type="button" size="xs" variant="outline" disabled={!selectedStations.size} onClick={()=>setSelectedStations(new Set())}>{en?"Clear":"清除已選"}</Button>
                 </div>
               </div>

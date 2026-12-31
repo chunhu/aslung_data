@@ -232,6 +232,17 @@ async function handlePOST(req: Request) {
       return Response.json({ok: true, job}, {headers: noStore});
     }
 
+    if (p.action === "stationMonths") {
+      const result = listWbgtStationMonths(d, {
+        stno: p.stno || "",
+        stnos: Array.isArray(p.stnos) ? p.stnos.map(String) : [],
+        stationType: p.stationType || "ALL",
+        monthFrom: p.monthFrom || "",
+        monthTo: p.monthTo || "",
+      });
+      return Response.json(result, {headers: noStore});
+    }
+
     if (p.action === "stationBatchDownload") {
       const fp = allowedDatasetFields(d, me, "wbgt");
       const job = enqueueWbgtStationExport(d, {
