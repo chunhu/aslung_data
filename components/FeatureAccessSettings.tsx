@@ -34,9 +34,28 @@ export default function FeatureAccessSettings({api,onSaved,isEnglish:en}:Props){
  const [selectedMemberEmail,setSelectedMemberEmail]=useState(''),[memberFeatureSelection,setMemberFeatureSelection]=useState<Set<string>>(new Set());
  const [selectedRole,setSelectedRole]=useState('member'),[roleFeatureSelection,setRoleFeatureSelection]=useState<Set<string>>(new Set());
  const [selectedGroupId,setSelectedGroupId]=useState(''),[groupFeatureSelection,setGroupFeatureSelection]=useState<Set<string>>(new Set());
+ const [fieldDataset,setFieldDataset]=useState('aslung');
+ const [fieldSubjectType,setFieldSubjectType]=useState<'group'|'member'>('group');
+ const [fieldSubjectId,setFieldSubjectId]=useState('');
+ const [fieldUnrestricted,setFieldUnrestricted]=useState(true);
+ const [fieldSelection,setFieldSelection]=useState<Set<string>>(new Set());
  async function reload(email=previewEmail){setData(await api('/api/feature-access'+(email?'?'+new URLSearchParams({preview_email:email}):'')));}
  useEffect(()=>{let active=true;api('/api/feature-access').then(r=>{if(active)setData(r);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[]);
  useEffect(()=>{const row=data?.features.find((r:any)=>r.id===feature);if(row){setMode(row.mode);setEmails(row.emails);setGroups(row.group_ids);}},[data,feature]);
+ const fieldDatasets:Array<{id:string;zh:string;en:string;identifiers:string[];fields:string[]}>=data?.fieldPolicies?.datasets||[];
+ const activeFieldDataset=fieldDatasets.find(ds=>ds.id===fieldDataset)||fieldDatasets[0]||null;
+ useEffect(()=>{
+  if(!activeFieldDataset||!fieldSubjectId){setFieldUnrestricted(true);setFieldSelection(new Set());return;}
+  const normId=fieldSubjectType==='member'?fieldSubjectId.toLowerCase():fieldSubjectId;
+  const existing=(data?.fieldPolicies?.policies||[]).find((p:any)=>p.dataset===activeFieldDataset.id&&p.subject_type===fieldSubjectType&&p.subject_id===normId);
+  if(existing){
+   setFieldUnrestricted(false);
+   setFieldSelection(new Set(existing.fields||[]));
+  }else{
+   setFieldUnrestricted(true);
+   setFieldSelection(new Set(activeFieldDataset.fields));
+  }
+ },[data,activeFieldDataset,fieldSubjectType,fieldSubjectId]);
  async function save(p:any){setBusy(true);setError('');setNotice('');try{await api('/api/feature-access',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)});await reload();await onSaved();setNotice('已更新設定。');return true;}catch(e){setError((e as Error).message);if((e as {status?:number}).status===409)await reload().catch(()=>{});return false;}finally{setBusy(false);}}
  const row=data?.features.find((r:any)=>r.id===feature),people=(data?.members||[]).map((m:any)=>({id:m.email,label:`${m.name} · ${m.email} · ${roleLabel(m.role,en)}${m.active?'':'（已停用）'}`}));
  const previewMember=data?.members.find((member:any)=>member.email===previewEmail);
@@ -221,6 +240,62 @@ export default function FeatureAccessSettings({api,onSaved,isEnglish:en}:Props){
    <tbody>{data.groups.map((group:DataModeGroup)=><DataModeGroupRow key={group.id+':'+group.revision} group={group} busy={busy} en={en}
     onSave={modes=>void save({action:'dataModesSave',id:group.id,revision:group.revision,modes})}/>)}</tbody>
   </table></div> : data&&<p className="text-sm text-slate-500">{en?'Create a shared group to assign additional modes.':'建立共用群組後，即可指派其他資料模式。'}</p>}
+ </section>
+ <section className="panel p-5 space-y-4">
+  <div>
+   <h2 className="font-semibold">{en?'Downloadable Field Permissions (Member / Group)':'資料下載欄位權限（會員／群組）'}</h2>
+   <p className="text-sm text-slate-600">{en?'Restrict which measurement columns a member or group can query and export. Identifiers (time, device/station ID) remain included. Member rules override group rules; unset defaults to all fields.':'限制特定會員或群組可查詢與下載的欄位（時間與設備／測站代碼等識別欄位會保留）。會員個別設定優先於群組；未設定代表不限制全部欄位。'}</p>
+  </div>
+  <div className="grid gap-3 sm:grid-cols-3">
+   <label className="text-sm font-medium">{en?'Dataset':'資料類型'}
+    <select className="mt-1 block w-full border rounded p-2 text-sm bg-white" disabled={busy} value={fieldDataset} onChange={e=>setFieldDataset(e.target.value)}>
+     {fieldDatasets.map(ds=><option key={ds.id} value={ds.id}>{en?ds.en:ds.zh}</option>)}
+    </select>
+   </label>
+   <label className="text-sm font-medium">{en?'Target type':'設定對象'}
+    <select className="mt-1 block w-full border rounded p-2 text-sm bg-white" disabled={busy} value={fieldSubjectType} onChange={e=>{setFieldSubjectType(e.target.value as 'group'|'member');setFieldSubjectId('');}}>
+     <option value="group">{en?'By Group':'依群組設定'}</option>
+     <option value="member">{en?'By Member':'依會員設定'}</option>
+    </select>
+   </label>
+   <label className="text-sm font-medium">{fieldSubjectType==='group'?(en?'Group':'選擇群組'):(en?'Member':'選擇會員')}
+    <select className="mt-1 block w-full border rounded p-2 text-sm bg-white" disabled={busy} value={fieldSubjectId} onChange={e=>setFieldSubjectId(e.target.value)}>
+     <option value="">{en?'Select target…':'請選擇對象…'}</option>
+     {fieldSubjectType==='group'
+      ?(data?.groups||[]).map((g:any)=><option key={g.id} value={g.id}>{g.name} ({g.emails?.length||0})</option>)
+      :(data?.members||[]).filter((m:any)=>m.role!=='admin').map((m:any)=><option key={m.email} value={m.email}>{m.name} · {m.email}</option>)}
+    </select>
+   </label>
+  </div>
+  {activeFieldDataset&&fieldSubjectId&&<div className="space-y-3 rounded border bg-slate-50/70 p-4">
+   <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex flex-wrap items-center gap-4 text-sm">
+     <label className="flex items-center gap-1.5 font-medium"><input type="radio" name="field-policy-mode" checked={fieldUnrestricted} onChange={()=>setFieldUnrestricted(true)}/>{en?'Unrestricted (all fields)':'不限制（開放全部欄位）'}</label>
+     <label className="flex items-center gap-1.5 font-medium"><input type="radio" name="field-policy-mode" checked={!fieldUnrestricted} onChange={()=>{setFieldUnrestricted(false);if(!fieldSelection.size)setFieldSelection(new Set(activeFieldDataset.fields));}}/>{en?'Only checked fields':'僅開放以下勾選欄位'}</label>
+    </div>
+    {!fieldUnrestricted&&<div className="flex gap-2">
+     <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setFieldSelection(new Set(activeFieldDataset.fields))}>{en?'Select all':'全選'}</Button>
+     <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setFieldSelection(new Set())}>{en?'Clear all':'全部取消'}</Button>
+    </div>}
+   </div>
+   <p className="text-xs text-slate-500">{en?'Always included identifiers: ':'固定保留識別欄位：'}<span className="font-mono">{activeFieldDataset.identifiers.join(', ')}</span></p>
+   {!fieldUnrestricted&&<div className="grid gap-1.5 sm:grid-cols-3 lg:grid-cols-4 max-h-64 overflow-y-auto rounded border bg-white p-3">
+    {activeFieldDataset.fields.map(f=>(
+     <label key={f} className="flex items-center gap-2 text-xs font-mono cursor-pointer hover:bg-slate-50 p-1 rounded">
+      <input type="checkbox" disabled={busy} checked={fieldSelection.has(f)} onChange={e=>setFieldSelection(prev=>{const n=new Set(prev);if(e.target.checked)n.add(f);else n.delete(f);return n;})}/>
+      <span className="truncate" title={f}>{f}</span>
+     </label>
+    ))}
+   </div>}
+   <Button type="button" disabled={busy} onClick={()=>void save({
+    action:'fieldPolicySave',
+    dataset:activeFieldDataset.id,
+    subject_type:fieldSubjectType,
+    subject_id:fieldSubjectId,
+    unrestricted:fieldUnrestricted,
+    fields:[...fieldSelection],
+   })}>{en?'Save field permissions':'儲存欄位權限設定'}</Button>
+  </div>}
  </section>
  <section className="panel p-5 space-y-4"><h2 className="font-semibold">會員存取預覽</h2><label>會員<select className="block w-full border rounded p-2" value={previewEmail} disabled={busy} onChange={e=>{const email=e.target.value;setPreviewEmail(email);setBusy(true);void reload(email).catch(e=>setError(e.message)).finally(()=>setBusy(false));}}><option value="">選擇啟用中的會員</option>{data?.members.filter((m:any)=>m.active).map((m:any)=><option key={m.email} value={m.email}>{m.name} · {m.email}</option>)}</select></label>
  {data?.preview&&<><p className="text-xs text-slate-500">預覽角色與功能限制結果。設備斷線通知、維修保養等仍需符合原有負責人／案件條件；資料及檔案仍須另外授權。</p><div className="grid gap-2 sm:grid-cols-2">{data.features.map((f:any)=><p key={f.id} className={data.preview[f.id]?'text-teal-800':'text-slate-500'}>{data.preview[f.id]?'✓ 可通過功能限制':'— 不開放'} · {f.label}</p>)}</div></>}

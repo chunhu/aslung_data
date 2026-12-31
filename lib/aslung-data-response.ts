@@ -4,6 +4,7 @@ import {fetchRangesPage} from "@/lib/download-segments.mjs";
 import {identity,required,instant,authorizedDataRanges,permitted,AppError} from "@/lib/server";
 import {fetchPage} from "@/lib/data";
 import {exportName} from '@/lib/export-name.mjs';
+import {allowedDatasetFields,filterAslungRow,isAslungColumnAllowed} from '@/lib/field-access.mjs';
 import {validateTimeZone,formatTimestampInTimeZone} from '@/lib/timezone-format.mjs';
 
 type Range = {start:string;end:string};
@@ -96,9 +97,14 @@ export async function serveAslungData(url:URL,m:any,options:ExportOptions={}):Pr
 
   const format = url.searchParams.get("format") || "json";
   const localTz = validateTimeZone(url.searchParams.get("local_tz"));
-  const withTz = (row: Record<string, unknown>) => localTz !== 'UTC'
-    ? {timestamp: row.timestamp, timestamp_local: formatTimestampInTimeZone(row.timestamp, localTz), ...row}
-    : row;
+  const {getConnection}=await import('@/lib/store.mjs');
+  const fieldPolicy=allowedDatasetFields(getConnection(),m,'aslung');
+  const withTz = (row: Record<string, unknown>) => {
+    const base = localTz !== 'UTC'
+      ? {timestamp: row.timestamp, timestamp_local: formatTimestampInTimeZone(row.timestamp, localTz), ...row}
+      : row;
+    return fieldPolicy.restricted ? filterAslungRow(base, fieldPolicy.fields) : base;
+  };
   if(isDownload){
       if(!['csv','json','csvzip','jsonzip'].includes(format))throw new AppError(400,'下載僅支援 CSV ZIP 或 JSON ZIP。');
       const {csvChunks,jsonChunks,csvZipResponse,jsonZipResponse}=await import('@/lib/csv-zip.mjs');
@@ -118,7 +124,8 @@ export async function serveAslungData(url:URL,m:any,options:ExportOptions={}):Pr
       }
       const csv=format==='csv'||format==='csvzip';
       const baseCols=csv?await csvColumns?.():undefined;
-      const cols=csv&&baseCols&&localTz!=='UTC'?['timestamp','timestamp_local',...baseCols.filter(c=>c!=='timestamp'&&c!=='timestamp_local')]:baseCols;
+      const tzCols=csv&&baseCols&&localTz!=='UTC'?['timestamp','timestamp_local',...baseCols.filter(c=>c!=='timestamp'&&c!=='timestamp_local')]:baseCols;
+      const cols=tzCols&&fieldPolicy.restricted?tzCols.filter(c=>isAslungColumnAllowed(c,fieldPolicy.fields)):tzCols;
       const chunks=csv?csvChunks(rows(),cols):jsonChunks(rows(),{aslung_id:id,segment_id:segmentId,start,end,authorized_ranges:ranges,calibration:calibrationMode,calibration_snapshot:calibrationSnapshot});
       if(options.emit){await options.emit(chunks,calibrationSnapshot,ranges);return new Response(null,{status:204});}
       return csv?await csvZipResponse(chunks,exportName(id,start,end)):await jsonZipResponse(chunks,exportName(id,start,end));

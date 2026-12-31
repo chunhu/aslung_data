@@ -6,6 +6,7 @@ import {registrationMailer} from "@/lib/registration-mail";
 import {identity, writeGuard, AppError, fail} from "@/lib/server";
 import {getConnection} from "@/lib/store.mjs";
 import {ensureFileAccessSchema, fileContext} from "@/lib/file-access.mjs";
+import {allowedDatasetFields} from "@/lib/field-access.mjs";
 import {
   WbgtError,
   listWbgtData,
@@ -17,6 +18,7 @@ import {
   deleteWbgtMonth,
   deleteWbgtBatch,
   previewWbgtVersion,
+  createFilteredWbgtSingleZipStream,
   getWbgtVersionFile,
   recordWbgtDownload,
   enqueueWbgtBatchExport,
@@ -45,7 +47,8 @@ export async function GET(req: Request) {
 
     if (q.has("preview")) {
       const versionId = Number(q.get("preview"));
-      const data = await previewWbgtVersion(d, versionId, 100);
+      const fp = allowedDatasetFields(d, me, "wbgt");
+      const data = await previewWbgtVersion(d, versionId, 100, fp.fields);
       return Response.json(data, {headers: noStore});
     }
 
@@ -73,13 +76,15 @@ export async function GET(req: Request) {
       const versionId = Number(q.get("versionId"));
       const stno = q.get("stno") || "";
       const stnos = (q.get("stnos") || "").split(",").filter(Boolean);
-      const data = await previewWbgtStation(d, {versionId, stno, stnos, limit: 100});
+      const fp = allowedDatasetFields(d, me, "wbgt");
+      const data = await previewWbgtStation(d, {versionId, stno, stnos, limit: 100, allowedFields: fp.fields});
       return Response.json(data, {headers: noStore});
     }
 
     if (q.has("download")) {
       const versionId = Number(q.get("download"));
       const {row, fullPath} = await getWbgtVersionFile(d, versionId);
+      const fp = allowedDatasetFields(d, me, "wbgt");
       recordWbgtDownload(d, {
         versionId: row.id,
         stationType: row.station_type,
@@ -90,7 +95,9 @@ export async function GET(req: Request) {
         downloadType: "single",
       });
       const zipName = `WBGT_${row.station_type}_${row.year_month}_v${row.version}.zip`;
-      const stream = Readable.toWeb(createReadStream(fullPath)) as ReadableStream;
+      const stream = fp.restricted
+        ? Readable.toWeb(await createFilteredWbgtSingleZipStream(fullPath, row.csv_filename, fp.fields)) as ReadableStream
+        : Readable.toWeb(createReadStream(fullPath)) as ReadableStream;
       return new Response(stream, {
         headers: {
           ...noStore,
@@ -200,10 +207,12 @@ async function handlePOST(req: Request) {
     if (!p || typeof p !== "object" || Array.isArray(p)) throw new AppError(400, "表單內容不正確。");
 
     if (p.action === "batchExport") {
+      const fp = allowedDatasetFields(d, me, "wbgt");
       const job = enqueueWbgtBatchExport(d, {
         owner: me.email,
         ownerRole: me.role,
         versionIds: p.versionIds,
+        allowedFields: fp.fields,
         onNotify: async ({id, owner, expiresAt}: {id: string; owner: string; expiresAt: Date}) => {
           await registrationMailer().wbgtExportReady(owner, id, expiresAt);
         },
@@ -213,12 +222,14 @@ async function handlePOST(req: Request) {
     }
 
     if (p.action === "stationBatchDownload") {
+      const fp = allowedDatasetFields(d, me, "wbgt");
       const job = enqueueWbgtStationExport(d, {
         owner: me.email,
         ownerRole: me.role,
         stno: p.stno,
         stnos: p.stnos,
         versionIds: p.versionIds,
+        allowedFields: fp.fields,
         onNotify: async ({id, owner, expiresAt}: {id: string; owner: string; expiresAt: Date}) => {
           await registrationMailer().wbgtExportReady(owner, id, expiresAt);
         },
