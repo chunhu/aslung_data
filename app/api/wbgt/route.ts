@@ -61,7 +61,7 @@ export async function GET(req: Request) {
     if (q.has("stationMonths")) {
       const result = listWbgtStationMonths(d, {
         stno: q.get("stno") || "",
-        stnos: q.get("stnos") || "",
+        stnos: (q.get("stnos") || "").split(",").filter(Boolean),
         stationType: q.get("stationType") || "ALL",
         monthFrom: q.get("monthFrom") || "",
         monthTo: q.get("monthTo") || "",
@@ -72,7 +72,7 @@ export async function GET(req: Request) {
     if (q.has("stationPreview")) {
       const versionId = Number(q.get("versionId"));
       const stno = q.get("stno") || "";
-      const stnos = q.get("stnos") || "";
+      const stnos = (q.get("stnos") || "").split(",").filter(Boolean);
       const data = await previewWbgtStation(d, {versionId, stno, stnos, limit: 100});
       return Response.json(data, {headers: noStore});
     }
