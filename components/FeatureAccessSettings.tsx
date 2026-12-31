@@ -39,9 +39,20 @@ export default function FeatureAccessSettings({api,onSaved,isEnglish:en}:Props){
  const [fieldSubjectId,setFieldSubjectId]=useState('');
  const [fieldUnrestricted,setFieldUnrestricted]=useState(true);
  const [fieldSelection,setFieldSelection]=useState<Set<string>>(new Set());
+ const [wbgtBatchMode,setWbgtBatchMode]=useState<'all'|'restricted'>('all');
+ const [wbgtBatchEmails,setWbgtBatchEmails]=useState<string[]>([]);
+ const [wbgtBatchGroups,setWbgtBatchGroups]=useState<string[]>([]);
  async function reload(email=previewEmail){setData(await api('/api/feature-access'+(email?'?'+new URLSearchParams({preview_email:email}):'')));}
  useEffect(()=>{let active=true;api('/api/feature-access').then(r=>{if(active)setData(r);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[]);
  useEffect(()=>{const row=data?.features.find((r:any)=>r.id===feature);if(row){setMode(row.mode);setEmails(row.emails);setGroups(row.group_ids);}},[data,feature]);
+ useEffect(()=>{
+  const wp=data?.wbgtBatchExportPolicy;
+  if(wp){
+   setWbgtBatchMode(wp.mode==='restricted'?'restricted':'all');
+   setWbgtBatchEmails(Array.isArray(wp.emails)?wp.emails:[]);
+   setWbgtBatchGroups(Array.isArray(wp.group_ids)?wp.group_ids:[]);
+  }
+ },[data]);
  const fieldDatasets:Array<{id:string;zh:string;en:string;identifiers:string[];fields:string[]}>=data?.fieldPolicies?.datasets||[];
  const activeFieldDataset=fieldDatasets.find(ds=>ds.id===fieldDataset)||fieldDatasets[0]||null;
  useEffect(()=>{
@@ -296,6 +307,36 @@ export default function FeatureAccessSettings({api,onSaved,isEnglish:en}:Props){
     fields:[...fieldSelection],
    })}>{en?'Save field permissions':'儲存欄位權限設定'}</Button>
   </div>}
+ </section>
+ <section className="panel p-5 space-y-4">
+  <div>
+   <h2 className="font-semibold">{en?'WBGT General Multi-Month Batch Download Permission':'WBGT 一般「多月批次打包」開放設定'}</h2>
+   <p className="text-sm text-slate-600">{en?'Control whether members can use the full-month Batch ZIP download on AUTO/STD tabs. Administrators always have access; station-level search & extract remains available to WBGT users.':'設定是否開放一般會員使用「自動／局屬測站」頁籤的整月批次打包下載（管理員永遠可用；不影響「依測站搜尋」單站抽取下載）。'}</p>
+  </div>
+  <div className="flex flex-wrap gap-4 text-sm">
+   <label className="flex items-center gap-1.5 font-medium"><input type="radio" name="wbgt-batch-mode" checked={wbgtBatchMode==='all'} onChange={()=>setWbgtBatchMode('all')}/>{en?'All members with WBGT access':'開放給所有具 WBGT 權限的會員'}</label>
+   <label className="flex items-center gap-1.5 font-medium"><input type="radio" name="wbgt-batch-mode" checked={wbgtBatchMode==='restricted'} onChange={()=>setWbgtBatchMode('restricted')}/>{en?'Restricted to selected members / groups':'僅限指定會員／群組'}</label>
+  </div>
+  {wbgtBatchMode==='restricted'&&<div className="space-y-3 rounded border bg-slate-50/70 p-4">
+   <div className="space-y-1">
+    <span className="text-sm font-medium">{en?'Allowed groups':'開放群組'}</span>
+    <div className="flex flex-wrap gap-2">
+     {(data?.groups||[]).map((g:any)=>(
+      <label key={g.id} className="flex items-center gap-1.5 rounded border bg-white px-2.5 py-1 text-xs cursor-pointer">
+       <input type="checkbox" disabled={busy} checked={wbgtBatchGroups.includes(g.id)} onChange={e=>setWbgtBatchGroups(prev=>e.target.checked?[...prev,g.id]:prev.filter(x=>x!==g.id))}/>
+       <span>{g.name} ({g.emails?.length||0})</span>
+      </label>
+     ))}
+    </div>
+   </div>
+   <MemberPicker label={en?'Allowed members':'開放個別會員'} items={people} selected={wbgtBatchEmails} onChange={setWbgtBatchEmails} emptyText={en?'No active members':'無可用會員'}/>
+  </div>}
+  <Button type="button" disabled={busy} onClick={()=>void save({
+   action:'wbgtBatchExportPolicySave',
+   mode:wbgtBatchMode,
+   emails:wbgtBatchEmails,
+   group_ids:wbgtBatchGroups,
+  })}>{en?'Save WBGT batch download setting':'儲存 WBGT 打包權限'}</Button>
  </section>
  <section className="panel p-5 space-y-4"><h2 className="font-semibold">會員存取預覽</h2><label>會員<select className="block w-full border rounded p-2" value={previewEmail} disabled={busy} onChange={e=>{const email=e.target.value;setPreviewEmail(email);setBusy(true);void reload(email).catch(e=>setError(e.message)).finally(()=>setBusy(false));}}><option value="">選擇啟用中的會員</option>{data?.members.filter((m:any)=>m.active).map((m:any)=><option key={m.email} value={m.email}>{m.name} · {m.email}</option>)}</select></label>
  {data?.preview&&<><p className="text-xs text-slate-500">預覽角色與功能限制結果。設備斷線通知、維修保養等仍需符合原有負責人／案件條件；資料及檔案仍須另外授權。</p><div className="grid gap-2 sm:grid-cols-2">{data.features.map((f:any)=><p key={f.id} className={data.preview[f.id]?'text-teal-800':'text-slate-500'}>{data.preview[f.id]?'✓ 可通過功能限制':'— 不開放'} · {f.label}</p>)}</div></>}

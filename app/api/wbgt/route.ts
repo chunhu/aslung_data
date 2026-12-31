@@ -29,6 +29,8 @@ import {
   previewWbgtStation,
   enqueueWbgtStationExport,
   triggerWbgtStationIndexBackfill,
+  canUseWbgtBatchExport,
+  getWbgtBatchExportPolicy,
 } from "@/lib/wbgt.mjs";
 
 export const runtime = "nodejs";
@@ -143,7 +145,13 @@ export async function GET(req: Request) {
     const availableFiles = me.role === "admin"
       ? d.prepare("SELECT id, name FROM files WHERE external_url IS NULL OR external_url='' ORDER BY name").all()
       : [];
-    return Response.json({...listWbgtData(d, {isAdmin: me.role === "admin", ownerEmail: me.email}), shortcutFile, availableFiles}, {headers: noStore});
+    return Response.json({
+      ...listWbgtData(d, {isAdmin: me.role === "admin", ownerEmail: me.email}),
+      shortcutFile,
+      availableFiles,
+      canBatchExport: canUseWbgtBatchExport(d, me),
+      ...(me.role === "admin" ? {batchExportPolicy: getWbgtBatchExportPolicy(d)} : {}),
+    }, {headers: noStore});
   } catch (e) {
     return failure(e);
   }
@@ -207,6 +215,9 @@ async function handlePOST(req: Request) {
     if (!p || typeof p !== "object" || Array.isArray(p)) throw new AppError(400, "表單內容不正確。");
 
     if (p.action === "batchExport") {
+      if (!canUseWbgtBatchExport(d, me)) {
+        throw new AppError(403, "您目前的帳號或群組尚未開放一般「多月批次打包」下載，請改用「依測站搜尋」抽取或聯絡管理員。");
+      }
       const fp = allowedDatasetFields(d, me, "wbgt");
       const job = enqueueWbgtBatchExport(d, {
         owner: me.email,

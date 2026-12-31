@@ -125,6 +125,7 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
   const [shortcutLabel,setShortcutLabel]=useState("");
   const [shortcutFile,setShortcutFile]=useState<{fileId:string;label:string;fileName:string;canDownload:boolean}|null>(null);
   const [availableFiles,setAvailableFiles]=useState<{id:string;name:string}[]>([]);
+  const [canBatchExport,setCanBatchExport]=useState(true);
   const [upFiles,setUpFiles]=useState<File[]>([]);
   const [upProgress,setUpProgress]=useState<{done:number;total:number;current:string}|null>(null);
 
@@ -243,6 +244,7 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
       setDownloadLogs(res.downloadLogs||[]);
       setShortcutFile(res.shortcutFile||null);
       setAvailableFiles(res.availableFiles||[]);
+      setCanBatchExport(res.canBatchExport!==false);
       setStationTab(cur=>{
         if(cur==="SEARCH"||nextFiles.some(f=>f.station_type===cur))return cur;
         const other=cur==="AUTO"?"STD":"AUTO";
@@ -566,9 +568,13 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
           {isAdmin&&selectedIds.size>0&&<Button type="button" size="sm" variant="destructive" disabled={busy} onClick={()=>void removeBatch()}>
             <Trash2 size={14}/>{en?`Delete selected (${selectedIds.size})`:`批量刪除 (${selectedIds.size} 筆)`}
           </Button>}
-          <Button type="button" size="sm" variant="default" className="bg-teal-700 hover:bg-teal-800 text-white shadow-sm disabled:bg-slate-200 disabled:text-slate-500" disabled={busy||selectedIds.size===0} onClick={()=>void startBatchExport()}>
-            <Package size={14}/>{en?`Batch ZIP (${selectedIds.size})`:`打包下載已選 (${selectedIds.size} 筆)`}
-          </Button>
+          {stationTab!=="SEARCH"&&(canBatchExport?(
+            <Button type="button" size="sm" variant="default" className="bg-teal-700 hover:bg-teal-800 text-white shadow-sm disabled:bg-slate-200 disabled:text-slate-500" disabled={busy||selectedIds.size===0} onClick={()=>void startBatchExport()}>
+              <Package size={14}/>{en?`Batch ZIP (${selectedIds.size})`:`打包下載已選 (${selectedIds.size} 筆)`}
+            </Button>
+          ):(
+            <span className="text-xs text-slate-500">{en?"Full-month batch ZIP is restricted; use Station Search to extract.":"整月多筆打包僅開放指定會員／群組，請改用「依測站搜尋」抽取。"}</span>
+          ))}
           <Button type="button" size="sm" variant="outline" disabled={loading} onClick={()=>void load()}>
             <RefreshCw size={14} className={loading?"animate-spin":""}/>{en?"Refresh":"重新整理"}
           </Button>
