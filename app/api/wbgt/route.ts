@@ -61,7 +61,10 @@ export async function GET(req: Request) {
     if (q.has("stationMonths")) {
       const result = listWbgtStationMonths(d, {
         stno: q.get("stno") || "",
+        stnos: q.get("stnos") || "",
         stationType: q.get("stationType") || "ALL",
+        monthFrom: q.get("monthFrom") || "",
+        monthTo: q.get("monthTo") || "",
       });
       return Response.json(result, {headers: noStore});
     }
@@ -69,7 +72,8 @@ export async function GET(req: Request) {
     if (q.has("stationPreview")) {
       const versionId = Number(q.get("versionId"));
       const stno = q.get("stno") || "";
-      const data = await previewWbgtStation(d, {versionId, stno, limit: 100});
+      const stnos = q.get("stnos") || "";
+      const data = await previewWbgtStation(d, {versionId, stno, stnos, limit: 100});
       return Response.json(data, {headers: noStore});
     }
 
@@ -213,12 +217,13 @@ async function handlePOST(req: Request) {
         owner: me.email,
         ownerRole: me.role,
         stno: p.stno,
+        stnos: p.stnos,
         versionIds: p.versionIds,
         onNotify: async ({id, owner, expiresAt}: {id: string; owner: string; expiresAt: Date}) => {
           await registrationMailer().wbgtExportReady(owner, id, expiresAt);
         },
       });
-      setActivityAction(req, "wbgt.stationExport", `${p.stno}:${job.id}`);
+      setActivityAction(req, "wbgt.stationExport", `${Array.isArray(p.stnos) ? p.stnos.join(",") : p.stno}:${job.id}`);
       return Response.json({ok: true, job}, {headers: noStore});
     }
 

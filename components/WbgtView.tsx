@@ -109,7 +109,9 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
   const [stTotalMatched,setStTotalMatched]=useState(0);
   const [stIndexStats,setStIndexStats]=useState<{total:number;indexed:number;running:boolean}|null>(null);
   const [stLoading,setStLoading]=useState(false);
-  const [selectedStation,setSelectedStation]=useState<StationInfoItem|null>(null);
+  const [selectedStations,setSelectedStations]=useState<Set<string>>(new Set());
+  const [stMonthFrom,setStMonthFrom]=useState("");
+  const [stMonthTo,setStMonthTo]=useState("");
   const [stationMonths,setStationMonths]=useState<StationMonthItem[]>([]);
   const [stationMonthsLoading,setStationMonthsLoading]=useState(false);
   const [selectedStationVersionIds,setSelectedStationVersionIds]=useState<Set<number>>(new Set());
@@ -144,35 +146,51 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
     finally{setStLoading(false);}
   },[api,stQuery,stCity,stTypeFilter]);
 
-  const loadStationMonths=useCallback(async(st:StationInfoItem,type=stTypeFilter)=>{
-    setSelectedStation(st);
+  const loadStationMonths=useCallback(async(stnosList:string[],type=stTypeFilter,from=stMonthFrom,to=stMonthTo)=>{
+    if(!stnosList.length){
+      setStationMonths([]);
+      setSelectedStationVersionIds(new Set());
+      return;
+    }
     setStationMonthsLoading(true);
     setSelectedStationVersionIds(new Set());
     try{
-      const params=new URLSearchParams({stationMonths:"1",stno:st.stno,stationType:type});
+      const params=new URLSearchParams({
+        stationMonths:"1",
+        stnos:stnosList.join(","),
+        stationType:type,
+        ...(from?{monthFrom:from}:{}),
+        ...(to?{monthTo:to}:{}),
+      });
       const res=await api(`/api/wbgt?${params}`);
       const list:StationMonthItem[]=res.months||[];
       setStationMonths(list);
       setSelectedStationVersionIds(new Set(list.map(m=>m.version_id)));
     }catch(e){toast.error((e as Error).message);}
     finally{setStationMonthsLoading(false);}
-  },[api,stTypeFilter]);
+  },[api,stTypeFilter,stMonthFrom,stMonthTo]);
 
   useEffect(()=>{
     if(stationTab==="SEARCH")void loadStationSearch();
   },[stationTab]);
 
-  async function openStationPreview(versionId:number,stno:string){
+  useEffect(()=>{
+    if(stationTab==="SEARCH"){
+      void loadStationMonths([...selectedStations],stTypeFilter,stMonthFrom,stMonthTo);
+    }
+  },[stationTab,selectedStations,stTypeFilter,stMonthFrom,stMonthTo,loadStationMonths]);
+
+  async function openStationPreview(versionId:number,stnosList:string[]){
     setBusy(true);
     try{
-      const res=await api(`/api/wbgt?stationPreview=1&versionId=${versionId}&stno=${encodeURIComponent(stno)}`);
+      const res=await api(`/api/wbgt?stationPreview=1&versionId=${versionId}&stnos=${encodeURIComponent(stnosList.join(","))}`);
       const rowObjects=(res.rows||[]).map((cells:string[])=>{
         const obj:Record<string,string>={};
         (res.headers||[]).forEach((h:string,i:number)=>{obj[h]=cells[i]??"";});
         return obj;
       });
       setPreviewData({
-        version:{id:res.versionId,station_type:res.stationType,year_month:res.yearMonth,version:1,is_current:1,original_filename:"",csv_filename:"",raw_size_bytes:0,compressed_size_bytes:0,sha256:"",row_count:res.totalMatched,note:`Station ${res.stno}`,uploaded_by:"",created_at:"",total_downloads:0},
+        version:{id:res.versionId,station_type:res.stationType,year_month:res.yearMonth,version:1,is_current:1,original_filename:"",csv_filename:"",raw_size_bytes:0,compressed_size_bytes:0,sha256:"",row_count:res.totalMatched,note:`Stations ${res.stno}`,uploaded_by:"",created_at:"",total_downloads:0},
         columns:res.headers||[],
         rows:rowObjects,
         total_rows:res.totalMatched||rowObjects.length,
@@ -182,15 +200,16 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
   }
 
   async function startStationExport(){
-    if(!selectedStation||!selectedStationVersionIds.size)return;
+    const stnos=[...selectedStations];
+    if(!stnos.length||!selectedStationVersionIds.size)return;
     setBusy(true);
     try{
       await api("/api/wbgt",{
         method:"POST",
         headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({action:"stationBatchDownload",stno:selectedStation.stno,versionIds:[...selectedStationVersionIds]}),
+        body:JSON.stringify({action:"stationBatchDownload",stnos,versionIds:[...selectedStationVersionIds]}),
       });
-      toast.success(en?`Started background extract & ZIP for ${selectedStation.stno}.`:`已建立測站 ${selectedStation.stno} 的背景抽取與打包工作，完成後將寄信通知。`);
+      toast.success(en?`Started background extract & ZIP for ${stnos.length} station(s).`:`已建立 ${stnos.length} 個測站的背景抽取與打包工作，離開後仍會繼續執行，完成後將寄信通知。`);
       await load(true);
     }catch(e){toast.error((e as Error).message);}
     finally{setBusy(false);}
@@ -225,7 +244,7 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
       setShortcutFile(res.shortcutFile||null);
       setAvailableFiles(res.availableFiles||[]);
       setStationTab(cur=>{
-        if(nextFiles.some(f=>f.station_type===cur))return cur;
+        if(cur==="SEARCH"||nextFiles.some(f=>f.station_type===cur))return cur;
         const other=cur==="AUTO"?"STD":"AUTO";
         return nextFiles.some(f=>f.station_type===other)?other:cur;
       });
@@ -590,19 +609,27 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
 
           <div className="grid gap-4 lg:grid-cols-2">
             <div className="rounded-lg border overflow-hidden">
-              <div className="bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 flex justify-between">
-                <span>{en?`Stations (${stResults.length} / ${stTotalMatched})`:`測站清單（顯示 ${stResults.length} / 符合 ${stTotalMatched} 站）`}</span>
+              <div className="bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 flex flex-wrap items-center justify-between gap-2">
+                <span>{en?`Stations (${stResults.length} / ${stTotalMatched}) · Selected ${selectedStations.size}`:`測站清單（顯示 ${stResults.length} / 符合 ${stTotalMatched} 站）· 已選 ${selectedStations.size} 站`}</span>
+                <div className="flex items-center gap-1.5">
+                  <Button type="button" size="xs" variant="outline" disabled={!stResults.length} onClick={()=>setSelectedStations(prev=>{const n=new Set(prev);stResults.forEach(s=>n.add(s.stno));return n;})}>{en?"Select all":"全選結果"}</Button>
+                  <Button type="button" size="xs" variant="outline" disabled={!selectedStations.size} onClick={()=>setSelectedStations(new Set())}>{en?"Clear":"清除已選"}</Button>
+                </div>
               </div>
               <div className="max-h-96 overflow-y-auto divide-y">
-                {!stResults.length?<p className="p-6 text-center text-xs text-slate-500">{en?"No matching stations found.":"找不到符合條件的測站。"}</p>:stResults.map(s=>(
-                  <button key={s.stno} type="button" onClick={()=>void loadStationMonths(s)} className={`w-full text-left px-3 py-2.5 text-xs hover:bg-teal-50/50 transition flex items-center justify-between gap-2 ${selectedStation?.stno===s.stno?"bg-teal-50 border-l-4 border-teal-600":""}`}>
-                    <div className="space-y-0.5">
-                      <div className="font-semibold text-slate-800">
-                        <span className="font-mono text-teal-800">{s.stno}</span> · {s.location||"—"}
-                        <span className="ml-2 font-normal text-slate-500">{s.city}{s.town}</span>
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        {s.status||"—"}{(s.new_stno||s.original_stno)?` · 關聯站號：${[s.original_stno,s.new_stno].filter(Boolean).join(" → ")}`:""}
+                {!stResults.length?<p className="p-6 text-center text-xs text-slate-500">{en?"No matching stations found.":"找不到符合條件的測站。"}</p>:stResults.map(s=>{
+                  const checked=selectedStations.has(s.stno);
+                  return <label key={s.stno} className={`cursor-pointer w-full text-left px-3 py-2.5 text-xs hover:bg-teal-50/50 transition flex items-center justify-between gap-2 ${checked?"bg-teal-50 border-l-4 border-teal-600":""}`}>
+                    <div className="flex items-start gap-2.5">
+                      <input type="checkbox" className="mt-0.5" checked={checked} onChange={e=>setSelectedStations(prev=>{const n=new Set(prev);if(e.target.checked)n.add(s.stno);else n.delete(s.stno);return n;})}/>
+                      <div className="space-y-0.5">
+                        <div className="font-semibold text-slate-800">
+                          <span className="font-mono text-teal-800">{s.stno}</span> · {s.location||"—"}
+                          <span className="ml-2 font-normal text-slate-500">{s.city}{s.town}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {s.status||"—"}{(s.new_stno||s.original_stno)?` · 關聯站號：${[s.original_stno,s.new_stno].filter(Boolean).join(" → ")}`:""}
+                        </div>
                       </div>
                     </div>
                     <div className="text-right shrink-0">
@@ -610,33 +637,42 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
                         {s.indexed_months>0?(en?`${s.indexed_months} mos`:`${s.indexed_months} 個月`):(en?"No data":"無資料")}
                       </span>
                     </div>
-                  </button>
-                ))}
+                  </label>;
+                })}
               </div>
             </div>
 
             <div className="rounded-lg border overflow-hidden flex flex-col">
-              <div className="bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 flex flex-wrap items-center justify-between gap-2">
-                <span>{selectedStation?`${selectedStation.stno} ${selectedStation.location} — ${en?"Available Months":"已收錄月份"}`:(en?"Select a station on the left":"請先於左側選擇一個測站")}</span>
-                {selectedStation&&stationMonths.length>0&&<div className="flex items-center gap-1.5">
-                  <Button type="button" size="xs" variant="outline" onClick={()=>setSelectedStationVersionIds(new Set(stationMonths.map(m=>m.version_id)))}>{en?"All":"全選"}</Button>
-                  <Button type="button" size="xs" variant="outline" onClick={()=>setSelectedStationVersionIds(new Set())}>{en?"Clear":"取消"}</Button>
-                  <Button type="button" size="xs" disabled={busy||!selectedStationVersionIds.size} onClick={()=>void startStationExport()}>
-                    <Package size={12}/>{en?`Extract ZIP (${selectedStationVersionIds.size})`:`背景抽取打包 (${selectedStationVersionIds.size})`}
-                  </Button>
-                </div>}
+              <div className="bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{selectedStations.size>0?(en?`Selected ${selectedStations.size} station(s) — ${stationMonths.length} months`:`已選 ${selectedStations.size} 個測站 — 共 ${stationMonths.length} 個月份`):(en?"Check stations on the left":"請先於左側勾選一個或多個測站")}</span>
+                  {selectedStations.size>0&&stationMonths.length>0&&<div className="flex items-center gap-1.5">
+                    <Button type="button" size="xs" variant="outline" onClick={()=>setSelectedStationVersionIds(new Set(stationMonths.map(m=>m.version_id)))}>{en?"All":"全選"}</Button>
+                    <Button type="button" size="xs" variant="outline" onClick={()=>setSelectedStationVersionIds(new Set())}>{en?"Clear":"取消"}</Button>
+                    <Button type="button" size="xs" disabled={busy||!selectedStationVersionIds.size} onClick={()=>void startStationExport()}>
+                      <Package size={12}/>{en?`Extract ZIP (${selectedStationVersionIds.size})`:`背景抽取打包 (${selectedStationVersionIds.size})`}
+                    </Button>
+                  </div>}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 font-normal text-slate-600">
+                  <span>{en?"Month range:":"月份範圍："}</span>
+                  <input type="month" aria-label={en?"Start month":"起始月份"} className="h-7 rounded border bg-white px-2 text-xs" value={stMonthFrom} onChange={e=>setStMonthFrom(e.target.value)}/>
+                  <span>~</span>
+                  <input type="month" aria-label={en?"End month":"結束月份"} className="h-7 rounded border bg-white px-2 text-xs" value={stMonthTo} onChange={e=>setStMonthTo(e.target.value)}/>
+                  {(stMonthFrom||stMonthTo)&&<Button type="button" size="xs" variant="ghost" onClick={()=>{setStMonthFrom("");setStMonthTo("");}}>{en?"Reset":"清除範圍"}</Button>}
+                </div>
               </div>
               <div className="max-h-96 overflow-y-auto flex-1">
-                {!selectedStation?<p className="p-8 text-center text-xs text-slate-500">{en?"Click a station to inspect available months and extract station-only CSVs.":"點選左側測站後，可檢視該站有資料的月份、預覽數據或跨月抽取出該站 CSV 打包下載。"}</p>
+                {!selectedStations.size?<p className="p-8 text-center text-xs text-slate-500">{en?"Check one or more stations on the left, set an optional month range, and extract into a background ZIP job.":"勾選左側一個或多個測站並可設定起訖月份範圍，送出後將在背景過濾打包成 ZIP，離開頁面仍可回來查看進度並寄信通知。"}</p>
                 :stationMonthsLoading?<p className="p-6 text-center text-xs text-slate-500">{en?"Loading months…":"載入月份清單中…"}</p>
-                :!stationMonths.length?<p className="p-6 text-center text-xs text-slate-500">{en?"No indexed WBGT months found for this station yet.":"目前尚未索引到此測站的 WBGT 月份資料（若為歷史檔案，請管理員點擊「補建站點索引」）。"}</p>
+                :!stationMonths.length?<p className="p-6 text-center text-xs text-slate-500">{en?"No indexed WBGT months found for the selected stations/range.":"目前查無符合所選測站或月份範圍的 WBGT 資料。"}</p>
                 :<table className="w-full text-left text-xs">
                   <thead className="sticky top-0 bg-slate-50 border-b text-slate-600">
                     <tr>
                       <th className="p-2 w-8 text-center"><input type="checkbox" checked={selectedStationVersionIds.size===stationMonths.length} onChange={e=>setSelectedStationVersionIds(e.target.checked?new Set(stationMonths.map(m=>m.version_id)):new Set())}/></th>
                       <th className="p-2">{en?"Month":"月份"}</th>
                       <th className="p-2">{en?"Type":"分類"}</th>
-                      <th className="p-2">{en?"Rows":"該站筆數"}</th>
+                      <th className="p-2">{en?"Rows":"符合筆數"}</th>
                       <th className="p-2 text-right">{en?"Action":"操作"}</th>
                     </tr>
                   </thead>
@@ -647,7 +683,7 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
                         <td className="p-2 font-mono font-semibold">{m.year_month}</td>
                         <td className="p-2 font-mono">{m.station_type}</td>
                         <td className="p-2 font-mono">{m.matched_rows.toLocaleString()} <span className="text-[10px] text-slate-400">({m.matched_stnos})</span></td>
-                        <td className="p-2 text-right"><Button type="button" size="xs" variant="outline" disabled={busy} onClick={()=>void openStationPreview(m.version_id,selectedStation.stno)}><Eye size={12}/>{en?"Preview":"預覽 100 筆"}</Button></td>
+                        <td className="p-2 text-right"><Button type="button" size="xs" variant="outline" disabled={busy} onClick={()=>void openStationPreview(m.version_id,[...selectedStations])}><Eye size={12}/>{en?"Preview":"預覽 100 筆"}</Button></td>
                       </tr>
                     ))}
                   </tbody>
