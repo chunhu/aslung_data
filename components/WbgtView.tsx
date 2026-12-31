@@ -88,15 +88,31 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
 
-  const [stationTab,setStationTab]=useState<"AUTO"|"STD">(()=>{
+  const [stationTab,setStationTab]=useState<"AUTO"|"STD"|"SEARCH">(()=>{
     if(typeof window!=="undefined"){
       const saved=sessionStorage.getItem("wbgt_station_tab");
-      if(saved==="AUTO"||saved==="STD")return saved;
+      if(saved==="AUTO"||saved==="STD"||saved==="SEARCH")return saved;
     }
     return "AUTO";
   });
   const [yearFilter,setYearFilter]=useState<string>("");
   const [selectedIds,setSelectedIds]=useState<Set<number>>(new Set());
+
+  // Station search state
+  type StationInfoItem={stno:string;location:string;city:string;town:string;lon:string;lat:string;height:string;start_date:string;end_date:string;status:string;new_stno:string;original_stno:string;aliases:string[];indexed_months:number;indexed_rows:number};
+  type StationMonthItem={version_id:number;station_type:"AUTO"|"STD";year_month:string;version:number;csv_filename:string;matched_stnos:string;matched_rows:number};
+  const [stQuery,setStQuery]=useState("");
+  const [stCity,setStCity]=useState("");
+  const [stTypeFilter,setStTypeFilter]=useState<"ALL"|"AUTO"|"STD">("ALL");
+  const [stCities,setStCities]=useState<string[]>([]);
+  const [stResults,setStResults]=useState<StationInfoItem[]>([]);
+  const [stTotalMatched,setStTotalMatched]=useState(0);
+  const [stIndexStats,setStIndexStats]=useState<{total:number;indexed:number;running:boolean}|null>(null);
+  const [stLoading,setStLoading]=useState(false);
+  const [selectedStation,setSelectedStation]=useState<StationInfoItem|null>(null);
+  const [stationMonths,setStationMonths]=useState<StationMonthItem[]>([]);
+  const [stationMonthsLoading,setStationMonthsLoading]=useState(false);
+  const [selectedStationVersionIds,setSelectedStationVersionIds]=useState<Set<number>>(new Set());
 
   // Admin upload state
   const [upStation,setUpStation]=useState<"AUTO_DETECT"|"AUTO"|"STD">("AUTO_DETECT");
@@ -115,6 +131,80 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
   const [historyKey,setHistoryKey]=useState<string>("");
 
   useEffect(()=>{if(typeof window!=="undefined")sessionStorage.setItem("wbgt_station_tab",stationTab);},[stationTab]);
+  const loadStationSearch=useCallback(async(q=stQuery,city=stCity,type=stTypeFilter)=>{
+    setStLoading(true);
+    try{
+      const params=new URLSearchParams({stationSearch:"1",q,city,stationType:type});
+      const res=await api(`/api/wbgt?${params}`);
+      setStResults(res.stations||[]);
+      setStTotalMatched(res.totalMatched||0);
+      if(Array.isArray(res.cities))setStCities(res.cities);
+      if(res.indexStats)setStIndexStats(res.indexStats);
+    }catch(e){toast.error((e as Error).message);}
+    finally{setStLoading(false);}
+  },[api,stQuery,stCity,stTypeFilter]);
+
+  const loadStationMonths=useCallback(async(st:StationInfoItem,type=stTypeFilter)=>{
+    setSelectedStation(st);
+    setStationMonthsLoading(true);
+    setSelectedStationVersionIds(new Set());
+    try{
+      const params=new URLSearchParams({stationMonths:"1",stno:st.stno,stationType:type});
+      const res=await api(`/api/wbgt?${params}`);
+      const list:StationMonthItem[]=res.months||[];
+      setStationMonths(list);
+      setSelectedStationVersionIds(new Set(list.map(m=>m.version_id)));
+    }catch(e){toast.error((e as Error).message);}
+    finally{setStationMonthsLoading(false);}
+  },[api,stTypeFilter]);
+
+  useEffect(()=>{
+    if(stationTab==="SEARCH")void loadStationSearch();
+  },[stationTab]);
+
+  async function openStationPreview(versionId:number,stno:string){
+    setBusy(true);
+    try{
+      const res=await api(`/api/wbgt?stationPreview=1&versionId=${versionId}&stno=${encodeURIComponent(stno)}`);
+      const rowObjects=(res.rows||[]).map((cells:string[])=>{
+        const obj:Record<string,string>={};
+        (res.headers||[]).forEach((h:string,i:number)=>{obj[h]=cells[i]??"";});
+        return obj;
+      });
+      setPreviewData({
+        version:{id:res.versionId,station_type:res.stationType,year_month:res.yearMonth,version:1,is_current:1,original_filename:"",csv_filename:"",raw_size_bytes:0,compressed_size_bytes:0,sha256:"",row_count:res.totalMatched,note:`Station ${res.stno}`,uploaded_by:"",created_at:"",total_downloads:0},
+        columns:res.headers||[],
+        rows:rowObjects,
+        total_rows:res.totalMatched||rowObjects.length,
+      });
+    }catch(e){toast.error((e as Error).message);}
+    finally{setBusy(false);}
+  }
+
+  async function startStationExport(){
+    if(!selectedStation||!selectedStationVersionIds.size)return;
+    setBusy(true);
+    try{
+      await api("/api/wbgt",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({action:"stationBatchDownload",stno:selectedStation.stno,versionIds:[...selectedStationVersionIds]}),
+      });
+      toast.success(en?`Started background extract & ZIP for ${selectedStation.stno}.`:`已建立測站 ${selectedStation.stno} 的背景抽取與打包工作，完成後將寄信通知。`);
+      await load(true);
+    }catch(e){toast.error((e as Error).message);}
+    finally{setBusy(false);}
+  }
+
+  async function triggerIndexBackfill(){
+    setBusy(true);
+    try{
+      const res=await api("/api/wbgt",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"backfillStationIndex"})});
+      if(res.total!==undefined)setStIndexStats({total:res.total,indexed:res.indexed,running:res.running});
+      toast.success(en?"Station index backfill started in background.":"已在背景開始補建歷史月份站點索引。");
+    }catch(e){toast.error((e as Error).message);}
+    finally{setBusy(false);}
+  }
   useEffect(()=>{
     if(!upProgress)return;
     const onBeforeUnload=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};
@@ -423,7 +513,10 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
           <Button type="button" variant={stationTab==="STD"?"default":"outline"} size="sm" onClick={()=>{setStationTab("STD");setYearFilter("");}}>
             {en?"STD STATION":"局屬測站 (STD STATION)"}
           </Button>
-          {years.length>0&&<select aria-label={en?"Filter by year":"年度篩選"} className="h-9 rounded-md border bg-white px-2.5 text-xs font-medium" value={activeYear} onChange={e=>setYearFilter(e.target.value)}>
+          <Button type="button" variant={stationTab==="SEARCH"?"default":"outline"} size="sm" onClick={()=>setStationTab("SEARCH")}>
+            {en?"Search by Station":"依測站搜尋 (station_infos)"}
+          </Button>
+          {stationTab!=="SEARCH"&&years.length>0&&<select aria-label={en?"Filter by year":"年度篩選"} className="h-9 rounded-md border bg-white px-2.5 text-xs font-medium" value={activeYear} onChange={e=>setYearFilter(e.target.value)}>
             {years.map(y=><option key={y} value={y}>{en?`${y}`:`${y} 年`}</option>)}
             <option value="ALL">{en?"All years":"全部年份"}</option>
           </select>}
@@ -464,7 +557,106 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
       </div>
 
       {error&&<p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-      {loading?<p className="text-sm text-slate-500">{en?"Loading…":"載入中…"}</p>:!visibleFiles.length?(
+      {stationTab==="SEARCH"?(
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-3 rounded-lg border bg-slate-50/70 p-3">
+            <div className="flex flex-wrap items-end gap-2">
+              <div>
+                <Label className="text-xs">{en?"Station ID / Name / Keyword":"站號／站名／關鍵字"}</Label>
+                <Input className="mt-1 h-9 w-56 bg-white text-sm" value={stQuery} onChange={e=>setStQuery(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")void loadStationSearch();}} placeholder={en?"e.g. C0A520 or 台北":"例如：C0A520、466881、口湖"}/>
+              </div>
+              <div>
+                <Label className="text-xs">{en?"City / County":"縣市"}</Label>
+                <select className="mt-1 h-9 rounded-md border bg-white px-2.5 text-xs" value={stCity} onChange={e=>{setStCity(e.target.value);void loadStationSearch(stQuery,e.target.value,stTypeFilter);}}>
+                  <option value="">{en?"All cities":"全部縣市"}</option>
+                  {stCities.map(c=><option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+              <div>
+                <Label className="text-xs">{en?"Type":"分類"}</Label>
+                <select className="mt-1 h-9 rounded-md border bg-white px-2.5 text-xs" value={stTypeFilter} onChange={e=>{const v=e.target.value as "ALL"|"AUTO"|"STD";setStTypeFilter(v);void loadStationSearch(stQuery,stCity,v);}}>
+                  <option value="ALL">{en?"AUTO + STD":"全部 (AUTO + STD)"}</option>
+                  <option value="AUTO">AUTO</option>
+                  <option value="STD">STD</option>
+                </select>
+              </div>
+              <Button type="button" size="sm" disabled={stLoading} onClick={()=>void loadStationSearch()}>{stLoading?(en?"Searching…":"搜尋中…"):(en?"Search":"搜尋測站")}</Button>
+            </div>
+            {stIndexStats&&<div className="flex items-center gap-2 text-xs text-slate-600">
+              <span>{en?`Indexed: ${stIndexStats.indexed}/${stIndexStats.total} months`:`站點索引進度：${stIndexStats.indexed} / ${stIndexStats.total} 月份`}</span>
+              {isAdmin&&stIndexStats.indexed<stIndexStats.total&&<Button type="button" size="sm" variant="outline" disabled={busy||stIndexStats.running} onClick={()=>void triggerIndexBackfill()}>{stIndexStats.running?(en?"Indexing…":"索引建置中…"):(en?"Build Index":"補建站點索引")}</Button>}
+            </div>}
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="rounded-lg border overflow-hidden">
+              <div className="bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 flex justify-between">
+                <span>{en?`Stations (${stResults.length} / ${stTotalMatched})`:`測站清單（顯示 ${stResults.length} / 符合 ${stTotalMatched} 站）`}</span>
+              </div>
+              <div className="max-h-96 overflow-y-auto divide-y">
+                {!stResults.length?<p className="p-6 text-center text-xs text-slate-500">{en?"No matching stations found.":"找不到符合條件的測站。"}</p>:stResults.map(s=>(
+                  <button key={s.stno} type="button" onClick={()=>void loadStationMonths(s)} className={`w-full text-left px-3 py-2.5 text-xs hover:bg-teal-50/50 transition flex items-center justify-between gap-2 ${selectedStation?.stno===s.stno?"bg-teal-50 border-l-4 border-teal-600":""}`}>
+                    <div className="space-y-0.5">
+                      <div className="font-semibold text-slate-800">
+                        <span className="font-mono text-teal-800">{s.stno}</span> · {s.location||"—"}
+                        <span className="ml-2 font-normal text-slate-500">{s.city}{s.town}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {s.status||"—"}{(s.new_stno||s.original_stno)?` · 關聯站號：${[s.original_stno,s.new_stno].filter(Boolean).join(" → ")}`:""}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className={`inline-block rounded px-2 py-0.5 font-mono text-[11px] ${s.indexed_months>0?"bg-emerald-100 text-emerald-800":"bg-slate-100 text-slate-500"}`}>
+                        {s.indexed_months>0?(en?`${s.indexed_months} mos`:`${s.indexed_months} 個月`):(en?"No data":"無資料")}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-lg border overflow-hidden flex flex-col">
+              <div className="bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 flex flex-wrap items-center justify-between gap-2">
+                <span>{selectedStation?`${selectedStation.stno} ${selectedStation.location} — ${en?"Available Months":"已收錄月份"}`:(en?"Select a station on the left":"請先於左側選擇一個測站")}</span>
+                {selectedStation&&stationMonths.length>0&&<div className="flex items-center gap-1.5">
+                  <Button type="button" size="xs" variant="outline" onClick={()=>setSelectedStationVersionIds(new Set(stationMonths.map(m=>m.version_id)))}>{en?"All":"全選"}</Button>
+                  <Button type="button" size="xs" variant="outline" onClick={()=>setSelectedStationVersionIds(new Set())}>{en?"Clear":"取消"}</Button>
+                  <Button type="button" size="xs" disabled={busy||!selectedStationVersionIds.size} onClick={()=>void startStationExport()}>
+                    <Package size={12}/>{en?`Extract ZIP (${selectedStationVersionIds.size})`:`背景抽取打包 (${selectedStationVersionIds.size})`}
+                  </Button>
+                </div>}
+              </div>
+              <div className="max-h-96 overflow-y-auto flex-1">
+                {!selectedStation?<p className="p-8 text-center text-xs text-slate-500">{en?"Click a station to inspect available months and extract station-only CSVs.":"點選左側測站後，可檢視該站有資料的月份、預覽數據或跨月抽取出該站 CSV 打包下載。"}</p>
+                :stationMonthsLoading?<p className="p-6 text-center text-xs text-slate-500">{en?"Loading months…":"載入月份清單中…"}</p>
+                :!stationMonths.length?<p className="p-6 text-center text-xs text-slate-500">{en?"No indexed WBGT months found for this station yet.":"目前尚未索引到此測站的 WBGT 月份資料（若為歷史檔案，請管理員點擊「補建站點索引」）。"}</p>
+                :<table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-slate-50 border-b text-slate-600">
+                    <tr>
+                      <th className="p-2 w-8 text-center"><input type="checkbox" checked={selectedStationVersionIds.size===stationMonths.length} onChange={e=>setSelectedStationVersionIds(e.target.checked?new Set(stationMonths.map(m=>m.version_id)):new Set())}/></th>
+                      <th className="p-2">{en?"Month":"月份"}</th>
+                      <th className="p-2">{en?"Type":"分類"}</th>
+                      <th className="p-2">{en?"Rows":"該站筆數"}</th>
+                      <th className="p-2 text-right">{en?"Action":"操作"}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {stationMonths.map(m=>(
+                      <tr key={m.version_id} className="hover:bg-slate-50">
+                        <td className="p-2 text-center"><input type="checkbox" checked={selectedStationVersionIds.has(m.version_id)} onChange={e=>setSelectedStationVersionIds(prev=>{const n=new Set(prev);if(e.target.checked)n.add(m.version_id);else n.delete(m.version_id);return n;})}/></td>
+                        <td className="p-2 font-mono font-semibold">{m.year_month}</td>
+                        <td className="p-2 font-mono">{m.station_type}</td>
+                        <td className="p-2 font-mono">{m.matched_rows.toLocaleString()} <span className="text-[10px] text-slate-400">({m.matched_stnos})</span></td>
+                        <td className="p-2 text-right"><Button type="button" size="xs" variant="outline" disabled={busy} onClick={()=>void openStationPreview(m.version_id,selectedStation.stno)}><Eye size={12}/>{en?"Preview":"預覽 100 筆"}</Button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>}
+              </div>
+            </div>
+          </div>
+        </div>
+      ):loading?<p className="text-sm text-slate-500">{en?"Loading…":"載入中…"}</p>:!visibleFiles.length?(
         <p className="py-8 text-center text-sm text-slate-500">{en?"No WBGT monthly files available in this category yet.":"此測站分類目前尚無已上傳的月份檔案。"}</p>
       ):(
         <div className="overflow-x-auto">
@@ -525,6 +717,7 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
               <div className="text-slate-500">
                 {formatTime(new Date(j.created).toISOString())} · {j.status==="completed"?(en?`Completed · ${fmtBytes(j.bytes)}`:`已完成 · ${fmtBytes(j.bytes)}`):j.status==="failed"?(en?`Failed: ${j.error}`:`失敗：${j.error}`):(en?`Processing ${j.completed_files}/${j.total_files} (${j.progress}%)`:`處理中 ${j.completed_files}/${j.total_files} (${j.progress}%)`)}
               </div>
+              {(j.status==="queued"||j.status==="running")&&<progress className="h-1.5 w-full max-w-xs accent-teal-600" value={j.progress} max={100}/>}
             </div>
             {j.status==="completed"&&!j.expired&&<a className="inline-flex items-center gap-1 rounded-md border bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800" href={`/api/wbgt?exportJob=${j.id}`}><Download size={13}/>{en?"Download ZIP":"下載 ZIP"}</a>}
             {j.expired&&<span className="text-xs text-slate-400">{en?"Expired":"已過期"}</span>}

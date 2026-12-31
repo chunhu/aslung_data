@@ -22,6 +22,11 @@ import {
   enqueueWbgtBatchExport,
   getWbgtExportJobFile,
   clearFinishedWbgtUploadJobs,
+  searchWbgtStations,
+  listWbgtStationMonths,
+  previewWbgtStation,
+  enqueueWbgtStationExport,
+  triggerWbgtStationIndexBackfill,
 } from "@/lib/wbgt.mjs";
 
 export const runtime = "nodejs";
@@ -41,6 +46,30 @@ export async function GET(req: Request) {
     if (q.has("preview")) {
       const versionId = Number(q.get("preview"));
       const data = await previewWbgtVersion(d, versionId, 100);
+      return Response.json(data, {headers: noStore});
+    }
+
+    if (q.has("stationSearch")) {
+      const result = searchWbgtStations(d, {
+        q: q.get("q") || "",
+        city: q.get("city") || "",
+        stationType: q.get("stationType") || "ALL",
+      });
+      return Response.json(result, {headers: noStore});
+    }
+
+    if (q.has("stationMonths")) {
+      const result = listWbgtStationMonths(d, {
+        stno: q.get("stno") || "",
+        stationType: q.get("stationType") || "ALL",
+      });
+      return Response.json(result, {headers: noStore});
+    }
+
+    if (q.has("stationPreview")) {
+      const versionId = Number(q.get("versionId"));
+      const stno = q.get("stno") || "";
+      const data = await previewWbgtStation(d, {versionId, stno, limit: 100});
       return Response.json(data, {headers: noStore});
     }
 
@@ -179,7 +208,27 @@ async function handlePOST(req: Request) {
       return Response.json({ok: true, job}, {headers: noStore});
     }
 
+    if (p.action === "stationBatchDownload") {
+      const job = enqueueWbgtStationExport(d, {
+        owner: me.email,
+        ownerRole: me.role,
+        stno: p.stno,
+        versionIds: p.versionIds,
+        onNotify: async ({id, owner, expiresAt}: {id: string; owner: string; expiresAt: Date}) => {
+          await registrationMailer().wbgtExportReady(owner, id, expiresAt);
+        },
+      });
+      setActivityAction(req, "wbgt.stationExport", `${p.stno}:${job.id}`);
+      return Response.json({ok: true, job}, {headers: noStore});
+    }
+
     if (me.role !== "admin") throw new AppError(403, "只有系統管理員可以管理 WBGT 版本。");
+
+    if (p.action === "backfillStationIndex") {
+      const stats = triggerWbgtStationIndexBackfill(d);
+      setActivityAction(req, "wbgt.backfillStationIndex", `${stats.indexed}/${stats.total}`);
+      return Response.json({ok: true, ...stats}, {headers: noStore});
+    }
 
     if (p.action === "setCurrentVersion") {
       const updated = setCurrentWbgtVersion(d, p.versionId);
