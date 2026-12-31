@@ -29,8 +29,8 @@ test('navigation groups cover every destination exactly once and hide empty unau
  const f=fixture(t);f.render(()=>f.views.default({items:items.filter(i=>['news','articles','files','data','realtime','connection'].includes(i.id)),section:'data',account:'member'}));f.flush();
  assert.ok(group(f.tree,'resources'));assert.ok(group(f.tree,'data'));assert.ok(!group(f.tree,'members'));assert.ok(!group(f.tree,'devices'));assert.ok(!group(f.tree,'calibration'));
  const ids=f.views.NAVIGATION_GROUPS.flatMap(g=>g.sections);assert.equal(new Set(ids).size,ids.length);assert.deepEqual([...ids].sort(),items.map(i=>i.id).sort());
- assert.ok(f.views.NAVIGATION_GROUPS.find(g=>g.id==='website').sections.includes('feature-access'));
- assert.ok(!f.views.NAVIGATION_GROUPS.find(g=>g.id==='members').sections.includes('feature-access'));
+ assert.ok(f.views.NAVIGATION_GROUPS.find(g=>g.id==='members').sections.includes('feature-access'));
+ assert.ok(!f.views.NAVIGATION_GROUPS.find(g=>g.id==='website').sections.includes('feature-access'));
 });
 test('group toggle persists without changing the page and navigation automatically expands the current group',t=>{
  const f=fixture(t),selected=[];let section='data';
@@ -63,5 +63,5 @@ test('visibility buttons expose hide/show actions for desktop and mobile and mob
 });
 test('invalid or unavailable browser storage does not break the navigation',t=>{
  const f=fixture(t,{blocked:true});f.render(()=>f.views.default({items,section:'calibration',account:'admin',onSelect:()=>{}}));assert.doesNotThrow(()=>f.flush());assert.equal(group(f.tree,'calibration').props['aria-expanded'],true);
- const html=renderToStaticMarkup(f.tree);assert.ok(html.includes('校正與異常通知'));assert.ok(html.includes('aria-expanded="true"'));
+ const html=renderToStaticMarkup(f.tree);assert.ok(html.includes('資料校正與封存'));assert.ok(html.includes('aria-expanded="true"'));
 });

@@ -6,13 +6,13 @@ import {Button} from '@/components/ui/button';
 import useBrowserPreference from '@/components/useBrowserPreference';
 
 export const NAVIGATION_GROUPS=[
-  {id:'resources',zh:'消息與資源',en:'News and resources',sections:['news','articles','docs','files','messages']},
-  {id:'data',zh:'監測與資料',en:'Monitoring and data',sections:['realtime','data','hobo','garmin','wbgt']},
-  {id:'devices',zh:'設備管理',en:'Device management',sections:['personal','devices','locations','labs','maintainers','maintenance']},
-  {id:'calibration',zh:'校正與異常通知',en:'Calibration and notifications',sections:['calibration','archives','alerts']},
-  {id:'members',zh:'會員與權限',en:'Members and access',sections:['members','permissions','activity']},
-  {id:'website',zh:'網站管理',en:'Website management',sections:['homepage','feature-access','waf','disposable-email-records']},
-  {id:'integration',zh:'資料串接',en:'Data integration',sections:['connection','candidate-sync','nas-backup']},
+  {id:'resources',zh:'消息與資源',en:'News and resources',sections:['news','articles','files','docs','messages']},
+  {id:'data',zh:'監測與資料',en:'Monitoring and data',sections:['realtime','data','wbgt','hobo','garmin','connection']},
+  {id:'devices',zh:'設備與維運',en:'Devices and maintenance',sections:['personal','devices','locations','labs','maintainers','maintenance','alerts']},
+  {id:'calibration',zh:'資料校正與封存',en:'Calibration and archives',sections:['calibration','archives']},
+  {id:'members',zh:'會員與權限管理',en:'Members and access',sections:['members','permissions','feature-access']},
+  {id:'website',zh:'網站與安全稽核',en:'Website and security',sections:['homepage','activity','waf','disposable-email-records']},
+  {id:'system',zh:'系統維運與備份',en:'System ops and backup',sections:['candidate-sync','nas-backup']},
 ];
 const DEFAULT_GROUPS=Object.fromEntries(NAVIGATION_GROUPS.map(group=>[group.id,group.id==='resources'||group.id==='data']));
 function groupPreference(value:unknown){const source=value&&typeof value==='object'?value as Record<string,unknown>:{};return Object.fromEntries(NAVIGATION_GROUPS.map(group=>[group.id,typeof source[group.id]==='boolean'?source[group.id] as boolean:DEFAULT_GROUPS[group.id]]));}
