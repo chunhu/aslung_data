@@ -162,7 +162,7 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
         ? await api("/api/wbgt",{
             method:"POST",
             headers:{"Content-Type":"application/json"},
-            body:JSON.stringify({action:"stationMonths",stnos:stnosList,stationType:type,monthFrom:from,monthTo:to}),
+            body:JSON.stringify({action:"stationMonths",stnos:stnosList.join(","),stationType:type,monthFrom:from,monthTo:to}),
           })
         : await api(`/api/wbgt?${new URLSearchParams({
             stationMonths:"1",
@@ -215,7 +215,7 @@ export default function WbgtView({api,isAdmin,isEnglish:en,formatTime}:Props){
       await api("/api/wbgt",{
         method:"POST",
         headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({action:"stationBatchDownload",stnos,versionIds:[...selectedStationVersionIds]}),
+        body:JSON.stringify({action:"stationBatchDownload",stnos:stnos.join(","),versionIds:[...selectedStationVersionIds].join(",")}),
       });
       toast.success(en?`Started background extract & ZIP for ${stnos.length} station(s).`:`已建立 ${stnos.length} 個測站的背景抽取與打包工作，離開後仍會繼續執行，完成後將寄信通知。`);
       await load(true);

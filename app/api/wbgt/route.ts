@@ -214,6 +214,19 @@ async function handlePOST(req: Request) {
     const p = await req.json();
     if (!p || typeof p !== "object" || Array.isArray(p)) throw new AppError(400, "表單內容不正確。");
 
+    const parseStrList = (v: unknown) =>
+      Array.isArray(v)
+        ? v.map((x) => String(x || "").trim()).filter(Boolean)
+        : typeof v === "string"
+          ? v.split(",").map((s) => s.trim()).filter(Boolean)
+          : [];
+    const parseNumList = (v: unknown) =>
+      Array.isArray(v)
+        ? v.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0)
+        : typeof v === "string"
+          ? v.split(",").map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n > 0)
+          : [];
+
     if (p.action === "batchExport") {
       if (!canUseWbgtBatchExport(d, me)) {
         throw new AppError(403, "您目前的帳號或群組尚未開放一般「多月批次打包」下載，請改用「依測站搜尋」抽取或聯絡管理員。");
@@ -222,7 +235,7 @@ async function handlePOST(req: Request) {
       const job = enqueueWbgtBatchExport(d, {
         owner: me.email,
         ownerRole: me.role,
-        versionIds: p.versionIds,
+        versionIds: parseNumList(p.versionIds),
         allowedFields: fp.fields,
         onNotify: async ({id, owner, expiresAt}: {id: string; owner: string; expiresAt: Date}) => {
           await registrationMailer().wbgtExportReady(owner, id, expiresAt);
@@ -235,7 +248,7 @@ async function handlePOST(req: Request) {
     if (p.action === "stationMonths") {
       const result = listWbgtStationMonths(d, {
         stno: p.stno || "",
-        stnos: Array.isArray(p.stnos) ? p.stnos.map(String) : [],
+        stnos: parseStrList(p.stnos),
         stationType: p.stationType || "ALL",
         monthFrom: p.monthFrom || "",
         monthTo: p.monthTo || "",
@@ -245,18 +258,20 @@ async function handlePOST(req: Request) {
 
     if (p.action === "stationBatchDownload") {
       const fp = allowedDatasetFields(d, me, "wbgt");
+      const stnosList = parseStrList(p.stnos);
       const job = enqueueWbgtStationExport(d, {
         owner: me.email,
         ownerRole: me.role,
         stno: p.stno,
-        stnos: p.stnos,
-        versionIds: p.versionIds,
+        stnos: stnosList,
+        versionIds: parseNumList(p.versionIds),
         allowedFields: fp.fields,
         onNotify: async ({id, owner, expiresAt}: {id: string; owner: string; expiresAt: Date}) => {
           await registrationMailer().wbgtExportReady(owner, id, expiresAt);
         },
       });
-      setActivityAction(req, "wbgt.stationExport", `${Array.isArray(p.stnos) ? p.stnos.join(",") : p.stno}:${job.id}`);
+      const stSummary = stnosList.length > 5 ? `${stnosList.slice(0, 5).join(",")}...(${stnosList.length})` : (stnosList.join(",") || String(p.stno || ""));
+      setActivityAction(req, "wbgt.stationExport", `${stSummary}:${job.id}`);
       return Response.json({ok: true, job}, {headers: noStore});
     }
 
