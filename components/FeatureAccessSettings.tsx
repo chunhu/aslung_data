@@ -329,7 +329,17 @@ export default function FeatureAccessSettings({api,onSaved,isEnglish:en}:Props){
      ))}
     </div>
    </div>
-   <MemberPicker label={en?'Allowed members':'開放個別會員'} items={people} selected={wbgtBatchEmails} onChange={setWbgtBatchEmails} emptyText={en?'No active members':'無可用會員'}/>
+   <div className="space-y-1">
+    <span className="text-sm font-medium">{en?'Allowed members':'開放個別會員'}</span>
+    <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3 max-h-48 overflow-y-auto rounded border bg-white p-2.5">
+     {(data?.members||[]).filter((m:any)=>m.role!=='admin'&&m.active).map((m:any)=>(
+      <label key={m.email} className="flex items-center gap-1.5 text-xs cursor-pointer hover:bg-slate-50 p-1 rounded">
+       <input type="checkbox" disabled={busy} checked={wbgtBatchEmails.includes(m.email.toLowerCase())} onChange={e=>{const em=m.email.toLowerCase();setWbgtBatchEmails(prev=>e.target.checked?[...prev,em]:prev.filter(x=>x!==em));}}/>
+       <span className="truncate">{m.name} · {m.email}</span>
+      </label>
+     ))}
+    </div>
+   </div>
   </div>}
   <Button type="button" disabled={busy} onClick={()=>void save({
    action:'wbgtBatchExportPolicySave',
