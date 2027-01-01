@@ -458,52 +458,111 @@ export default function FeatureAccessSettings({api,onSaved,isEnglish:en,initialI
         <div className="flex flex-wrap items-center justify-between gap-2">
          <div>
           <h4 className="text-sm font-semibold text-slate-800">2. {en?'Group Feature Bundle':'群組功能授權包'}</h4>
-          <p className="text-xs text-slate-500 mt-0.5">{en?'Checked features are explicitly granted to this group (works for both role-default-off features and restricted allowlist features). Unchecking never locks out other members.':'勾選的功能將主動開放給本群組成員（即使該功能在「會員分類預設」關閉或設為「限指定名單」也能直接開通）。取消勾選只會移除本群組的加開，不會鎖住其他人。'}</p>
+          <p className="text-xs text-slate-500 mt-0.5">{en?'Group bundles only ADD permissions on top of Role Defaults — leaving default-open features unchecked will NOT hide them from group members.':'群組授權包採「加開」機制：下方標示「免勾選（預設已開）」的功能，不勾選會員一樣看得到；只需勾選「須勾選才開放」的項目即可。'}</p>
          </div>
          <div className="flex flex-wrap gap-1.5">
           <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>{
            const special=featuresList.filter((f:any)=>isNonAdminGrantableFeature(f.id)&&(f.mode==='selected'||memberRoleDefaultsCount(f.id).enabled<memberRoleDefaultsCount(f.id).capable)).map((f:any)=>f.id);
            setBundleFeatures(new Set(special));
-          }}>{en?'Select opt-in / restricted':'勾選限名單／預設關閉項'}</Button>
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setBundleFeatures(new Set(featuresList.filter((f:any)=>isNonAdminGrantableFeature(f.id)).map((f:any)=>f.id)))}>{en?'Select all':'全選'}</Button>
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setBundleFeatures(new Set())}>{en?'Clear':'清除'}</Button>
+          }}>{en?'Select all opt-in / restricted':'全選須勾選項目'}</Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setBundleFeatures(new Set())}>{en?'Clear':'清除勾選'}</Button>
          </div>
         </div>
 
-        <div className="space-y-3">
-         {FEATURE_CATEGORIES.map(cat=>{
-          const items=cat.ids.map(id=>featureById.get(id)).filter(Boolean);
-          if(!items.length)return null;
+        {(()=>{
+         const allGrantable=FEATURE_CATEGORIES.flatMap(cat=>cat.ids.map(id=>featureById.get(id)).filter(Boolean));
+         const needsOptIn=allGrantable.filter((f:any)=>f.mode==='selected'||memberRoleDefaultsCount(f.id).enabled<memberRoleDefaultsCount(f.id).capable);
+         const alreadyDefaultOpen=allGrantable.filter((f:any)=>f.mode!=='selected'&&memberRoleDefaultsCount(f.id).enabled>=memberRoleDefaultsCount(f.id).capable);
+         const defaultOpenCheckedCount=alreadyDefaultOpen.filter((f:any)=>bundleFeatures.has(f.id)).length;
+
+         const renderFeatureCard=(f:any,isDefaultOpen:boolean)=>{
+          const checked=bundleFeatures.has(f.id);
+          const ceilingHint=describeRoleCeilingHint(f.id,en);
+          const rdCount=memberRoleDefaultsCount(f.id);
+          const hasConflict=liveBundleConflicts.some(c=>c.featureId===f.id);
           return (
-           <div key={cat.id} className="space-y-1.5">
-            <div className="text-xs font-semibold text-slate-500">{en?cat.en:cat.zh}</div>
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-             {items.map((f:any)=>{
-              const checked=bundleFeatures.has(f.id);
-              const ceilingHint=describeRoleCeilingHint(f.id,en);
-              const rdCount=memberRoleDefaultsCount(f.id);
-              const hasConflict=liveBundleConflicts.some(c=>c.featureId===f.id);
+           <label key={f.id} className={`flex items-start gap-2 rounded-lg border p-2.5 text-xs cursor-pointer transition-colors ${hasConflict?'border-amber-300 bg-amber-50/50':checked?'border-teal-400 bg-teal-50/50':isDefaultOpen?'border-emerald-200/80 bg-emerald-50/20 hover:bg-emerald-50/40':'bg-white hover:bg-slate-50'}`}>
+            <input type="checkbox" className="mt-0.5 accent-teal-700" disabled={busy} checked={checked} onChange={e=>setBundleFeatures(prev=>{const next=new Set(prev);if(e.target.checked)next.add(f.id);else next.delete(f.id);return next;})}/>
+            <span className="min-w-0 flex-1 space-y-1">
+             <span className="flex flex-wrap items-center justify-between gap-1">
+              <span className="font-semibold text-slate-800">{f.label}</span>
+              {isDefaultOpen&&(
+               <span className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium ${checked?'bg-teal-100 text-teal-800':'bg-emerald-100 text-emerald-800'}`}>
+                {checked?(en?'Pinned for group':'✓ 群組固定保留'):(en?'Default on (no check needed)':'✓ 免勾選，預設已開')}
+               </span>
+              )}
+             </span>
+             {!isDefaultOpen&&(
+              f.mode==='selected'
+               ?<span className="block text-[11px] text-amber-800 font-medium">{en?'Allowlist mode — check to grant this group':'限指定名單（須勾選才會開放給本群組）'}</span>
+               :rdCount.enabled===0
+                ?<span className="block text-[11px] text-teal-700 font-medium">{en?'Off in role defaults — check to grant this group':'角色預設關閉（勾選即由本群組加開）'}</span>
+                :<span className="block text-[11px] text-teal-700">{en?`Partial role default (${rdCount.enabled}/${rdCount.capable}) — check to ensure group access`:`部分角色預設關閉（${rdCount.enabled}/${rdCount.capable} 類已開；勾選可確保群組加開）`}</span>
+             )}
+             {ceilingHint&&<span className="block text-[11px] text-slate-500">{ceilingHint}</span>}
+             {f.id==='hobo'&&<span className="block text-[11px] text-amber-700">{en?'Note: HOBO API is currently admin-only':'註：目前 HOBO API 僅限管理員操作'}</span>}
+            </span>
+           </label>
+          );
+         };
+
+         return (
+          <div className="space-y-4">
+           {/* Zone A: Needs opt-in / restricted */}
+           <div className="rounded-lg border border-teal-200 bg-teal-50/20 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+             <div>
+              <div className="text-xs font-semibold text-teal-900">
+               {en?`A. Restricted / Opt-in Features (${needsOptIn.length}) — Check to grant`:`A. 需透過群組勾選才開放的功能（${needsOptIn.length} 項）`}
+              </div>
+              <p className="text-[11px] text-slate-600 mt-0.5">{en?'These features are restricted by allowlist or disabled in role defaults. Check the ones you want members of this group to access.':'以下功能為「限指定名單」或「角色預設關閉」，要讓本群組成員使用請直接勾選。'}</p>
+             </div>
+            </div>
+            {needsOptIn.length>0?(
+             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {needsOptIn.map((f:any)=>renderFeatureCard(f,false))}
+             </div>
+            ):(
+             <p className="text-xs text-teal-800 bg-white/80 rounded border border-teal-100 p-2.5">
+              {en?'All non-admin features are currently enabled by default in Role Defaults.':'目前所有非管理員功能都已在角色預設中開放，無需額外勾選。'}
+             </p>
+            )}
+           </div>
+
+           {/* Zone B: Already enabled by Role Defaults */}
+           <details className="rounded-lg border border-emerald-200/80 bg-emerald-50/20 p-3.5 space-y-2.5" open={defaultOpenCheckedCount>0}>
+            <summary className="cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2">
+             <div>
+              <span className="text-xs font-semibold text-emerald-900 inline-flex items-center gap-1.5">
+               <CheckCircle2 className="size-3.5 text-emerald-700"/>
+               {en?`B. Already Enabled by Role Defaults (${alreadyDefaultOpen.length}) — No checkbox needed`:`B. 已依角色預設開放的功能（${alreadyDefaultOpen.length} 項）— 免勾選，會員加入即看得到`}
+              </span>
+              <p className="text-[11px] text-slate-600 mt-0.5">{en?'Members already see these features according to their role. Only check an item here if you want to pin it for this group even if role defaults are turned off later.':'不勾選不會隱藏這些功能！只有在未來打算關閉某角色的預設權限、但仍想讓本群組保留時，才需要展開額外勾選。'}</p>
+             </div>
+             <span className="text-[11px] font-medium text-emerald-800 underline shrink-0">
+              {defaultOpenCheckedCount>0
+               ?(en?`${defaultOpenCheckedCount} pinned · Toggle`:`已固定保留 ${defaultOpenCheckedCount} 項 · 展開／收合`)
+               :(en?'Click to expand / collapse':'點擊展開／收合')}
+             </span>
+            </summary>
+            <div className="space-y-3 pt-2 border-t border-emerald-200/60">
+             {FEATURE_CATEGORIES.map(cat=>{
+              const items=cat.ids.map(id=>alreadyDefaultOpen.find((f:any)=>f.id===id)).filter(Boolean);
+              if(!items.length)return null;
               return (
-               <label key={f.id} className={`flex items-start gap-2 rounded-lg border p-2.5 text-xs cursor-pointer transition-colors ${hasConflict?'border-amber-300 bg-amber-50/50':checked?'border-teal-300 bg-teal-50/40':'bg-white hover:bg-slate-50'}`}>
-                <input type="checkbox" className="mt-0.5 accent-teal-700" disabled={busy} checked={checked} onChange={e=>setBundleFeatures(prev=>{const next=new Set(prev);if(e.target.checked)next.add(f.id);else next.delete(f.id);return next;})}/>
-                <span className="min-w-0 space-y-0.5">
-                 <span className="block font-semibold text-slate-800">{f.label}</span>
-                 {f.mode==='selected'
-                  ?<span className="block text-[11px] text-amber-800 font-medium">{en?'Allowlist mode (must check to grant)':'限指定名單（須勾選才會開放）'}</span>
-                  :rdCount.enabled===0
-                   ?<span className="block text-[11px] text-teal-700">{en?'Off by default (grant via bundle)':'角色預設關閉（適合由群組加開）'}</span>
-                   :<span className="block text-[11px] text-slate-500">{en?`Role default on (${rdCount.enabled}/${rdCount.capable} roles)`:`角色預設已開（${rdCount.enabled}/${rdCount.capable} 類角色）`}</span>}
-                 {ceilingHint&&<span className="block text-[11px] text-slate-500">{ceilingHint}</span>}
-                 {f.id==='hobo'&&<span className="block text-[11px] text-amber-700">{en?'Note: HOBO API is currently admin-only':'註：目前 HOBO API 僅限管理員操作'}</span>}
-                </span>
-               </label>
+               <div key={cat.id} className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-slate-500">{en?cat.en:cat.zh}</div>
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                 {items.map((f:any)=>renderFeatureCard(f,true))}
+                </div>
+               </div>
               );
              })}
             </div>
-           </div>
-          );
-         })}
-        </div>
+           </details>
+          </div>
+         );
+        })()}
 
         {liveBundleConflicts.length>0&&(
          <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-2">
