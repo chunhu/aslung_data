@@ -123,3 +123,121 @@ test('role default permissions can be customized within security ceiling and res
   assert.equal(feature.featureAccess(d,alice).articles,true);
  }finally{d.close();}
 });
+
+test('group permission bundles grant opt-in and allowlist features without mutating site-wide policies or bypassing role ceilings',()=>{
+ const d=fixture();
+ try{
+  feature.ensureFeatureAccessSchema(d);
+  // Turn off garmin in member role defaults so only bundled groups get it.
+  feature.saveRoleFeatures(d,admin,{role:'member',features:['news','articles','files','docs','messages','realtime','data','alerts','connection','maintenance','personal']});
+  assert.equal(feature.featureAccess(d,alice).garmin,false);
+  assert.equal(feature.featureAccess(d,alice).wbgt,false);
+
+  // Create a Group Permission Bundle granting garmin (role-default-off), wbgt (selected allowlist), hobo (factory-default-off), and processed data mode.
+  const bundle=feature.saveGroupBundle(d,admin,{
+   name:'Special Research',
+   emails:['alice@test','basic@test'],
+   features:['garmin','wbgt','hobo'],
+   data_modes:['processed'],
+  });
+  assert.equal(bundle.revision,1);
+  assert.deepEqual(bundle.bundle_features,['wbgt','hobo','garmin']);
+
+  // Alice (member) receives all three + retains baseline features + gets processed data mode.
+  const aliceAccess=feature.featureAccess(d,alice);
+  assert.equal(aliceAccess.garmin,true);
+  assert.equal(aliceAccess.wbgt,true);
+  assert.equal(aliceAccess.hobo,true);
+  assert.equal(aliceAccess.news,true);
+  assert.equal(aliceAccess.data,true);
+  assert.deepEqual(feature.dataModeAccess(d,alice).modes,['raw','processed']);
+
+  // Basic member in the same group gets wbgt (within basic ceiling), but NEVER garmin/hobo/data.
+  const basicAccess=feature.featureAccess(d,{email:'basic@test'});
+  assert.equal(basicAccess.wbgt,true);
+  assert.equal(basicAccess.garmin,false);
+  assert.equal(basicAccess.hobo,false);
+  assert.equal(basicAccess.data,false);
+
+  // Bob (member NOT in group) is unaffected.
+  const bobAccess=feature.featureAccess(d,bob);
+  assert.equal(bobAccess.garmin,false);
+  assert.equal(bobAccess.wbgt,false);
+  assert.equal(bobAccess.news,true);
+  assert.equal(bobAccess.data,true);
+
+  // Clearing the group bundle must NOT flip mode='role' features to 'selected' or break future members.
+  assert.throws(()=>feature.saveGroupBundle(d,admin,{id:bundle.id,revision:99,name:'Special Research',emails:['alice@test'],features:[],data_modes:[]}),e=>e.status===409);
+  const cleared=feature.saveGroupBundle(d,admin,{
+   id:bundle.id,
+   revision:1,
+   name:'Special Research',
+   emails:['alice@test'],
+   features:[],
+   data_modes:[],
+  });
+  assert.equal(cleared.revision,2);
+  const state=feature.featureAdminState(d,admin);
+  assert.equal(state.features.find(f=>f.id==='news').mode,'role');
+  assert.equal(state.features.find(f=>f.id==='data').mode,'role');
+  assert.equal(state.features.find(f=>f.id==='garmin').mode,'role');
+  assert.equal(state.features.find(f=>f.id==='wbgt').mode,'selected');
+
+  // Newly added member still inherits role defaults cleanly.
+  d.prepare("INSERT INTO members VALUES('newbie@test','member',1,'Newbie')").run();
+  assert.equal(feature.featureAccess(d,{email:'newbie@test'}).news,true);
+  assert.equal(feature.featureAccess(d,{email:'newbie@test'}).data,true);
+  assert.equal(feature.featureAccess(d,alice).wbgt,false);
+  assert.equal(feature.featureAccess(d,alice).garmin,false);
+ }finally{d.close();}
+});
+
+test('per-member feature overrides isolate single users and explainMemberAccess diagnoses reasons and warnings',()=>{
+ const d=fixture();
+ try{
+  feature.ensureFeatureAccessSchema(d);
+  d.exec('CREATE TABLE grants(id INTEGER PRIMARY KEY,grant_type TEXT,device_id TEXT,lab_id TEXT,email TEXT,start TEXT,end TEXT)');
+  const grp=feature.saveGroupBundle(d,admin,{
+   name:'WBGT Team',
+   emails:['alice@test'],
+   features:['wbgt','hobo'],
+   data_modes:['both'],
+  });
+
+  // Override Alice: disable articles (role default) and disable wbgt (overrides group!), enable garmin as normal.
+  feature.saveMemberFeatures(d,admin,{
+   email:'alice@test',
+   features:['news','files','docs','messages','realtime','data','hobo','garmin','connection','personal','maintenance','alerts'],
+  });
+  // Site-wide articles stays mode='role'; Bob is completely unaffected.
+  assert.equal(feature.featureAdminState(d,admin).features.find(f=>f.id==='articles').mode,'role');
+  assert.equal(feature.featureAccess(d,bob).articles,true);
+  assert.equal(feature.featureAccess(d,alice).articles,false);
+  assert.equal(feature.featureAccess(d,alice).wbgt,false);
+  assert.equal(feature.featureAccess(d,alice).hobo,true);
+
+  const detail=feature.explainMemberAccess(d,{email:'alice@test'});
+  const byId=Object.fromEntries(detail.features.map(f=>[f.feature,f]));
+  assert.equal(byId.articles.reasonCode,'member_deny');
+  assert.equal(byId.wbgt.reasonCode,'member_deny');
+  assert.equal(byId.wbgt.groups[0].name,'WBGT Team');
+  assert.equal(byId.hobo.reasonCode,'group_bundle');
+  assert.equal(byId.waf.reasonCode,'role_ceiling');
+  assert.equal(detail.grants.total,0);
+  assert.ok(byId.data.warnings.some(w=>w.code==='no_data_grants'));
+
+  // Add a data grant -> no_data_grants warning clears.
+  d.prepare("INSERT INTO grants(grant_type,device_id,email,start,end) VALUES('device','AL-01','alice@test','2026-01-01',NULL)").run();
+  const detailAfterGrant=feature.explainMemberAccess(d,{email:'alice@test'});
+  assert.equal(detailAfterGrant.grants.total,1);
+  assert.ok(!detailAfterGrant.features.find(f=>f.feature==='data').warnings.some(w=>w.code==='no_data_grants'));
+
+  // Reset Alice's overrides -> cleanly restores role default + group bundle inheritance.
+  feature.saveMemberFeatures(d,admin,{email:'alice@test',reset:true});
+  assert.equal(feature.featureAccess(d,alice).articles,true);
+  assert.equal(feature.featureAccess(d,alice).wbgt,true);
+  assert.equal(feature.featureAccess(d,alice).hobo,true);
+  assert.equal(feature.explainMemberAccess(d,{email:'alice@test'}).features.find(f=>f.feature==='wbgt').reasonCode,'policy_group');
+  assert.ok(grp.id);
+ }finally{d.close();}
+});

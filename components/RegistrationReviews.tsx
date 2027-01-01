@@ -14,7 +14,7 @@ import {Textarea} from '@/components/ui/textarea';
 type Applicant=MemberProfile&{email:string;name:string;nickname?:string|null;active:number;role?:string};
 type GrantBatch={grantType:'lab'|'device';targets:string[];start:string;end:string|null};
 type ReviewOptions={grants?:GrantBatch[];features?:string[];groupIds?:string[];adminNote?:string};
-type GroupItem={id:string;name:string;data_modes?:string[]};
+type GroupItem={id:string;name:string;data_modes?:string[];bundle_features?:string[]};
 type DeviceItem={id:string;location?:string|null;status?:string};
 type LabItem={id:string;location_name?:string|null;city_name?:string|null;town_name?:string|null;description?:string|null};
 
@@ -75,7 +75,7 @@ export default function RegistrationReviews({members,devices=[],labs=[],timezone
       setInitialFeatures(defaults);
       setSelectedFeatures(defaults);
       const allGroups=(state?.groups||[]) as Array<GroupItem&{emails?:string[]}>;
-      setGroupsList(allGroups.map(g=>({id:g.id,name:g.name,data_modes:g.data_modes||[]})));
+      setGroupsList(allGroups.map(g=>({id:g.id,name:g.name,data_modes:g.data_modes||[],bundle_features:g.bundle_features||[]})));
       const memberGroups=allGroups.filter(g=>(g.emails||[]).some(e=>e.toLowerCase()===applicant.email.toLowerCase())).map(g=>g.id);
       setInitialGroupIds(memberGroups);
       setSelectedGroupIds(memberGroups);
@@ -227,7 +227,11 @@ export default function RegistrationReviews({members,devices=[],labs=[],timezone
                   <input type="checkbox" className="accent-teal-700" disabled={busy||featureLoading} checked={selectedGroupIds.includes(g.id)} onChange={e=>{
                     setSelectedGroupIds(prev=>e.target.checked?[...new Set([...prev,g.id])]:prev.filter(x=>x!==g.id));
                   }}/>
-                  <span className="min-w-0 flex-1 break-words">{g.name}{g.data_modes&&g.data_modes.length>0&&<span className="ml-1.5 text-[11px] text-slate-500">({g.data_modes.join(', ')})</span>}</span>
+                  <span className="min-w-0 flex-1 break-words">
+                    <span className="block font-medium">{g.name}</span>
+                    {g.bundle_features&&g.bundle_features.length>0&&<span className="block text-[11px] text-teal-700">{en?'Bundle: ':'授權包：'}{g.bundle_features.map(fid=>FEATURES.find(f=>f.id===fid)?.label||fid).join('、')}</span>}
+                    {g.data_modes&&g.data_modes.length>0&&<span className="block text-[11px] text-slate-500">{en?'Modes: ':'資料模式：'}{g.data_modes.join(', ')}</span>}
+                  </span>
                 </label>)}
               </div>}
           </div>
