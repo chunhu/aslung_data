@@ -19,8 +19,8 @@ export type UploadJob={
 
 type ApiFn=(url:string,options?:RequestInit)=>Promise<any>;
 
-const CHUNK_THRESHOLD=20*1024*1024;
-const DEFAULT_CHUNK_SIZE=10*1024*1024;
+const CHUNK_THRESHOLD=4*1024*1024;
+const DEFAULT_CHUNK_SIZE=4*1024*1024;
 const EMPTY_SNAPSHOT:UploadJob[]=[];
 
 const jobMap=new Map<string,UploadJob>();
